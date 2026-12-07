@@ -207,7 +207,7 @@ async function connectTelegram(apiIdValue, apiHashValue, phoneValue, restore = f
 async function activateTelegram(user) {
   $("#login").classList.add("hidden");
   $("#toolbar").classList.remove("hidden");
-  $("#logout").classList.remove("hidden");
+  $("#accountActions").classList.remove("hidden");
   await pruneExpiredCaches();
   $("#apiHash").value = ""; $("#phone").value = "";
   await loadLocalFiles();
@@ -223,7 +223,7 @@ async function loadLocalFiles() {
   state.files = await dbRequest("files", "readonly", "getAll");
   state.files.sort((a, b) => b.file_date.localeCompare(a.file_date) || a.display_name.localeCompare(b.display_name));
   $("#toolbar").classList.remove("hidden");
-  $("#logout").classList.remove("hidden");
+  $("#accountActions").classList.remove("hidden");
   $("#login").classList.add("hidden");
   render(true);
 }
@@ -449,6 +449,16 @@ $("#loginForm").addEventListener("submit", async (event) => {
 $("#sync").addEventListener("click", syncHistory);
 $("#refresh").addEventListener("click", () => loadLocalFiles().catch((error) => say(error.message)));
 $("#query").addEventListener("input", () => render(true));
+$("#settingsToggle").addEventListener("click", () => {
+  const open = $("#settingsMenu").classList.toggle("hidden") === false;
+  $("#settingsToggle").setAttribute("aria-expanded", String(open));
+});
+document.addEventListener("click", (event) => {
+  if (!event.target.closest("#accountActions")) {
+    $("#settingsMenu").classList.add("hidden");
+    $("#settingsToggle").setAttribute("aria-expanded", "false");
+  }
+});
 const scrollObserver = new IntersectionObserver((entries) => {
   if (entries.some((entry) => entry.isIntersecting) && !state.working && !$("#sentinel").classList.contains("hidden")) render(false);
 }, { rootMargin: "800px 0px" });
@@ -457,13 +467,14 @@ $("#clear").addEventListener("click", async () => {
   if (!window.confirm("Delete the saved gallery index and thumbnail cache from this browser?")) return;
   await Promise.all(["files", "thumbs", "originals", "processed"].map((name) => dbRequest(name, "readwrite", "clear")));
   await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
+  $("#settingsMenu").classList.add("hidden"); $("#settingsToggle").setAttribute("aria-expanded", "false");
   await loadLocalFiles();
 });
 $("#logout").addEventListener("click", async () => {
   if (state.liveTimer) clearInterval(state.liveTimer);
   await state.client?.disconnect(); state.client = null; state.binPeer = null; state.jsonPeer = null;
   await Promise.all(["telegramSession", "telegramApi"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
-  $("#login").classList.remove("hidden"); $("#toolbar").classList.add("hidden"); $("#logout").classList.add("hidden");
+  $("#login").classList.remove("hidden"); $("#toolbar").classList.add("hidden"); $("#accountActions").classList.add("hidden"); $("#settingsMenu").classList.add("hidden"); $("#settingsToggle").setAttribute("aria-expanded", "false");
   say("Telegram disconnected. The saved local gallery index remains in this browser.");
 });
 $("#grid").addEventListener("click", async (event) => {

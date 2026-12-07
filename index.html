@@ -9,12 +9,11 @@
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
-  <header><div class="head"><div><div class="brand"><img class="brand-icon" src="/favicon.png" alt="">Bin Gallery</div><div class="sub">Telegram backup · saved in this browser</div></div><button id="logout" class="hidden">Log out</button></div></header>
+  <header><div class="head"><div><div class="brand"><img class="brand-icon" src="/favicon.png" alt="">Bin Gallery</div><div class="sub">Telegram backup · saved in this browser</div></div><div class="account-actions hidden" id="accountActions"><button id="settingsToggle" class="secondary" aria-expanded="false" aria-controls="settingsMenu" aria-label="Settings">⚙ Settings</button><div id="settingsMenu" class="settings-menu hidden"><button id="clear" class="danger">Clear local index</button><button id="logout" class="secondary">Log out</button></div></div></div></header>
   <main>
     <section id="toolbar" class="panel hidden">
       <label class="search">Search<input id="query" type="search" placeholder="File name or folder path · photo / video / pdf"></label>
       <button id="sync">Sync JSON history</button><button id="refresh" class="secondary">Refresh</button>
-      <button id="clear" class="danger">Clear local index</button>
     </section>
     <div id="status" class="status">Checking this browser for a saved Telegram login…</div>
     <section id="grid" class="grid"></section>
