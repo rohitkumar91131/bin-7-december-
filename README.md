@@ -33,13 +33,13 @@ The page shows thumbnail cards, searches paths, filters by original file modifie
    python register_webhook.py
    ```
 
-8. For the existing JSON history, set the local `.env` with Supabase credentials, Telegram API credentials, `TELEGRAM_SESSION_STRING`, and `TELEGRAM_JSON_CHAT_ID`, then run once:
+8. For the existing local manifest archive, set the local `.env` with Supabase URL/key and `MANIFEST_DIR`, then run once (no Telegram session is needed for this import):
 
    ```bash
-   python backfill.py
+   python import_local_manifests.py
    ```
 
-New JSON manifests sync as Telegram delivers webhook updates. The browser refreshes the gallery every 30 seconds.
+If you do not have the local archive, use `backfill.py` instead; it reads the JSON chat history via the Telegram user session. New JSON manifests sync as Telegram delivers webhook updates. The browser refreshes the gallery every 30 seconds.
 
 ## Local development
 
@@ -49,7 +49,7 @@ uvicorn app:app --reload
 
 ## Environment variables
 
-See `.env.example`. The existing `TELEGRAM_CHAT_ID` name is accepted as a fallback for the Bin chat ID; use `TELEGRAM_BIN_CHAT_ID` and `TELEGRAM_JSON_CHAT_ID` to make the two sources explicit.
+See `.env.example`. `MANIFEST_DIR` is local-only for the one-time import and should not be added to Vercel. The existing `TELEGRAM_CHAT_ID` name is accepted as a fallback for the Bin chat ID; use `TELEGRAM_BIN_CHAT_ID` and `TELEGRAM_JSON_CHAT_ID` to make the two sources explicit.
 
 ## Security
 

@@ -38,7 +38,7 @@ def file_row(path: str, size: int, mtime_ns: int) -> dict:
     }
 
 
-def rows_from_manifest(obj: dict, manifest_name: str, json_chat_id: int, message_id: int):
+def rows_from_manifest(obj: dict, manifest_name: str, json_chat_id: int | None, message_id: int | None):
     if obj.get("schema") != "ubuntu-linked-backup-v1":
         raise ValueError(f"Unsupported manifest schema: {obj.get('schema')!r}")
     expected_bin = int(os.getenv("TELEGRAM_BIN_CHAT_ID", "-1005959711219"))
@@ -86,7 +86,7 @@ def rows_from_manifest(obj: dict, manifest_name: str, json_chat_id: int, message
     return batches, list(files.values()), list(parts.values()), list(assets.values())
 
 
-def upsert_manifest(obj: dict, manifest_name: str, json_chat_id: int, message_id: int):
+def upsert_manifest(obj: dict, manifest_name: str, json_chat_id: int | None, message_id: int | None):
     batches, files, parts, assets = rows_from_manifest(obj, manifest_name, json_chat_id, message_id)
     client = get_client()
     # Parent rows first because parts and previews reference these rows.
@@ -94,10 +94,11 @@ def upsert_manifest(obj: dict, manifest_name: str, json_chat_id: int, message_id
                         ("backup_parts", parts), ("backup_assets", assets)):
         for start in range(0, len(rows), 100):
             client.table(table).upsert(rows[start:start + 100]).execute()
-    client.table("telegram_manifest_sync").upsert({
-        "json_chat_id": json_chat_id,
-        "message_id": message_id,
-        "batch_id": batches[0]["batch_id"],
-        "manifest_name": Path(manifest_name).name,
-    }, on_conflict="json_chat_id,message_id").execute()
+    if json_chat_id is not None and message_id is not None:
+        client.table("telegram_manifest_sync").upsert({
+            "json_chat_id": json_chat_id,
+            "message_id": message_id,
+            "batch_id": batches[0]["batch_id"],
+            "manifest_name": Path(manifest_name).name,
+        }, on_conflict="json_chat_id,message_id").execute()
     return batches[0]["batch_id"], len(files), len(parts), len(assets)
