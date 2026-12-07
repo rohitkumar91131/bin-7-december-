@@ -55,7 +55,11 @@ async function pruneExpiredCaches() {
 const getMeta = async (key) => (await dbRequest("meta", "readonly", "get", key))?.value;
 const setMeta = (key, value) => dbRequest("meta", "readwrite", "put", { key, value });
 
-function say(message) { $("#status").textContent = message; }
+function say(message) {
+  $("#status").textContent = message;
+  const loading = /^(checking this browser|restoring your saved telegram login|connecting directly to telegram|reading json chat|downloading\b|fetching original from telegram)/i.test(message);
+  $("#waiting").classList.toggle("hidden", !loading);
+}
 function bytesToBlob(data, type = "application/octet-stream") {
   if (data instanceof Blob) return data;
   return new Blob([data], { type });
@@ -422,14 +426,16 @@ async function fetchOriginal(file) {
 async function openOriginal(file) {
   $("#modalTitle").textContent = file.display_name;
   $("#modalStatus").textContent = "Fetching original from Telegram…";
+  $("#modalWaiting").classList.remove("hidden");
   $("#fullImage").classList.add("hidden"); $("#fullVideo").classList.add("hidden"); $("#fullVideo").pause(); $("#downloadOriginal").classList.add("hidden"); $("#modal").classList.remove("hidden");
   try {
     const blob = await fetchOriginal(file), url = setModalUrl(blob);
+    $("#modalWaiting").classList.add("hidden");
     $("#modalStatus").textContent = `${file.path} · ${formatSize(blob.size)} · cached for 7 days`;
     if (blob.type.startsWith("image/")) { $("#fullImage").src = url; $("#fullImage").classList.remove("hidden"); }
     else if (blob.type.startsWith("video/")) { $("#fullVideo").src = url; $("#fullVideo").classList.remove("hidden"); }
     const link = $("#downloadOriginal"); link.href = url; link.download = file.display_name; link.classList.remove("hidden");
-  } catch (error) { $("#modalStatus").textContent = error.message; }
+  } catch (error) { $("#modalWaiting").classList.add("hidden"); $("#modalStatus").textContent = error.message; }
 }
 
 async function downloadFullHd(file, button) {

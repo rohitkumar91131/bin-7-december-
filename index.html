@@ -15,7 +15,7 @@
       <label class="search">Search<input id="query" type="search" placeholder="File name or folder path · photo / video / pdf"></label>
       <button id="sync">Sync JSON history</button><button id="refresh" class="secondary">Refresh</button>
     </section>
-    <div id="status" class="status">Checking this browser for a saved Telegram login…</div>
+    <div class="activity"><div id="status" class="status">Checking this browser for a saved Telegram login…</div><img id="waiting" class="waiting hidden" src="/waiting.gif" alt="Loading"></div>
     <section id="grid" class="grid"></section>
     <div id="sentinel" class="sentinel hidden" aria-hidden="true"></div>
   </main>
@@ -32,7 +32,7 @@
 
   <div id="modal" class="veil hidden"><section class="modalbox">
     <div class="modalbar"><strong id="modalTitle"></strong><button id="closeModal" class="secondary">Close</button></div>
-    <div id="modalStatus" class="status"></div><img id="fullImage" class="full hidden" alt="Original file"><video id="fullVideo" class="full hidden" controls playsinline></video>
+    <div id="modalStatus" class="status"></div><img id="modalWaiting" class="waiting modal-waiting hidden" src="/waiting.gif" alt="Loading"><img id="fullImage" class="full hidden" alt="Original file"><video id="fullVideo" class="full hidden" controls playsinline></video>
     <a id="downloadOriginal" class="download hidden">Full HD download</a>
   </section></div>
   <script type="module" src="/src/main.js"></script>
