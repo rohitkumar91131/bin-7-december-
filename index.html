@@ -5,21 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#111318">
   <title>Bin Gallery</title>
+  <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
   <header><div class="head"><div><div class="brand">🖼️ Bin Gallery</div><div class="sub">Telegram backup · saved in this browser</div></div><button id="logout" class="hidden">Log out</button></div></header>
   <main>
     <section id="toolbar" class="panel hidden">
-      <label>From date<input id="from" type="date"></label>
-      <label>To date<input id="to" type="date"></label>
       <label class="search">Search<input id="query" type="search" placeholder="File name or folder path"></label>
       <button id="sync">Sync JSON history</button><button id="refresh" class="secondary">Refresh</button>
       <button id="clear" class="danger">Clear local index</button>
     </section>
     <div id="status" class="status">Connect your Telegram account to start.</div>
     <section id="grid" class="grid"></section>
-    <button id="more" class="secondary hidden">Load more</button>
+    <div id="sentinel" class="sentinel hidden" aria-hidden="true"></div>
   </main>
 
   <div id="login" class="veil"><form id="loginForm" class="login">
@@ -35,7 +34,7 @@
   <div id="modal" class="veil hidden"><section class="modalbox">
     <div class="modalbar"><strong id="modalTitle"></strong><button id="closeModal" class="secondary">Close</button></div>
     <div id="modalStatus" class="status"></div><img id="fullImage" class="full hidden" alt="Original file">
-    <a id="downloadOriginal" class="download hidden">Download original</a>
+    <a id="downloadOriginal" class="download hidden">Full HD download</a>
   </section></div>
   <script type="module" src="/src/main.js"></script>
 </body>
