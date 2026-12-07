@@ -1,4 +1,4 @@
-# Bin Gallery (browser-only)
+# Bean Gallery (browser-only)
 
 The deployed app is a static Vite site. It connects from the user's browser to Telegram with MTProto, reads the two backup chats, parses `ubuntu-linked-backup-v1` JSON manifests, and fetches thumbnail/original messages from the Bin chat.
 
