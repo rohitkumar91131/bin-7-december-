@@ -230,7 +230,21 @@ async function loadLocalFiles() {
 
 function filteredFiles() {
   const query = $("#query").value.toLowerCase().trim();
-  return state.files.filter((item) => !query || item.path.toLowerCase().includes(query));
+  const tokens = query.split(/\s+/).filter(Boolean);
+  const aliases = new Map([
+    ["photo", "photo"], ["photos", "photo"], ["image", "photo"], ["images", "photo"], ["picture", "photo"], ["pictures", "photo"], ["pic", "photo"], ["pics", "photo"],
+    ["video", "video"], ["videos", "video"], ["pdf", "pdf"],
+  ]);
+  const requestedTypes = new Set(tokens.map((token) => aliases.get(token)).filter(Boolean));
+  const textQuery = tokens.filter((token) => !aliases.has(token)).join(" ");
+  const photoExtensions = new Set(["jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "heic", "heif", "tif", "tiff"]);
+  const videoExtensions = new Set(["mp4", "mov", "mkv", "webm", "avi", "m4v", "3gp", "mpeg", "mpg"]);
+  const typeOf = (item) => photoExtensions.has(item.extension) ? "photo" : videoExtensions.has(item.extension) ? "video" : item.extension === "pdf" ? "pdf" : "other";
+  return state.files.filter((item) => {
+    const type = typeOf(item);
+    const allowedTypes = requestedTypes.size ? requestedTypes : new Set(["photo", "video"]);
+    return allowedTypes.has(type) && (!textQuery || `${item.display_name} ${item.path}`.toLowerCase().includes(textQuery));
+  });
 }
 function releaseUrls() { for (const url of state.urls) URL.revokeObjectURL(url); state.urls.clear(); }
 function createUrl(blob) { const url = URL.createObjectURL(blob); state.urls.add(url); return url; }
