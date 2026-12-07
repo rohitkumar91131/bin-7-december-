@@ -1,0 +1,5 @@
+.env
+.cache/
+telegram_gallery_session*
+__pycache__/
+.venv/
