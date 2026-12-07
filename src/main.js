@@ -221,7 +221,14 @@ async function activateTelegram(user) {
 
 async function loadLocalFiles() {
   state.files = await dbRequest("files", "readonly", "getAll");
-  state.files.sort((a, b) => b.file_date.localeCompare(a.file_date) || a.display_name.localeCompare(b.display_name));
+  for (const file of state.files) {
+    file._latestManifestId = Math.max(0, ...(file.parts || []).map((part) => Number(part.manifest_message_id || 0)));
+  }
+  state.files.sort((a, b) => {
+    const aTime = BigInt(a.mtime_ns || "0"), bTime = BigInt(b.mtime_ns || "0");
+    if (aTime !== bTime) return aTime > bTime ? -1 : 1;
+    return b._latestManifestId - a._latestManifestId;
+  });
   $("#toolbar").classList.remove("hidden");
   $("#accountActions").classList.remove("hidden");
   $("#login").classList.add("hidden");
