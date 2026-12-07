@@ -278,11 +278,11 @@ function setModalUrl(blob) {
   return state.modalUrl;
 }
 
-async function fetchTelegramMedia(chat, messageId) {
+async function fetchTelegramMedia(chat, messageId, progressCallback) {
   const result = await state.client.getMessages(chat, { ids: [Number(messageId)] });
   const message = Array.from(result)[0];
   if (!message) throw new Error(`Telegram message ${messageId} was not found.`);
-  const data = await state.client.downloadMedia(message);
+  const data = await state.client.downloadMedia(message, progressCallback ? { progressCallback } : undefined);
   if (!data) throw new Error(`Telegram message ${messageId} has no downloadable media.`);
   return { message, blob: bytesToBlob(data, message.file?.mimeType || "application/octet-stream") };
 }
@@ -421,12 +421,22 @@ async function fetchOriginal(file) {
   const totalBytes = selected.parts.reduce((sum, part) => sum + part.size_bytes, 0);
   if (totalBytes > 450 * 1024 * 1024) throw new Error("This original is over 450 MiB; browser memory may not be enough to assemble it here.");
   const chunks = [];
+  let completedBytes = 0;
   for (let index = 0; index < selected.parts.length; index++) {
     const part = selected.parts[index];
-    const { blob } = await fetchTelegramMedia(state.binPeer, part.telegram_message_id);
+    let lastPercent = -1;
+    say(`Downloading ${file.display_name}: ${Math.floor(completedBytes / totalBytes * 100)}% · part ${index + 1} of ${selected.parts.length}`);
+    const { blob } = await fetchTelegramMedia(state.binPeer, part.telegram_message_id, (downloaded) => {
+      const bytes = Math.min(part.size_bytes, Number(downloaded?.toString?.() ?? downloaded));
+      const percent = Math.min(100, Math.floor((completedBytes + bytes) / totalBytes * 100));
+      if (percent !== lastPercent) {
+        lastPercent = percent;
+        say(`Downloading ${file.display_name}: ${percent}% · part ${index + 1} of ${selected.parts.length}`);
+      }
+    });
     if (part.sha256 && await digest(blob) !== part.sha256.toLowerCase()) throw new Error(`Checksum mismatch in part ${part.part_number}.`);
     chunks.push(blob);
-    say(`Downloading ${file.display_name}: part ${index + 1} of ${selected.parts.length}…`);
+    completedBytes += blob.size;
   }
   const blob = new Blob(chunks, { type: mimeFor(file.extension) });
   if (blob.size !== Number(file.original_size)) throw new Error("Assembled file size does not match the manifest.");
