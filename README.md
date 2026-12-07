@@ -13,7 +13,7 @@ The page shows thumbnail cards, searches paths, filters by original file modifie
 ## Deploy
 
 1. Run [`schema.sql`](schema.sql) in Supabase SQL Editor.
-2. In Vercel Project Settings → Environment Variables, add the values listed in `.env.example`. Keep the Supabase service-role key, Telegram session string, bot token and signing secrets private. `MANIFEST_DIR` is no longer used and can be removed.
+2. In Vercel Project Settings → Environment Variables, add the runtime values listed in `.env.example`; skip `VERCEL_BASE_URL`, which is only for the local webhook-registration script. Keep the Supabase service-role key, Telegram session string, bot token and signing secrets private. `MANIFEST_DIR` is no longer used and can be removed.
 3. Make a long random `GALLERY_PASSWORD` and `SESSION_SIGNING_SECRET`. `TELEGRAM_WEBHOOK_SECRET` must contain only letters, digits, `_` or `-`.
 4. Generate the Telegram user session locally. Put `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` in a local `.env`, then run:
 
