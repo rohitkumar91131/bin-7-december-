@@ -55,6 +55,15 @@ create table if not exists public.telegram_manifest_sync (
   primary key (json_chat_id, message_id)
 );
 create index if not exists telegram_manifest_sync_batch_idx on public.telegram_manifest_sync(batch_id);
+create table if not exists public.telegram_backfill_state (
+  json_chat_id bigint primary key,
+  next_offset_id bigint not null default 0,
+  messages_scanned bigint not null default 0,
+  manifests_synced bigint not null default 0,
+  is_complete boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+alter table public.telegram_backfill_state enable row level security;
 alter table public.backup_batches enable row level security;
 alter table public.backup_files enable row level security;
 alter table public.backup_parts enable row level security;

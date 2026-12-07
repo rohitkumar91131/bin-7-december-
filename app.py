@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import json
 import mimetypes
 import os
 import shutil
@@ -28,6 +29,7 @@ INDEX = ROOT / "public" / "index.html"
 BIN_CHAT_ID = int(os.getenv("TELEGRAM_BIN_CHAT_ID", os.getenv("TELEGRAM_CHAT_ID", "-1005959711219")))
 JSON_CHAT_ID = int(os.getenv("TELEGRAM_JSON_CHAT_ID", "-1005818508537"))
 MAX_ORIGINAL_BYTES = 450 * 1024 * 1024
+BACKFILL_PAGE_SIZE = 12
 app = FastAPI(title="Bin Gallery", docs_url=None, redoc_url=None, openapi_url=None)
 
 
@@ -128,6 +130,71 @@ async def status():
               .order("generated_at", desc=True).limit(1).execute().data or [])
     return {"bin_chat_id": BIN_CHAT_ID, "json_chat_id": JSON_CHAT_ID,
             "latest_manifest": latest[0] if latest else None}
+
+
+@app.get("/api/backfill/status", dependencies=[Depends(require_login)])
+async def backfill_status():
+    rows = (supa().table("telegram_backfill_state").select("*")
+            .eq("json_chat_id", JSON_CHAT_ID).limit(1).execute().data or [])
+    return rows[0] if rows else {"json_chat_id": JSON_CHAT_ID, "messages_scanned": 0,
+                                "manifests_synced": 0, "is_complete": False}
+
+
+@app.post("/api/backfill", dependencies=[Depends(require_login)])
+async def backfill_json_history():
+    """Import one bounded page of old manifest messages; repeat until done."""
+    db = supa()
+    rows = (db.table("telegram_backfill_state").select("*")
+            .eq("json_chat_id", JSON_CHAT_ID).limit(1).execute().data or [])
+    state = rows[0] if rows else {}
+    if state.get("is_complete"):
+        return {"done": True, "messages_scanned": int(state.get("messages_scanned", 0)),
+                "manifests_synced": int(state.get("manifests_synced", 0))}
+
+    cursor = int(state.get("next_offset_id", 0))
+    scanned = int(state.get("messages_scanned", 0))
+    synced = int(state.get("manifests_synced", 0))
+    client = telegram_client()
+    await client.connect()
+    try:
+        if not await client.is_user_authorized():
+            raise HTTPException(503, "TELEGRAM_SESSION_STRING is not authorized")
+        messages = [message async for message in client.iter_messages(
+            JSON_CHAT_ID, offset_id=cursor, limit=BACKFILL_PAGE_SIZE)]
+        if not messages:
+            complete = True
+            new_cursor = cursor
+        else:
+            complete = len(messages) < BACKFILL_PAGE_SIZE
+            new_cursor = min(int(message.id) for message in messages)
+            for message in messages:
+                scanned += 1
+                document = getattr(message, "document", None)
+                filename = getattr(getattr(message, "file", None), "name", None) or ""
+                if not document or not filename.lower().endswith(".json"):
+                    continue
+                payload = await client.download_media(message)
+                if not payload:
+                    continue
+                try:
+                    manifest = json.loads(bytes(payload).decode("utf-8-sig"))
+                    await asyncio.to_thread(upsert_manifest, manifest, Path(filename).name,
+                                            JSON_CHAT_ID, int(message.id))
+                    synced += 1
+                except (UnicodeDecodeError, json.JSONDecodeError, ValueError, KeyError, TypeError):
+                    # Invalid or unrelated JSON attachments should not block older messages.
+                    continue
+        db.table("telegram_backfill_state").upsert({
+            "json_chat_id": JSON_CHAT_ID,
+            "next_offset_id": new_cursor,
+            "messages_scanned": scanned,
+            "manifests_synced": synced,
+            "is_complete": complete,
+        }, on_conflict="json_chat_id").execute()
+        return {"done": complete, "messages_scanned": scanned, "manifests_synced": synced,
+                "page_messages": len(messages)}
+    finally:
+        await client.disconnect()
 
 
 @app.get("/api/gallery", dependencies=[Depends(require_login)])

@@ -33,13 +33,9 @@ The page shows thumbnail cards, searches paths, filters by original file modifie
    python register_webhook.py
    ```
 
-8. For the existing local manifest archive, set the local `.env` with Supabase URL/key and `MANIFEST_DIR`, then run once (no Telegram session is needed for this import):
+8. To import historical JSON messages from the JSON chat, deploy the app, sign in to the gallery, and click **Sync old JSON**. Vercel processes a small page per request and stores its cursor in `telegram_backfill_state`, so the browser can continue safely if interrupted. `TELEGRAM_SESSION_STRING` must be authorized for that JSON chat, and the SQL schema must have been run. This runs after deployment as a Vercel Function; it should not be added to the build command because every deployment would repeat work and a build is not a reliable job runner. New JSON manifests continue to sync through the Telegram webhook.
 
-   ```bash
-   python import_local_manifests.py
-   ```
-
-If you do not have the local archive, use `backfill.py` instead; it reads the JSON chat history via the Telegram user session. New JSON manifests sync as Telegram delivers webhook updates. The browser refreshes the gallery every 30 seconds.
+The local scripts `backfill.py` and `import_local_manifests.py` remain available for local/manual imports. The browser refreshes the gallery every 30 seconds.
 
 ## Local development
 
