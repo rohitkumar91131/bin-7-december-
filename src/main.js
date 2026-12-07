@@ -265,7 +265,9 @@ async function fetchTelegramMedia(chat, messageId) {
 
 async function showPreview(media, file) {
   const isVideo = ["mp4", "mov", "mkv", "webm"].includes(file.extension);
-  const preferredKinds = isVideo ? ["preview", "thumbnail"] : ["thumbnail", "preview"];
+  const preferredKinds = isVideo ? ["preview", "thumbnail"]
+    : file.extension === "pdf" ? ["pdf_thumbnail", "thumbnail", "preview"]
+      : ["thumbnail", "preview"];
   const asset = preferredKinds.map((kind) => file.assets
     .filter((row) => row.kind === kind)
     .sort((a, b) => b.telegram_message_id - a.telegram_message_id)[0])
