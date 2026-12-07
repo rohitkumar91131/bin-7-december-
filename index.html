@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111318">
+  <title>Bin Gallery</title>
+  <link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+  <header><div class="head"><div><div class="brand">🖼️ Bin Gallery</div><div class="sub">Telegram backup · saved in this browser</div></div><button id="logout" class="hidden">Log out</button></div></header>
+  <main>
+    <section id="toolbar" class="panel hidden">
+      <label>From date<input id="from" type="date"></label>
+      <label>To date<input id="to" type="date"></label>
+      <label class="search">Search<input id="query" type="search" placeholder="File name or folder path"></label>
+      <button id="sync">Sync JSON history</button><button id="refresh" class="secondary">Refresh</button>
+      <button id="clear" class="danger">Clear local index</button>
+    </section>
+    <div id="status" class="status">Connect your Telegram account to start.</div>
+    <section id="grid" class="grid"></section>
+    <button id="more" class="secondary hidden">Load more</button>
+  </main>
+
+  <div id="login" class="veil"><form id="loginForm" class="login">
+    <h2>Connect Telegram</h2>
+    <p class="sub">Sign in with the Telegram account that can access both backup chats. Your login and gallery index stay in this browser.</p>
+    <label>API ID<input id="apiId" inputmode="numeric" required placeholder="From my.telegram.org"></label>
+    <label>API hash<input id="apiHash" required autocomplete="off" placeholder="From my.telegram.org"></label>
+    <label>Phone number<input id="phone" autocomplete="tel" placeholder="+91…"></label>
+    <button id="connect" type="submit">Connect</button>
+    <p id="loginError" class="error"></p>
+  </form></div>
+
+  <div id="modal" class="veil hidden"><section class="modalbox">
+    <div class="modalbar"><strong id="modalTitle"></strong><button id="closeModal" class="secondary">Close</button></div>
+    <div id="modalStatus" class="status"></div><img id="fullImage" class="full hidden" alt="Original file">
+    <a id="downloadOriginal" class="download hidden">Download original</a>
+  </section></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

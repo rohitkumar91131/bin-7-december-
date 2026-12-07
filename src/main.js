@@ -1,0 +1,371 @@
+import { TelegramClient } from "teleproto";
+import { StringSession } from "teleproto/sessions";
+import "./style.css";
+
+const BIN_CHAT_ID = "-1005959711219";
+const JSON_CHAT_ID = "-1005818508537";
+const HISTORY_PAGE = 24;
+const VISIBLE_PAGE = 120;
+const DB_NAME = "bin-gallery-local";
+const $ = (selector) => document.querySelector(selector);
+const state = { client: null, binPeer: null, jsonPeer: null, files: [], rendered: 0, urls: new Set(), liveTimer: null, working: false };
+
+const dbReady = new Promise((resolve, reject) => {
+  const request = indexedDB.open(DB_NAME, 1);
+  request.onupgradeneeded = () => {
+    const db = request.result;
+    db.createObjectStore("files", { keyPath: "file_id" });
+    db.createObjectStore("thumbs", { keyPath: "asset_id" });
+    db.createObjectStore("processed", { keyPath: "message_id" });
+    db.createObjectStore("meta", { keyPath: "key" });
+  };
+  request.onsuccess = () => resolve(request.result);
+  request.onerror = () => reject(request.error);
+});
+
+async function dbRequest(storeName, mode, method, value) {
+  const db = await dbReady;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, mode);
+    const store = tx.objectStore(storeName);
+    const request = method === "getAll" ? store.getAll() : method === "clear" ? store.clear() : method === "delete" ? store.delete(value) : method === "get" ? store.get(value) : store.put(value);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+const getMeta = async (key) => (await dbRequest("meta", "readonly", "get", key))?.value;
+const setMeta = (key, value) => dbRequest("meta", "readwrite", "put", { key, value });
+
+function say(message) { $("#status").textContent = message; }
+function bytesToBlob(data, type = "application/octet-stream") {
+  if (data instanceof Blob) return data;
+  return new Blob([data], { type });
+}
+async function digest(bytes) {
+  const buffer = bytes instanceof Blob ? await bytes.arrayBuffer() : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  return [...new Uint8Array(await crypto.subtle.digest("SHA-256", buffer))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function messageName(message) {
+  return message?.file?.name || message?.media?.document?.attributes?.find((item) => item.fileName)?.fileName || "";
+}
+function normId(value) {
+  const id = value?.toString?.() ?? String(value ?? "");
+  return id.startsWith("-100") ? id.slice(4) : id;
+}
+function matchingDialog(dialog, target) {
+  const wanted = normId(target);
+  return [dialog?.id, dialog?.entity?.id, dialog?.entity?.channelId, dialog?.entity?.chatId]
+    .some((id) => id !== undefined && normId(id) === wanted);
+}
+function localDate(mtimeNs) {
+  const ms = Number(mtimeNs || 0) / 1e6;
+  return new Date(ms).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+async function fileId(path, size, mtimeNs) {
+  return digest(new TextEncoder().encode(`${path}\0${size}\0${mtimeNs}`));
+}
+function extension(path) { return (path.split(".").pop() || "").toLowerCase(); }
+function formatSize(value) {
+  let number = Number(value || 0), unit = 0;
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  while (number >= 1024 && unit < units.length - 1) { number /= 1024; unit++; }
+  return unit ? `${number.toFixed(1)} ${units[unit]}` : `${number} B`;
+}
+function mimeFor(extensionName) {
+  return ({ jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", avif: "image/avif", mp4: "video/mp4", pdf: "application/pdf" })[extensionName] || "application/octet-stream";
+}
+
+async function saveManifest(manifest, jsonMessage) {
+  if (!manifest || manifest.schema !== "ubuntu-linked-backup-v1") return false;
+  const files = new Map();
+  const fileFor = async (entry) => {
+    const path = String(entry.path || "");
+    const size = Number(entry.original_size || 0);
+    const mtimeNs = String(entry.mtime_ns || "0");
+    const id = await fileId(path, size, mtimeNs);
+    if (!files.has(id)) files.set(id, {
+      file_id: id, path, display_name: path.split("/").pop() || path,
+      original_size: size, mtime_ns: mtimeNs, file_date: localDate(mtimeNs), extension: extension(path),
+      parts: [], assets: [],
+    });
+    return files.get(id);
+  };
+
+  for (const part of manifest.parts || []) {
+    const record = await fileFor(part);
+    record.parts.push({
+      part_id: String(part.part_id), batch_id: String(manifest.batch_id),
+      manifest_message_id: Number(jsonMessage.id), part_number: Number(part.part_number || 1),
+      total_parts: Number(part.total_parts || 1), size_bytes: Number(part.size_bytes || 0),
+      sha256: part.sha256 || "", telegram_message_id: Number(part.telegram_message_id),
+    });
+  }
+  for (const asset of manifest.assets || []) {
+    const record = await fileFor(asset);
+    record.assets.push({
+      asset_id: String(asset.asset_id), kind: String(asset.kind || "thumbnail"),
+      batch_id: String(manifest.batch_id), manifest_message_id: Number(jsonMessage.id),
+      size_bytes: Number(asset.size_bytes || 0), sha256: asset.sha256 || "",
+      telegram_message_id: Number(asset.telegram_message_id),
+    });
+  }
+
+  for (const record of files.values()) {
+    const previous = await dbRequest("files", "readonly", "get", record.file_id);
+    const merge = (oldRows, newRows, key) => [...new Map([...(oldRows || []), ...newRows].map((row) => [row[key], row])).values()];
+    record.parts = merge(previous?.parts, record.parts, "part_id");
+    record.assets = merge(previous?.assets, record.assets, "asset_id");
+    await dbRequest("files", "readwrite", "put", record);
+  }
+  await dbRequest("processed", "readwrite", "put", { message_id: Number(jsonMessage.id), synced_at: Date.now() });
+  return true;
+}
+
+async function processJsonMessage(message) {
+  if (!message || !message.media || !messageName(message).toLowerCase().endsWith(".json")) return false;
+  const id = Number(message.id);
+  if (await dbRequest("processed", "readonly", "get", id)) return false;
+  const downloaded = await state.client.downloadMedia(message);
+  if (!downloaded) return false;
+  const text = await bytesToBlob(downloaded, "application/json").text();
+  let manifest;
+  try { manifest = JSON.parse(text.replace(/^\uFEFF/, "")); }
+  catch { await dbRequest("processed", "readwrite", "put", { message_id: id, skipped: "invalid JSON" }); return false; }
+  if (manifest?.schema !== "ubuntu-linked-backup-v1") {
+    await dbRequest("processed", "readwrite", "put", { message_id: id, skipped: "unsupported schema" });
+    return false;
+  }
+  await saveManifest(manifest, message);
+  return true;
+}
+
+async function findPeers(client) {
+  const dialogs = await client.getDialogs({ limit: 1000 });
+  const bin = Array.from(dialogs).find((dialog) => matchingDialog(dialog, BIN_CHAT_ID));
+  const json = Array.from(dialogs).find((dialog) => matchingDialog(dialog, JSON_CHAT_ID));
+  if (!bin || !json) throw new Error("This Telegram account must be a member of both Bin and JSON backup chats. Check access to chat IDs -1005959711219 and -1005818508537.");
+  return { binPeer: bin.entity, jsonPeer: json.entity };
+}
+
+async function connectTelegram(apiIdValue, apiHashValue, phoneValue) {
+  const apiId = Number(apiIdValue);
+  const apiHash = apiHashValue.trim();
+  if (!Number.isInteger(apiId) || apiId < 1 || !apiHash) throw new Error("Enter the API ID and API hash from my.telegram.org.");
+  const savedSession = await getMeta("telegramSession") || "";
+  const client = new TelegramClient(new StringSession(savedSession), apiId, apiHash, { connectionRetries: 5 });
+  const ask = (label) => {
+    const value = window.prompt(label);
+    if (!value) throw new Error("Telegram sign-in cancelled.");
+    return value.trim();
+  };
+  try {
+    await client.start({
+      phoneNumber: async () => phoneValue.trim() || ask("Telegram phone number (include country code):"),
+      phoneCode: async (_isCodeViaApp, info) => ask(`Telegram login code${info?.type ? ` (${info.type})` : ""}:`),
+      password: async () => ask("Telegram two-step verification password:"),
+      emailAddress: async () => ask("Telegram login email:"),
+      emailVerification: async () => ask("Telegram email verification code:"),
+      onError: (error) => { console.warn("Telegram authorization error", error.message); },
+    });
+    const peers = await findPeers(client);
+    await setMeta("telegramSession", client.session.save());
+    state.client = client;
+    state.binPeer = peers.binPeer;
+    state.jsonPeer = peers.jsonPeer;
+    return client.getMe();
+  } catch (error) {
+    await client.disconnect().catch(() => {});
+    throw error;
+  }
+}
+
+async function loadLocalFiles() {
+  state.files = await dbRequest("files", "readonly", "getAll");
+  state.files.sort((a, b) => b.file_date.localeCompare(a.file_date) || a.display_name.localeCompare(b.display_name));
+  const days = state.files.map((item) => item.file_date).sort();
+  if (days.length) {
+    $("#from").min = days[0]; $("#from").max = days.at(-1);
+    $("#to").min = days[0]; $("#to").max = days.at(-1);
+  }
+  $("#toolbar").classList.remove("hidden");
+  $("#logout").classList.remove("hidden");
+  $("#login").classList.add("hidden");
+  render(true);
+}
+
+function filteredFiles() {
+  const from = $("#from").value, to = $("#to").value, query = $("#query").value.toLowerCase().trim();
+  return state.files.filter((item) => (!from || item.file_date >= from) && (!to || item.file_date <= to) && (!query || item.path.toLowerCase().includes(query)));
+}
+function releaseUrls() { for (const url of state.urls) URL.revokeObjectURL(url); state.urls.clear(); }
+function createUrl(blob) { const url = URL.createObjectURL(blob); state.urls.add(url); return url; }
+
+async function fetchTelegramMedia(chat, messageId) {
+  const result = await state.client.getMessages(chat, { ids: [Number(messageId)] });
+  const message = Array.from(result)[0];
+  if (!message) throw new Error(`Telegram message ${messageId} was not found.`);
+  const data = await state.client.downloadMedia(message);
+  if (!data) throw new Error(`Telegram message ${messageId} has no downloadable media.`);
+  return { message, blob: bytesToBlob(data, message.file?.mimeType || "application/octet-stream") };
+}
+
+async function showThumb(image, file) {
+  const asset = file.assets.filter((row) => row.kind === "thumbnail").sort((a, b) => b.telegram_message_id - a.telegram_message_id)[0];
+  if (!asset || !state.client) return;
+  try {
+    let cached = await dbRequest("thumbs", "readonly", "get", asset.asset_id);
+    let blob = cached?.blob;
+    if (!blob) {
+      const item = await fetchTelegramMedia(state.binPeer, asset.telegram_message_id);
+      blob = item.blob;
+      if (asset.sha256 && await digest(blob) !== asset.sha256.toLowerCase()) throw new Error("Thumbnail checksum mismatch.");
+      await dbRequest("thumbs", "readwrite", "put", { asset_id: asset.asset_id, blob });
+    }
+    image.src = createUrl(blob);
+  } catch (error) { image.alt = "Preview unavailable"; image.title = error.message; }
+}
+
+function makeCard(file) {
+  const article = document.createElement("article"); article.className = "card";
+  const image = document.createElement("img"); image.className = "thumb"; image.loading = "lazy"; image.alt = "Thumbnail";
+  article.append(image);
+  const info = document.createElement("div"); info.className = "info";
+  const name = document.createElement("div"); name.className = "name"; name.textContent = file.display_name; name.title = file.display_name;
+  const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = `${file.file_date} · ${formatSize(file.original_size)}`;
+  const path = document.createElement("div"); path.className = "path"; path.textContent = file.path; path.title = file.path;
+  const button = document.createElement("button"); button.className = "open"; button.dataset.file = file.file_id; button.textContent = "Open original";
+  info.append(name, meta, path, button); article.append(info);
+  image.addEventListener("load", () => {});
+  if (state.client) showThumb(image, file);
+  return article;
+}
+
+function render(reset = false) {
+  if (reset) { state.rendered = 0; releaseUrls(); $("#grid").replaceChildren(); }
+  const matches = filteredFiles();
+  if (reset && matches.length === 0) {
+    const empty = document.createElement("div"); empty.className = "empty"; empty.textContent = "No saved previews yet. Click Sync JSON history to import the manifests."; $("#grid").append(empty);
+  }
+  const batch = matches.slice(state.rendered, state.rendered + VISIBLE_PAGE);
+  for (const file of batch) $("#grid").append(makeCard(file));
+  state.rendered += batch.length;
+  $("#more").classList.toggle("hidden", state.rendered >= matches.length);
+  if (!state.working) say(`${matches.length.toLocaleString()} files saved locally · JSON sync checks for new uploads while this page stays open.`);
+}
+
+async function syncHistory() {
+  if (!state.client || state.working) return;
+  state.working = true; $("#sync").disabled = true;
+  try {
+    let cursor = Number(await getMeta("historyCursor") || 0), scanned = Number(await getMeta("historyScanned") || 0), imported = Number(await getMeta("historyImported") || 0);
+    while (true) {
+      const messages = Array.from(await state.client.getMessages(state.jsonPeer, { limit: HISTORY_PAGE, offsetId: cursor }));
+      if (!messages.length) { await setMeta("historyComplete", true); break; }
+      const nextCursor = Math.min(...messages.map((message) => Number(message.id)));
+      for (const message of messages) {
+        scanned++;
+        if (messageName(message).toLowerCase().endsWith(".json")) {
+          try { if (await processJsonMessage(message)) imported++; }
+          catch (error) { console.warn(`Manifest ${message.id} failed and will retry`, error); throw error; }
+        }
+      }
+      cursor = nextCursor; await setMeta("historyCursor", cursor); await setMeta("historyScanned", scanned); await setMeta("historyImported", imported);
+      say(`Reading JSON chat…\n${scanned.toLocaleString()} messages scanned · ${imported.toLocaleString()} manifests parsed`);
+      await loadLocalFiles(); state.working = true;
+      if (messages.length < HISTORY_PAGE) { await setMeta("historyComplete", true); break; }
+      await new Promise((resolve) => setTimeout(resolve, 180));
+    }
+    await loadLocalFiles();
+    say(`History sync complete · ${scanned.toLocaleString()} messages scanned · ${imported.toLocaleString()} manifests parsed · saved in this browser.`);
+  } catch (error) { say(`Sync paused: ${error.message}\nClick Sync JSON history to resume.`); }
+  finally { state.working = false; $("#sync").disabled = false; }
+}
+
+async function pollNewJson() {
+  if (!state.client || !state.jsonPeer || state.working) return;
+  try {
+    let cursor = Number(await getMeta("liveCursor") || 0);
+    if (!cursor) {
+      const newest = Array.from(await state.client.getMessages(state.jsonPeer, { limit: 1 }))[0];
+      cursor = Number(newest?.id || 0); await setMeta("liveCursor", cursor); return;
+    }
+    const messages = Array.from(await state.client.getMessages(state.jsonPeer, { minId: cursor, limit: 60, reverse: true }));
+    for (const message of messages) if (await processJsonMessage(message)) {
+      cursor = Math.max(cursor, Number(message.id));
+      await setMeta("liveCursor", cursor);
+      await loadLocalFiles();
+      say(`New JSON manifest parsed · ${messageName(message)} · saved in this browser.`);
+    }
+    if (messages.length) await setMeta("liveCursor", Math.max(cursor, ...messages.map((message) => Number(message.id))));
+  } catch (error) { console.warn("Live JSON check failed", error); }
+}
+
+async function openOriginal(file) {
+  const batches = new Map();
+  for (const part of file.parts) {
+    const batch = batches.get(part.batch_id) || { manifestId: 0, parts: [] };
+    batch.manifestId = Math.max(batch.manifestId, part.manifest_message_id);
+    batch.parts.push(part); batches.set(part.batch_id, batch);
+  }
+  const selected = [...batches.values()].sort((a, b) => b.manifestId - a.manifestId)[0];
+  if (!selected?.parts.length) throw new Error("No original-file parts were found in the saved manifests.");
+  selected.parts.sort((a, b) => a.part_number - b.part_number);
+  if (selected.parts.length !== selected.parts[0].total_parts) throw new Error("Some original-file parts are missing from the manifest.");
+  const totalBytes = selected.parts.reduce((sum, part) => sum + part.size_bytes, 0);
+  if (totalBytes > 450 * 1024 * 1024) throw new Error("This original is over 450 MiB; browser memory may not be enough to assemble it here.");
+  $("#modalTitle").textContent = file.display_name;
+  $("#modalStatus").textContent = `Fetching ${selected.parts.length} part(s) from Telegram…`;
+  $("#fullImage").classList.add("hidden"); $("#downloadOriginal").classList.add("hidden"); $("#modal").classList.remove("hidden");
+  const chunks = [];
+  for (let index = 0; index < selected.parts.length; index++) {
+    const part = selected.parts[index];
+    const { blob } = await fetchTelegramMedia(state.binPeer, part.telegram_message_id);
+    if (part.sha256 && await digest(blob) !== part.sha256.toLowerCase()) throw new Error(`Checksum mismatch in part ${part.part_number}.`);
+    chunks.push(blob);
+    $("#modalStatus").textContent = `Downloaded part ${index + 1} of ${selected.parts.length}…`;
+  }
+  const blob = new Blob(chunks, { type: mimeFor(file.extension) });
+  if (blob.size !== Number(file.original_size)) throw new Error("Assembled file size does not match the manifest.");
+  const url = createUrl(blob);
+  $("#modalStatus").textContent = `${file.path} · ${formatSize(blob.size)}`;
+  if (blob.type.startsWith("image/")) { $("#fullImage").src = url; $("#fullImage").classList.remove("hidden"); }
+  const link = $("#downloadOriginal"); link.href = url; link.download = file.display_name; link.classList.remove("hidden");
+}
+
+$("#loginForm").addEventListener("submit", async (event) => {
+  event.preventDefault(); $("#loginError").textContent = ""; $("#connect").disabled = true;
+  try {
+    say("Connecting directly to Telegram…");
+    const user = await connectTelegram($("#apiId").value, $("#apiHash").value, $("#phone").value);
+    $("#login").classList.add("hidden"); $("#toolbar").classList.remove("hidden"); $("#logout").classList.remove("hidden");
+    await loadLocalFiles(); say(`Connected as ${user.firstName || user.username || "Telegram user"}. Resolving backup chats…`);
+    await pollNewJson(); state.liveTimer = setInterval(pollNewJson, 30000);
+  } catch (error) { $("#loginError").textContent = error.message; say("Telegram connection did not complete."); }
+  finally { $("#connect").disabled = false; }
+});
+$("#sync").addEventListener("click", syncHistory);
+$("#refresh").addEventListener("click", () => loadLocalFiles().catch((error) => say(error.message)));
+$("#query").addEventListener("input", () => render(true));
+$("#from").addEventListener("change", () => render(true));
+$("#to").addEventListener("change", () => render(true));
+$("#more").addEventListener("click", () => render(false));
+$("#clear").addEventListener("click", async () => {
+  if (!window.confirm("Delete the saved gallery index and thumbnail cache from this browser?")) return;
+  await Promise.all(["files", "thumbs", "processed"].map((name) => dbRequest(name, "readwrite", "clear")));
+  await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
+  await loadLocalFiles();
+});
+$("#logout").addEventListener("click", async () => {
+  if (state.liveTimer) clearInterval(state.liveTimer);
+  await state.client?.disconnect(); state.client = null; state.binPeer = null; state.jsonPeer = null;
+  await dbRequest("meta", "readwrite", "delete", "telegramSession");
+  $("#login").classList.remove("hidden"); $("#toolbar").classList.add("hidden"); $("#logout").classList.add("hidden");
+  say("Telegram disconnected. The saved local gallery index remains in this browser.");
+});
+$("#grid").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-file]"); if (!button) return;
+  const file = state.files.find((item) => item.file_id === button.dataset.file);
+  try { await openOriginal(file); } catch (error) { $("#modal").classList.remove("hidden"); $("#modalStatus").textContent = error.message; }
+});
+$("#closeModal").addEventListener("click", () => { $("#modal").classList.add("hidden"); $("#fullImage").src = ""; });
+$("#modal").addEventListener("click", (event) => { if (event.target.id === "modal") $("#closeModal").click(); });

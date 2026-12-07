@@ -4,3 +4,5 @@ telegram_gallery_session*
 telegram_worker_session*
 __pycache__/
 .venv/
+node_modules/
+dist/
