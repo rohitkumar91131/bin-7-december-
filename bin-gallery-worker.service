@@ -1,0 +1,15 @@
+[Unit]
+Description=Bin Gallery Telegram JSON manifest sync worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/rohit-kumar/Desktop/bin/telegram-gallery
+EnvironmentFile=/home/rohit-kumar/Desktop/bin/telegram-gallery/.env
+ExecStart=/home/rohit-kumar/Desktop/bin/telegram-gallery/.venv/bin/python /home/rohit-kumar/Desktop/bin/telegram-gallery/worker.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

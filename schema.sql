@@ -6,8 +6,12 @@ create table if not exists public.backup_batches (
   uploaded_bytes bigint not null default 0,
   manifest_name text not null,
   parts_count integer not null default 0,
-  assets_count integer not null default 0
+  assets_count integer not null default 0,
+  json_chat_id bigint,
+  json_chat_message_id bigint
 );
+alter table public.backup_batches add column if not exists json_chat_id bigint;
+alter table public.backup_batches add column if not exists json_chat_message_id bigint;
 create table if not exists public.backup_files (
   file_id text primary key,
   path text not null,
@@ -42,8 +46,18 @@ create table if not exists public.backup_assets (
   batch_id bigint not null references public.backup_batches(batch_id) on delete cascade
 );
 create index if not exists backup_assets_kind_idx on public.backup_assets(kind, file_id);
+create table if not exists public.telegram_manifest_sync (
+  json_chat_id bigint not null,
+  message_id bigint not null,
+  batch_id bigint not null references public.backup_batches(batch_id) on delete cascade,
+  manifest_name text not null,
+  synced_at timestamptz not null default now(),
+  primary key (json_chat_id, message_id)
+);
+create index if not exists telegram_manifest_sync_batch_idx on public.telegram_manifest_sync(batch_id);
 alter table public.backup_batches enable row level security;
 alter table public.backup_files enable row level security;
 alter table public.backup_parts enable row level security;
 alter table public.backup_assets enable row level security;
+alter table public.telegram_manifest_sync enable row level security;
 -- Local Python only: the service-role key bypasses RLS. Never expose it in browser code.

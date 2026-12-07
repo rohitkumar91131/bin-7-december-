@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import os
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import streamlit as st
+from streamlit_autorefresh import st_autorefresh
 from dotenv import load_dotenv
 from supabase import create_client
 from telethon import TelegramClient
@@ -19,18 +19,18 @@ APP = Path(__file__).resolve().parent
 CACHE = APP / ".cache"
 CACHE.mkdir(exist_ok=True)
 TZ = ZoneInfo(os.getenv("GALLERY_TIMEZONE", "Asia/Kolkata"))
-MANIFEST_DIR = os.getenv("MANIFEST_DIR", "/home/rohit-kumar/telegram-backup/manifests")
 SESSION = os.getenv("TELEGRAM_SESSION", str(APP / "telegram_gallery_session"))
 st.set_page_config(page_title="Bin Gallery", page_icon="🖼️", layout="wide")
 st.title("🖼️ Bin Gallery")
 st.caption("Telegram backup gallery · date-wise filter")
+st_autorefresh(interval=30_000, key="gallery-auto-refresh")
 
 
 def cfg():
     return {
         "url": os.getenv("SUPABASE_URL", "").strip(),
         "key": os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip(),
-        "chat": os.getenv("TELEGRAM_CHAT_ID", "-1005959711219").strip(),
+        "chat": os.getenv("TELEGRAM_BIN_CHAT_ID", "-1005959711219").strip(),
         "api_id": st.session_state.get("tg_api_id") or os.getenv("TELEGRAM_API_ID", ""),
         "api_hash": st.session_state.get("tg_api_hash") or os.getenv("TELEGRAM_API_HASH", ""),
         "session": os.getenv("TELEGRAM_SESSION", SESSION),
@@ -51,67 +51,8 @@ def tg():
     return TelegramClient(c["session"], int(c["api_id"]), c["api_hash"], request_retries=3)
 
 
-def file_id(path: str, size: int, mtime: int) -> str:
-    return hashlib.sha256(f"{path}\0{size}\0{mtime}".encode()).hexdigest()
-
-
 def file_date(mtime: int) -> datetime:
     return datetime.fromtimestamp(mtime / 1_000_000_000, TZ)
-
-
-def parse_manifests(folder: Path):
-    batches, files, parts, assets, errors = {}, {}, {}, {}, []
-    paths = sorted(folder.glob("*.json"))
-    if not folder.is_dir():
-        raise RuntimeError(f"Manifest folder नहीं मिला: {folder}")
-    for mf in paths:
-        try:
-            obj = json.loads(mf.read_text(encoding="utf-8"))
-            batch = int(obj["batch_id"])
-            batches[batch] = {
-                "batch_id": batch, "generated_at": obj.get("generated_at"),
-                "bin_chat_id": int(obj.get("bin_chat_id", -1005959711219)),
-                "uploaded_bytes": int(obj.get("uploaded_bytes", 0)),
-                "manifest_name": mf.name, "parts_count": len(obj.get("parts", [])),
-                "assets_count": len(obj.get("assets", [])),
-            }
-            for p in obj.get("parts", []):
-                path = str(p["path"])
-                size, mtime = int(p.get("original_size", 0)), int(p.get("mtime_ns", 0))
-                fid = file_id(path, size, mtime)
-                files[fid] = {"file_id": fid, "path": path, "display_name": Path(path).name,
-                    "original_size": size, "mtime_ns": mtime, "file_date": file_date(mtime).isoformat(),
-                    "extension": Path(path).suffix.lower(), "is_folder": False}
-                pid = str(p["part_id"])
-                parts[pid] = {"part_id": pid, "file_id": fid,
-                    "part_number": int(p.get("part_number", 1)), "total_parts": int(p.get("total_parts", 1)),
-                    "size_bytes": int(p.get("size_bytes", 0)), "sha256": p.get("sha256"),
-                    "telegram_message_id": int(p["telegram_message_id"]), "batch_id": batch,
-                    "previous_part": p.get("previous_part"), "next_part": p.get("next_part")}
-            for a in obj.get("assets", []):
-                path = str(a["path"])
-                size, mtime = int(a.get("original_size", 0)), int(a.get("mtime_ns", 0))
-                fid = file_id(path, size, mtime)
-                files.setdefault(fid, {"file_id": fid, "path": path, "display_name": Path(path).name,
-                    "original_size": size, "mtime_ns": mtime, "file_date": file_date(mtime).isoformat(),
-                    "extension": Path(path).suffix.lower(), "is_folder": False})
-                aid = str(a["asset_id"])
-                assets[aid] = {"asset_id": aid, "file_id": fid, "kind": str(a.get("kind", "thumbnail")),
-                    "size_bytes": int(a.get("size_bytes", 0)), "sha256": a.get("sha256"),
-                    "telegram_message_id": int(a["telegram_message_id"]), "batch_id": batch}
-        except Exception as exc:
-            errors.append(f"{mf.name}: {exc}")
-    return paths, batches, list(files.values()), list(parts.values()), list(assets.values()), errors
-
-
-def sync_manifests(folder: Path):
-    paths, batches, files, parts, assets, errors = parse_manifests(folder)
-    client = supa()
-    for table, rows in (("backup_batches", list(batches.values())), ("backup_files", files),
-                        ("backup_parts", parts), ("backup_assets", assets)):
-        for i in range(0, len(rows), 100):
-            client.table(table).upsert(rows[i:i + 100]).execute()
-    return len(paths), len(files), len(parts), len(assets), errors
 
 
 def fetch_all(table: str):
@@ -218,20 +159,20 @@ def human_size(n):
         n /= 1024
 
 
-# Sidebar connections, import and user-login controls.
+# The separate worker watches the JSON chat and writes manifests into Supabase.
 with st.sidebar:
     st.header("Connections")
-    st.text_input("Manifest folder", value=MANIFEST_DIR, key="manifest_dir")
-    if st.button("JSON manifests → Supabase", use_container_width=True):
-        try:
-            with st.spinner("JSON manifests sync हो रहे हैं…"):
-                stats = sync_manifests(Path(st.session_state.manifest_dir).expanduser())
-            st.success(f"{stats[0]} JSON · {stats[1]} files · {stats[2]} parts · {stats[3]} previews")
-            if stats[4]:
-                st.warning("Skipped: " + "; ".join(stats[4][:5]))
-            st.cache_data.clear()
-        except Exception as exc:
-            st.error(str(exc))
+    st.caption(f"Media: Bin chat `{cfg()['chat']}`")
+    st.caption(f"Manifest listener: JSON chat `{os.getenv('TELEGRAM_JSON_CHAT_ID', '-1005818508537')}`")
+    try:
+        recent = supa().table("backup_batches").select("generated_at,manifest_name").order(
+            "generated_at", desc=True).limit(1).execute().data or []
+        if recent:
+            st.success(f"Latest manifest sync: {recent[0].get('generated_at') or recent[0].get('manifest_name')}")
+        else:
+            st.info("JSON worker अभी तक कोई manifest sync नहीं कर पाया।")
+    except Exception as exc:
+        st.warning(f"Supabase status unavailable: {exc}")
 
     st.divider()
     st.subheader("Telegram user login")
@@ -270,7 +211,7 @@ with st.sidebar:
                         st.rerun()
                 except Exception as exc:
                     st.error(str(exc))
-    st.caption("Telegram session इस computer पर local रहती है।")
+    st.caption("Gallery session local है। JSON chat sync के लिए `worker.py` अलग से चालू रखें।")
 
 
 @st.cache_data(ttl=30, show_spinner=False)
@@ -281,7 +222,7 @@ try:
     all_files, all_assets = gallery_data()
 except Exception as exc:
     st.error(f"Supabase से data नहीं मिला: {exc}")
-    st.info("पहले schema.sql चलाएँ, .env भरें, फिर JSON manifests sync करें।")
+    st.info("पहले schema.sql चलाएँ, .env भरें, और `python worker.py` से JSON chat listener चालू करें।")
     st.stop()
 file_map = {r["file_id"]: r for r in all_files}
 thumb_map = {}
