@@ -17,7 +17,7 @@ const thumbObserver = new IntersectionObserver((entries) => {
     if (!entry.isIntersecting) continue;
     thumbObserver.unobserve(entry.target);
     const file = state.files.find((item) => item.file_id === entry.target.dataset.openFile);
-    if (file) showThumb(entry.target, file);
+    if (file) showPreview(entry.target, file);
   }
 }, { rootMargin: "500px 0px" });
 
@@ -249,8 +249,13 @@ async function fetchTelegramMedia(chat, messageId) {
   return { message, blob: bytesToBlob(data, message.file?.mimeType || "application/octet-stream") };
 }
 
-async function showThumb(image, file) {
-  const asset = file.assets.filter((row) => row.kind === "thumbnail").sort((a, b) => b.telegram_message_id - a.telegram_message_id)[0];
+async function showPreview(media, file) {
+  const isVideo = ["mp4", "mov", "mkv", "webm"].includes(file.extension);
+  const preferredKinds = isVideo ? ["preview", "thumbnail"] : ["thumbnail", "preview"];
+  const asset = preferredKinds.map((kind) => file.assets
+    .filter((row) => row.kind === kind)
+    .sort((a, b) => b.telegram_message_id - a.telegram_message_id)[0])
+    .find(Boolean);
   if (!asset || !state.client) return;
   try {
     const cached = await dbRequest("thumbs", "readonly", "get", asset.asset_id);
@@ -262,17 +267,24 @@ async function showThumb(image, file) {
     if (!blob) {
       const item = await fetchTelegramMedia(state.binPeer, asset.telegram_message_id);
       blob = item.blob;
-      if (asset.sha256 && await digest(blob) !== asset.sha256.toLowerCase()) throw new Error("Thumbnail checksum mismatch.");
+      if (asset.sha256 && await digest(blob) !== asset.sha256.toLowerCase()) throw new Error("Preview checksum mismatch.");
       await dbRequest("thumbs", "readwrite", "put", { asset_id: asset.asset_id, blob, expires_at: Date.now() + THUMB_CACHE_MS });
     }
-    image.src = createUrl(blob);
-  } catch (error) { image.alt = "Preview unavailable"; image.title = error.message; }
+    media.src = createUrl(blob);
+    if (media instanceof HTMLVideoElement) media.play().catch(() => {});
+  } catch (error) {
+    media.title = error.message;
+    media.classList.add("thumb-missing");
+  }
 }
 
 function makeCard(file) {
   const article = document.createElement("article"); article.className = "card";
-  const image = document.createElement("img"); image.className = "thumb"; image.loading = "lazy"; image.alt = "Thumbnail"; image.dataset.openFile = file.file_id;
-  image.onerror = () => { image.removeAttribute("src"); image.alt = ""; image.classList.add("thumb-missing"); };
+  const isVideo = ["mp4", "mov", "mkv", "webm"].includes(file.extension);
+  const image = document.createElement(isVideo ? "video" : "img"); image.className = "thumb"; image.dataset.openFile = file.file_id;
+  if (isVideo) { image.muted = true; image.loop = true; image.autoplay = true; image.playsInline = true; image.preload = "none"; image.setAttribute("aria-label", "Video preview"); }
+  else { image.loading = "lazy"; image.alt = "Thumbnail"; }
+  image.onerror = () => { image.removeAttribute("src"); image.classList.add("thumb-missing"); };
   const media = document.createElement("div"); media.className = "media";
   const date = document.createElement("time"); date.className = "date"; date.textContent = file.file_date; date.dateTime = file.file_date;
   media.append(image, date); article.append(media);
@@ -387,11 +399,12 @@ async function fetchOriginal(file) {
 async function openOriginal(file) {
   $("#modalTitle").textContent = file.display_name;
   $("#modalStatus").textContent = "Fetching original from Telegram…";
-  $("#fullImage").classList.add("hidden"); $("#downloadOriginal").classList.add("hidden"); $("#modal").classList.remove("hidden");
+  $("#fullImage").classList.add("hidden"); $("#fullVideo").classList.add("hidden"); $("#fullVideo").pause(); $("#downloadOriginal").classList.add("hidden"); $("#modal").classList.remove("hidden");
   try {
     const blob = await fetchOriginal(file), url = setModalUrl(blob);
     $("#modalStatus").textContent = `${file.path} · ${formatSize(blob.size)} · cached for 7 days`;
     if (blob.type.startsWith("image/")) { $("#fullImage").src = url; $("#fullImage").classList.remove("hidden"); }
+    else if (blob.type.startsWith("video/")) { $("#fullVideo").src = url; $("#fullVideo").classList.remove("hidden"); }
     const link = $("#downloadOriginal"); link.href = url; link.download = file.display_name; link.classList.remove("hidden");
   } catch (error) { $("#modalStatus").textContent = error.message; }
 }
@@ -446,7 +459,7 @@ $("#grid").addEventListener("click", async (event) => {
   if (downloadButton) await downloadFullHd(file, downloadButton);
   else await openOriginal(file);
 });
-$("#closeModal").addEventListener("click", () => { $("#modal").classList.add("hidden"); $("#fullImage").src = ""; if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
+$("#closeModal").addEventListener("click", () => { $("#modal").classList.add("hidden"); $("#fullImage").src = ""; $("#fullVideo").pause(); $("#fullVideo").src = ""; if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
 $("#modal").addEventListener("click", (event) => { if (event.target.id === "modal") $("#closeModal").click(); });
 
 (async function restoreSavedTelegramLogin() {
