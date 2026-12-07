@@ -59,6 +59,7 @@ function say(message) {
   $("#status").textContent = message;
   const loading = /^(checking this browser|restoring your saved telegram login|connecting directly to telegram|reading json chat|downloading\b|fetching original from telegram)/i.test(message);
   $("#waiting").classList.toggle("hidden", !loading);
+  $(".activity").classList.toggle("is-loading", loading);
 }
 function bytesToBlob(data, type = "application/octet-stream") {
   if (data instanceof Blob) return data;
