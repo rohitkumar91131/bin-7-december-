@@ -166,7 +166,7 @@ async function findPeers(client) {
   return { binPeer: bin.entity, jsonPeer: json.entity };
 }
 
-async function connectTelegram(apiIdValue, apiHashValue, phoneValue) {
+async function connectTelegram(apiIdValue, apiHashValue, phoneValue, restore = false) {
   const apiId = Number(apiIdValue);
   const apiHash = apiHashValue.trim();
   if (!Number.isInteger(apiId) || apiId < 1 || !apiHash) throw new Error("Enter the API ID and API hash from my.telegram.org.");
@@ -178,16 +178,22 @@ async function connectTelegram(apiIdValue, apiHashValue, phoneValue) {
     return value.trim();
   };
   try {
-    await client.start({
-      phoneNumber: async () => phoneValue.trim() || ask("Telegram phone number (include country code):"),
-      phoneCode: async (_isCodeViaApp, info) => ask(`Telegram login code${info?.type ? ` (${info.type})` : ""}:`),
-      password: async () => ask("Telegram two-step verification password:"),
-      emailAddress: async () => ask("Telegram login email:"),
-      emailVerification: async () => ask("Telegram email verification code:"),
-      onError: (error) => { console.warn("Telegram authorization error", error.message); },
-    });
+    if (restore) {
+      await client.connect();
+      if (!await client.checkAuthorization()) throw new Error("Saved Telegram login expired. Connect again.");
+    } else {
+      await client.start({
+        phoneNumber: async () => phoneValue.trim() || ask("Telegram phone number (include country code):"),
+        phoneCode: async (_isCodeViaApp, info) => ask(`Telegram login code${info?.type ? ` (${info.type})` : ""}:`),
+        password: async () => ask("Telegram two-step verification password:"),
+        emailAddress: async () => ask("Telegram login email:"),
+        emailVerification: async () => ask("Telegram email verification code:"),
+        onError: (error) => { console.warn("Telegram authorization error", error.message); },
+      });
+    }
     const peers = await findPeers(client);
     await setMeta("telegramSession", client.session.save());
+    await setMeta("telegramApi", { apiId, apiHash });
     state.client = client;
     state.binPeer = peers.binPeer;
     state.jsonPeer = peers.jsonPeer;
@@ -196,6 +202,21 @@ async function connectTelegram(apiIdValue, apiHashValue, phoneValue) {
     await client.disconnect().catch(() => {});
     throw error;
   }
+}
+
+async function activateTelegram(user) {
+  $("#login").classList.add("hidden");
+  $("#toolbar").classList.remove("hidden");
+  $("#logout").classList.remove("hidden");
+  await pruneExpiredCaches();
+  $("#apiHash").value = ""; $("#phone").value = "";
+  await loadLocalFiles();
+  say(`Connected as ${user.firstName || user.username || "Telegram user"}. New JSON check runs every 5 minutes.`);
+  await pollNewJson();
+  if (state.liveTimer) clearInterval(state.liveTimer);
+  state.liveTimer = setInterval(pollNewJson, 5 * 60 * 1000);
+  const historyCursor = await getMeta("historyCursor"), historyComplete = await getMeta("historyComplete");
+  if (historyCursor !== undefined && !historyComplete) setTimeout(syncHistory, 1000);
 }
 
 async function loadLocalFiles() {
@@ -275,7 +296,7 @@ function render(reset = false) {
   for (const file of batch) $("#grid").append(makeCard(file));
   state.rendered += batch.length;
   $("#sentinel").classList.toggle("hidden", state.rendered >= matches.length);
-  if (!state.working) say(`${matches.length.toLocaleString()} files saved locally · JSON sync checks for new uploads while this page stays open.`);
+  if (!state.working) say(`${matches.length.toLocaleString()} files saved locally · checks for new JSON every 5 minutes while this page stays open.`);
 }
 
 async function syncHistory() {
@@ -392,11 +413,7 @@ $("#loginForm").addEventListener("submit", async (event) => {
   try {
     say("Connecting directly to Telegram…");
     const user = await connectTelegram($("#apiId").value, $("#apiHash").value, $("#phone").value);
-    $("#login").classList.add("hidden"); $("#toolbar").classList.remove("hidden"); $("#logout").classList.remove("hidden");
-    await pruneExpiredCaches();
-    $("#apiHash").value = ""; $("#phone").value = "";
-    await loadLocalFiles(); say(`Connected as ${user.firstName || user.username || "Telegram user"}.`);
-    await pollNewJson(); state.liveTimer = setInterval(pollNewJson, 30000);
+    await activateTelegram(user);
   } catch (error) { $("#loginError").textContent = error.message; say("Telegram connection did not complete."); }
   finally { $("#connect").disabled = false; }
 });
@@ -416,7 +433,7 @@ $("#clear").addEventListener("click", async () => {
 $("#logout").addEventListener("click", async () => {
   if (state.liveTimer) clearInterval(state.liveTimer);
   await state.client?.disconnect(); state.client = null; state.binPeer = null; state.jsonPeer = null;
-  await dbRequest("meta", "readwrite", "delete", "telegramSession");
+  await Promise.all(["telegramSession", "telegramApi"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
   $("#login").classList.remove("hidden"); $("#toolbar").classList.add("hidden"); $("#logout").classList.add("hidden");
   say("Telegram disconnected. The saved local gallery index remains in this browser.");
 });
@@ -431,3 +448,23 @@ $("#grid").addEventListener("click", async (event) => {
 });
 $("#closeModal").addEventListener("click", () => { $("#modal").classList.add("hidden"); $("#fullImage").src = ""; if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
 $("#modal").addEventListener("click", (event) => { if (event.target.id === "modal") $("#closeModal").click(); });
+
+(async function restoreSavedTelegramLogin() {
+  try {
+    const [session, credentials] = await Promise.all([getMeta("telegramSession"), getMeta("telegramApi")]);
+    if (!session || !credentials?.apiId || !credentials?.apiHash) {
+      $("#login").classList.remove("hidden");
+      say("Connect your Telegram account to start.");
+      return;
+    }
+    $("#apiId").value = String(credentials.apiId);
+    $("#apiHash").value = credentials.apiHash;
+    say("Restoring your saved Telegram login…");
+    const user = await connectTelegram(credentials.apiId, credentials.apiHash, "", true);
+    await activateTelegram(user);
+  } catch (error) {
+    $("#login").classList.remove("hidden");
+    $("#loginError").textContent = `Couldn't restore the saved login: ${error.message}. Connect again to continue.`;
+    say("Telegram reconnect needed.");
+  }
+})();

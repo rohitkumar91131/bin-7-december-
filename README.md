@@ -5,16 +5,16 @@ The deployed app is a static Vite site. It connects from the user's browser to T
 ## Data and login
 
 - No Supabase, MongoDB, Bot API token, Vercel function, or server-side Telegram session is used.
-- The user's Telegram session and parsed file index are stored in that browser's IndexedDB. Thumbnail blobs are cached there too; full originals are fetched only when opened/downloaded.
+- The user's Telegram session, API ID/hash, and parsed file index are stored in that browser's IndexedDB. Thumbnail blobs are cached there too; full originals are fetched only when opened/downloaded.
 - The login form asks for the Telegram API ID/hash and phone number. The code and optional two-step password are requested by Telegram during sign-in. These values are used in the browser and are not sent to this app's server.
 - The signed-in Telegram account must be able to access Bin chat `-1005959711219` and JSON chat `-1005818508537`.
-- Click **Sync JSON history** once for older manifests. While the gallery stays open, it checks Telegram for new JSON posts every 30 seconds and parses them locally. Browser-only sync pauses when the page is closed.
+- Click **Sync JSON history** once for older manifests. If that history scan is interrupted, it resumes after the next automatic Telegram reconnect. New JSON posts are checked every 5 minutes while the gallery stays open and parsed locally. Browser-only sync pauses when the page is closed.
 - The card grid loads more files as you scroll. Dates appear on the cards; there is no date-range filter. Tapping a thumbnail opens the original, and **Full HD download** downloads it.
 - Viewed thumbnails are cached in IndexedDB for 30 days. Viewed or downloaded originals are cached for 7 days; expired cache entries are removed on connect.
-- **Clear local index** removes saved gallery metadata and thumbnail cache from that browser. Log out removes the saved Telegram session but keeps the index.
+- **Clear local index** removes saved gallery metadata and media cache from that browser. Log out removes the saved Telegram session and API ID/hash but keeps the index.
 - Originals above 450 MiB are refused to avoid exhausting browser memory while assembling multipart files.
 
-Do not sign in on a shared browser profile. The local Telegram session is an account credential available to scripts running on this site's origin. Log out and clear the browser's site data if access to the profile changes.
+Do not sign in on a shared browser profile. The local Telegram session is an account credential, and the saved API hash is available to scripts running on this site's origin. Log out and clear the browser's site data if access to the profile changes.
 
 ## Deploy on Vercel
 
