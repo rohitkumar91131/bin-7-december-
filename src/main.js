@@ -54,6 +54,18 @@ async function pruneExpiredCaches() {
 }
 const getMeta = async (key) => (await dbRequest("meta", "readonly", "get", key))?.value;
 const setMeta = (key, value) => dbRequest("meta", "readwrite", "put", { key, value });
+async function cacheWaitingGif() {
+  let blob = await getMeta("waitingGif");
+  if (!(blob instanceof Blob)) {
+    const response = await fetch("/waiting.gif");
+    if (!response.ok) throw new Error("Could not load the waiting GIF.");
+    blob = await response.blob();
+    await setMeta("waitingGif", blob);
+  }
+  const url = URL.createObjectURL(blob);
+  $("#waiting").src = url;
+  $("#modalWaiting").src = url;
+}
 
 function say(message) {
   $("#status").textContent = message;
@@ -502,6 +514,8 @@ $("#grid").addEventListener("click", async (event) => {
 });
 $("#closeModal").addEventListener("click", () => { $("#modal").classList.add("hidden"); $("#fullImage").src = ""; $("#fullVideo").pause(); $("#fullVideo").src = ""; if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
 $("#modal").addEventListener("click", (event) => { if (event.target.id === "modal") $("#closeModal").click(); });
+
+cacheWaitingGif().catch((error) => console.warn("Waiting GIF could not be saved in IndexedDB", error));
 
 (async function restoreSavedTelegramLogin() {
   try {
