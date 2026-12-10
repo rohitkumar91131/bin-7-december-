@@ -526,7 +526,7 @@ function render(reset = false, preserveCount = false) {
 
 async function syncHistory() {
   if (!state.client || state.working) return;
-  state.working = true; $("#sync").disabled = true; $("#syncIcon").src = "/syncing-bean.gif";
+  state.working = true; $("#sync").disabled = true; $("#syncIcon").src = "/mr-bean-sync-v2.gif";
   try {
     let latestImported = 0;
     say("Checking recent JSON manifests…");
