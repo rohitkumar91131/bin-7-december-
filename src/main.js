@@ -11,7 +11,7 @@ const THUMB_CACHE_MS = 30 * 24 * 60 * 60 * 1000;
 const ORIGINAL_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
 const DB_NAME = "bin-gallery-local";
 const $ = (selector) => document.querySelector(selector);
-const state = { client: null, binPeer: null, jsonPeer: null, files: [], rendered: 0, urls: new Set(), modalUrl: null, liveTimer: null, working: false };
+const state = { client: null, binPeer: null, jsonPeer: null, files: [], rendered: 0, urls: new Set(), cards: new Map(), modalUrl: null, liveTimer: null, working: false };
 const thumbObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     if (!entry.isIntersecting) continue;
@@ -248,6 +248,7 @@ async function activateTelegram(user) {
 }
 
 async function loadLocalFiles() {
+  const previouslyRendered = state.rendered;
   state.files = await dbRequest("files", "readonly", "getAll");
   for (const file of state.files) {
     file._latestManifestId = Math.max(0, ...(file.parts || []).map((part) => Number(part.manifest_message_id || 0)));
@@ -263,7 +264,7 @@ async function loadLocalFiles() {
   $("#toolbar").classList.remove("hidden");
   $("#accountActions").classList.remove("hidden");
   $("#login").classList.add("hidden");
-  render(true);
+  render(previouslyRendered === 0, previouslyRendered > 0);
 }
 
 function filteredFiles() {
@@ -310,7 +311,8 @@ async function showPreview(media, file) {
     .filter((row) => row.kind === kind)
     .sort((a, b) => b.telegram_message_id - a.telegram_message_id)[0])
     .find(Boolean);
-  if (!asset || !state.client) return;
+  if (!asset || !state.client || media.dataset.previewLoading === "true") return;
+  media.dataset.previewLoading = "true";
   try {
     const cached = await dbRequest("thumbs", "readonly", "get", asset.asset_id);
     let blob = cached?.expires_at > Date.now() ? cached.blob : null;
@@ -329,6 +331,8 @@ async function showPreview(media, file) {
   } catch (error) {
     media.title = error.message;
     media.classList.add("thumb-missing");
+  } finally {
+    delete media.dataset.previewLoading;
   }
 }
 
@@ -350,19 +354,44 @@ function makeCard(file) {
   const path = document.createElement("div"); path.className = "path"; path.textContent = file.path; path.title = file.path;
   const button = document.createElement("button"); button.className = "open"; button.dataset.downloadFile = file.file_id; button.textContent = "Full HD download";
   info.append(name, meta, path, button); article.append(info);
-  if (state.client) thumbObserver.observe(image);
   return article;
 }
 
-function render(reset = false) {
-  if (reset) { state.rendered = 0; releaseUrls(); thumbObserver.disconnect(); $("#grid").replaceChildren(); }
+function render(reset = false, preserveCount = false) {
+  if (reset) state.rendered = 0;
   const matches = filteredFiles();
-  if (reset && matches.length === 0) {
-    const empty = document.createElement("div"); empty.className = "empty"; empty.textContent = "No saved previews yet. Click Sync JSON history to import the manifests."; $("#grid").append(empty);
+  const pageLimit = reset || state.rendered === 0 ? VISIBLE_PAGE : state.rendered + (preserveCount ? 0 : VISIBLE_PAGE);
+  const targetCount = Math.min(matches.length, pageLimit);
+  const desired = matches.slice(0, targetCount).map((file) => {
+    let card = state.cards.get(file.file_id);
+    if (!card) {
+      card = makeCard(file);
+      state.cards.set(file.file_id, card);
+    }
+    const date = card.querySelector(".date");
+    date.dateTime = uploadedDate(file.uploaded_at, file.file_date);
+    date.textContent = file.uploaded_at ? `Uploaded ${date.dateTime}` : date.dateTime;
+    const preview = card.querySelector(".thumb");
+    if (!preview.getAttribute("src") && !preview.classList.contains("thumb-missing") && file.assets?.length && preview.dataset.previewLoading !== "true") thumbObserver.observe(preview);
+    return card;
+  });
+  const grid = $("#grid");
+  if (matches.length === 0) {
+    let empty = grid.querySelector(".empty");
+    if (!empty) {
+      empty = document.createElement("div");
+      empty.className = "empty";
+      empty.textContent = "No saved previews yet. Click Sync JSON history to import the manifests.";
+      grid.replaceChildren(empty);
+    }
+  } else {
+    for (let index = 0; index < desired.length; index++) {
+      const card = desired[index];
+      if (grid.children[index] !== card) grid.insertBefore(card, grid.children[index] || null);
+    }
+    while (grid.children.length > desired.length) grid.lastElementChild.remove();
   }
-  const batch = matches.slice(state.rendered, state.rendered + VISIBLE_PAGE);
-  for (const file of batch) $("#grid").append(makeCard(file));
-  state.rendered += batch.length;
+  state.rendered = targetCount;
   $("#sentinel").classList.toggle("hidden", state.rendered >= matches.length);
   if (!state.working) say(`${matches.length.toLocaleString()} files saved locally · checks for new JSON every 5 minutes while this page stays open.`);
 }
@@ -517,6 +546,7 @@ const scrollObserver = new IntersectionObserver((entries) => {
 scrollObserver.observe($("#sentinel"));
 $("#clear").addEventListener("click", async () => {
   if (!window.confirm("Delete the saved gallery index and thumbnail cache from this browser?")) return;
+  releaseUrls(); state.cards.clear();
   await Promise.all(["files", "thumbs", "originals", "processed"].map((name) => dbRequest(name, "readwrite", "clear")));
   await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
   $("#settingsMenu").classList.add("hidden"); $("#settingsToggle").setAttribute("aria-expanded", "false");
