@@ -526,7 +526,7 @@ function render(reset = false, preserveCount = false) {
 
 async function syncHistory() {
   if (!state.client || state.working) return;
-  state.working = true; $("#sync").disabled = true;
+  state.working = true; $("#sync").disabled = true; $("#syncIcon").src = "/syncing-icon.gif";
   try {
     let latestImported = 0;
     say("Checking recent JSON manifests…");
@@ -561,7 +561,7 @@ async function syncHistory() {
     say(`Sync complete · ${latestImported.toLocaleString()} recent manifests updated · ${scanned.toLocaleString()} history messages scanned · ${imported.toLocaleString()} older manifests parsed · saved in this browser.`);
   } catch (error) { await loadLocalFiles(); say(`Sync paused: ${error.message}\nClick Sync latest + history to resume.`); }
   finally {
-    state.working = false; $("#sync").disabled = false;
+    state.working = false; $("#sync").disabled = false; $("#syncIcon").src = "/sync-icon.png";
     scrollObserver.unobserve($("#sentinel")); scrollObserver.observe($("#sentinel"));
   }
 }
@@ -780,6 +780,7 @@ $("#settingsToggle").addEventListener("click", () => {
 function setSettingsMenuOpen(open) {
   $("#settingsMenu").classList.toggle("hidden", !open);
   $("#settingsToggle").setAttribute("aria-expanded", String(open));
+  $("#settingsIcon").src = open ? "/settings-open.png" : "/settings-closed.png";
 }
 function closeSettingsMenu() {
   setSettingsMenuOpen(false);

@@ -15,10 +15,10 @@
     <section id="toolbar" class="panel hidden">
       <label class="search">Search<input id="query" type="search" placeholder="File name or folder path · photo / video / pdf"></label>
       <div class="view-tabs" role="tablist" aria-label="Gallery views">
-        <button id="galleryTab" class="view-tab active" role="tab" aria-selected="true">Gallery</button>
-        <button id="likesTab" class="view-tab" role="tab" aria-selected="false">Likes <span id="likesCount">0</span></button>
+        <button id="galleryTab" class="view-tab active" role="tab" aria-selected="true"><img class="tab-icon" src="/gallery-icon.png" alt="">Gallery</button>
+        <button id="likesTab" class="view-tab" role="tab" aria-selected="false"><img class="tab-icon" src="/likes-icon.png" alt="">Likes <span id="likesCount">0</span></button>
       </div>
-      <button id="sync">Sync latest + history</button>
+      <button id="sync" class="icon-action" aria-label="Sync latest and history" title="Sync latest and history"><img id="syncIcon" src="/sync-icon.png" alt="" aria-hidden="true"></button>
     </section>
     <div id="backgroundSyncStatus" class="background-sync-status sub"></div>
     <div class="activity"><div id="status" class="status">Checking this browser for a saved Telegram login…</div><img id="waiting" class="waiting hidden" src="/waiting.gif" alt="Loading"></div>
