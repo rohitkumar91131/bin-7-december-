@@ -336,7 +336,10 @@ async function loadLocalFiles() {
     dbRequest("files", "readonly", "getAll"), getMeta("likedFileIds"),
   ]);
   state.files = files;
-  state.likedFileIds = new Set(likedFileIds || []);
+  const availableIds = new Set(files.map((file) => file.file_id));
+  const validLikedIds = [...new Set(likedFileIds || [])].filter((id) => availableIds.has(id));
+  if (validLikedIds.length !== (likedFileIds || []).length) await setMeta("likedFileIds", validLikedIds);
+  state.likedFileIds = new Set(validLikedIds);
   for (const file of state.files) {
     file._latestManifestId = Math.max(0, ...(file.parts || []).map((part) => Number(part.manifest_message_id || 0)));
   }
@@ -369,7 +372,9 @@ function filteredFiles() {
   const source = state.activeTab === "likes" ? state.files.filter((item) => state.likedFileIds.has(item.file_id)) : state.files;
   return source.filter((item) => {
     const type = typeOf(item);
-    const allowedTypes = requestedTypes.size ? requestedTypes : new Set(["photo", "video"]);
+    const allowedTypes = requestedTypes.size ? requestedTypes
+      : state.activeTab === "likes" ? new Set(["photo", "video", "pdf", "other"])
+        : new Set(["photo", "video"]);
     return allowedTypes.has(type) && (!textQuery || `${item.display_name} ${item.path}`.toLowerCase().includes(textQuery));
   });
 }
@@ -513,7 +518,7 @@ function render(reset = false, preserveCount = false) {
   $("#likesTab").classList.toggle("active", state.activeTab === "likes");
   $("#galleryTab").setAttribute("aria-selected", String(state.activeTab === "gallery"));
   $("#likesTab").setAttribute("aria-selected", String(state.activeTab === "likes"));
-  $("#likesCount").textContent = String(state.likedFileIds.size);
+  $("#likesCount").textContent = String(state.files.filter((file) => state.likedFileIds.has(file.file_id)).length);
   if (!state.working) say(state.activeTab === "likes"
     ? `${matches.length.toLocaleString()} liked files · saved in this browser.`
     : `${matches.length.toLocaleString()} files saved locally · checks for new JSON every 5 minutes while this page stays open.`);
@@ -775,7 +780,6 @@ $("#settingsToggle").addEventListener("click", () => {
 function setSettingsMenuOpen(open) {
   $("#settingsMenu").classList.toggle("hidden", !open);
   $("#settingsToggle").setAttribute("aria-expanded", String(open));
-  $("#settingsIcon").src = open ? "/settings-open.png" : "/settings-closed.png";
 }
 function closeSettingsMenu() {
   setSettingsMenuOpen(false);
@@ -821,7 +825,7 @@ $("#grid").addEventListener("click", async (event) => {
         likeButton.textContent = liked ? "♥" : "♡";
         likeButton.setAttribute("aria-pressed", String(liked));
         likeButton.setAttribute("aria-label", liked ? "Remove from likes" : "Add to likes");
-        $("#likesCount").textContent = String(state.likedFileIds.size);
+        $("#likesCount").textContent = String(state.files.filter((item) => state.likedFileIds.has(item.file_id)).length);
       }
       say(liked ? "Added to Likes." : "Removed from Likes.");
     } catch (error) {
