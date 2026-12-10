@@ -399,8 +399,13 @@ async function showPreview(media, file) {
     .filter((row) => row.kind === kind)
     .sort((a, b) => b.telegram_message_id - a.telegram_message_id)[0])
     .find(Boolean);
-  if (!asset || !state.client || media.dataset.previewLoading === "true") return;
+  if (!asset) {
+    media.classList.add("thumb-missing");
+    return;
+  }
+  if (!state.client || media.dataset.previewLoading === "true") return;
   media.dataset.previewLoading = "true";
+  let previewUrl = null;
   try {
     const cached = await dbRequest("thumbs", "readonly", "get", asset.asset_id);
     let blob = cached?.expires_at > Date.now() ? cached.blob : null;
@@ -414,9 +419,20 @@ async function showPreview(media, file) {
       if (asset.sha256 && await digest(blob) !== asset.sha256.toLowerCase()) throw new Error("Preview checksum mismatch.");
       await dbRequest("thumbs", "readwrite", "put", { asset_id: asset.asset_id, blob, expires_at: Date.now() + THUMB_CACHE_MS });
     }
-    media.src = createUrl(blob);
-    if (media instanceof HTMLVideoElement) media.play().catch(() => {});
+    const url = previewUrl = createUrl(blob);
+    if (media instanceof HTMLImageElement) {
+      const probe = new Image();
+      probe.src = url;
+      await probe.decode();
+      media.src = url;
+    } else {
+      media.src = url;
+      media.play().catch(() => {});
+    }
+    media.dataset.previewReady = "true";
+    media.classList.remove("thumb-missing");
   } catch (error) {
+    if (previewUrl) { URL.revokeObjectURL(previewUrl); state.urls.delete(previewUrl); }
     media.title = error.message;
     media.classList.add("thumb-missing");
   } finally {
@@ -428,9 +444,10 @@ function makeCard(file) {
   const article = document.createElement("article"); article.className = "card";
   const isVideo = ["mp4", "mov", "mkv", "webm"].includes(file.extension);
   const image = document.createElement(isVideo ? "video" : "img"); image.className = "thumb"; image.dataset.openFile = file.file_id;
-  if (isVideo) { image.muted = true; image.loop = true; image.autoplay = true; image.playsInline = true; image.preload = "none"; image.setAttribute("aria-label", "Video preview"); }
-  else { image.loading = "lazy"; image.alt = "Thumbnail"; }
+  if (isVideo) { image.muted = true; image.loop = true; image.autoplay = true; image.playsInline = true; image.preload = "none"; image.poster = "/waiting.gif"; image.setAttribute("aria-label", "Video preview"); }
+  else { image.loading = "lazy"; image.alt = "Thumbnail"; image.src = "/waiting.gif"; }
   image.onerror = () => { image.removeAttribute("src"); image.classList.add("thumb-missing"); };
+  if (!file.assets?.length) image.classList.add("thumb-missing");
   const media = document.createElement("div"); media.className = "media";
   const date = document.createElement("time"); date.className = "date";
   date.dateTime = uploadedDate(file.uploaded_at, file.file_date);
@@ -469,7 +486,7 @@ function render(reset = false, preserveCount = false) {
     like.setAttribute("aria-label", liked ? "Remove from likes" : "Add to likes");
     like.textContent = liked ? "♥" : "♡";
     const preview = card.querySelector(".thumb");
-    if (!preview.getAttribute("src") && !preview.classList.contains("thumb-missing") && file.assets?.length && preview.dataset.previewLoading !== "true") thumbObserver.observe(preview);
+    if (preview.dataset.previewReady !== "true" && !preview.classList.contains("thumb-missing") && file.assets?.length && preview.dataset.previewLoading !== "true") thumbObserver.observe(preview);
     return card;
   });
   const grid = $("#grid");
@@ -480,7 +497,7 @@ function render(reset = false, preserveCount = false) {
       empty.className = "empty";
       empty.textContent = state.activeTab === "likes"
         ? "No liked files yet. Tap ♡ on a card to save it here."
-        : "No saved previews yet. Click Sync JSON history to import the manifests.";
+        : "No saved previews yet. Click Sync latest + history to import the manifests.";
       grid.replaceChildren(empty);
     }
   } else {
@@ -506,8 +523,20 @@ async function syncHistory() {
   if (!state.client || state.working) return;
   state.working = true; $("#sync").disabled = true;
   try {
+    let latestImported = 0;
+    say("Checking recent JSON manifests…");
+    const recentMessages = Array.from(await state.client.getMessages(state.jsonPeer, { limit: 60 }));
+    for (const message of recentMessages.slice().reverse()) {
+      if (messageName(message).toLowerCase().endsWith(".json") && await processJsonMessage(message)) latestImported++;
+    }
+    if (recentMessages.length) {
+      const newestId = Math.max(...recentMessages.map((message) => Number(message.id)));
+      await setMeta("liveCursor", Math.max(Number(await getMeta("liveCursor") || 0), newestId));
+    }
+
     let cursor = Number(await getMeta("historyCursor") || 0), scanned = Number(await getMeta("historyScanned") || 0), imported = Number(await getMeta("historyImported") || 0);
-    while (true) {
+    const historyComplete = await getMeta("historyComplete");
+    while (!historyComplete) {
       const messages = Array.from(await state.client.getMessages(state.jsonPeer, { limit: HISTORY_PAGE, offsetId: cursor }));
       if (!messages.length) { await setMeta("historyComplete", true); break; }
       const nextCursor = Math.min(...messages.map((message) => Number(message.id)));
@@ -524,8 +553,8 @@ async function syncHistory() {
       await new Promise((resolve) => setTimeout(resolve, 180));
     }
     await loadLocalFiles();
-    say(`History sync complete · ${scanned.toLocaleString()} messages scanned · ${imported.toLocaleString()} manifests parsed · saved in this browser.`);
-  } catch (error) { await loadLocalFiles(); say(`Sync paused: ${error.message}\nClick Sync JSON history to resume.`); }
+    say(`Sync complete · ${latestImported.toLocaleString()} recent manifests updated · ${scanned.toLocaleString()} history messages scanned · ${imported.toLocaleString()} older manifests parsed · saved in this browser.`);
+  } catch (error) { await loadLocalFiles(); say(`Sync paused: ${error.message}\nClick Sync latest + history to resume.`); }
   finally {
     state.working = false; $("#sync").disabled = false;
     scrollObserver.unobserve($("#sentinel")); scrollObserver.observe($("#sentinel"));
