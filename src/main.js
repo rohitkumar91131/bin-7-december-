@@ -429,6 +429,14 @@ async function syncHistory() {
 async function pollNewJson() {
   if (!state.client || !state.jsonPeer || state.working) return;
   try {
+    // Recheck recent messages so upgrades can backfill manifests already seen by an older app version.
+    const recentMessages = Array.from(await state.client.getMessages(state.jsonPeer, { limit: 60 }));
+    let importedRecent = false;
+    for (const message of recentMessages.reverse()) {
+      if (messageName(message).toLowerCase().endsWith(".json") && await processJsonMessage(message)) importedRecent = true;
+    }
+    if (importedRecent) await loadLocalFiles();
+
     let cursor = Number(await getMeta("liveCursor") || 0);
     if (!cursor) {
       const newest = Array.from(await state.client.getMessages(state.jsonPeer, { limit: 1 }))[0];
