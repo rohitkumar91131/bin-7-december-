@@ -54,6 +54,12 @@ async function pruneExpiredCaches() {
 }
 const getMeta = async (key) => (await dbRequest("meta", "readonly", "get", key))?.value;
 const setMeta = (key, value) => dbRequest("meta", "readwrite", "put", { key, value });
+async function saveChange(change) {
+  const changes = await getMeta("changeLog") || [];
+  const updated = changes.filter((item) => item.change_id !== change.change_id);
+  updated.push(change);
+  await setMeta("changeLog", updated.slice(-500));
+}
 async function cacheWaitingGif() {
   let blob = await getMeta("waitingGif");
   if (!(blob instanceof Blob)) {
@@ -103,6 +109,20 @@ function manifestTimestamp(message) {
 }
 function uploadedDate(timestamp, fallback) {
   return timestamp ? new Date(timestamp).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : fallback;
+}
+function fileSignature(file) {
+  const parts = file.parts || [];
+  const latestManifestId = Math.max(0, ...parts.map((part) => Number(part.manifest_message_id || 0)));
+  return parts.filter((part) => Number(part.manifest_message_id || 0) === latestManifestId)
+    .slice().sort((a, b) => a.part_number - b.part_number).map((part) => part.sha256 || "").join(":");
+}
+function fileVersionChanges(previous, current) {
+  const changes = [];
+  if (Number(previous.original_size) !== Number(current.original_size)) changes.push({ field: "Size", old_value: formatSize(previous.original_size), new_value: formatSize(current.original_size) });
+  if (String(previous.mtime_ns || "") !== String(current.mtime_ns || "")) changes.push({ field: "Modified", old_value: previous.file_date || localDate(previous.mtime_ns), new_value: current.file_date || localDate(current.mtime_ns) });
+  const oldSignature = fileSignature(previous), newSignature = fileSignature(current);
+  if (oldSignature && newSignature && oldSignature !== newSignature) changes.push({ field: "Content checksum", old_value: oldSignature, new_value: newSignature });
+  return changes;
 }
 async function fileId(path, size, mtimeNs) {
   return digest(new TextEncoder().encode(`${path}\0${size}\0${mtimeNs}`));
@@ -155,15 +175,39 @@ async function saveManifest(manifest, jsonMessage) {
     });
   }
 
+  const existingFiles = await dbRequest("files", "readonly", "getAll");
   for (const record of files.values()) {
     const previous = await dbRequest("files", "readonly", "get", record.file_id);
+    const previousVersion = existingFiles
+      .filter((file) => file.path === record.path)
+      .sort((a, b) => Number(b.uploaded_at || 0) - Number(a.uploaded_at || 0)
+        || Math.max(0, ...(b.parts || []).map((part) => Number(part.manifest_message_id || 0)))
+        - Math.max(0, ...(a.parts || []).map((part) => Number(part.manifest_message_id || 0))))[0];
+    if (previousVersion && (!previousVersion.uploaded_at || !uploadedAt || uploadedAt >= previousVersion.uploaded_at)) {
+      const differences = fileVersionChanges(previousVersion, record);
+      if (differences.length && (previousVersion.file_id !== record.file_id || fileSignature(previousVersion) !== fileSignature(record))) {
+        await saveChange({
+          change_id: `${Number(jsonMessage.id)}:${record.file_id}`,
+          path: record.path,
+          changed_at: uploadedAt || Date.now(),
+          manifest_message_id: Number(jsonMessage.id),
+          old_file_id: previousVersion.file_id,
+          new_file_id: record.file_id,
+          old_size: previousVersion.original_size,
+          new_size: record.original_size,
+          old_version: { file_id: previousVersion.file_id, size: previousVersion.original_size, mtime_ns: previousVersion.mtime_ns, file_date: previousVersion.file_date, checksum: fileSignature(previousVersion) },
+          new_version: { file_id: record.file_id, size: record.original_size, mtime_ns: record.mtime_ns, file_date: record.file_date, checksum: fileSignature(record) },
+          differences,
+        });
+      }
+    }
     const merge = (oldRows, newRows, key) => [...new Map([...(oldRows || []), ...newRows].map((row) => [row[key], row])).values()];
     record.uploaded_at = Math.max(uploadedAt, Number(previous?.uploaded_at || 0));
     record.parts = merge(previous?.parts, record.parts, "part_id");
     record.assets = merge(previous?.assets, record.assets, "asset_id");
     await dbRequest("files", "readwrite", "put", record);
   }
-  await dbRequest("processed", "readwrite", "put", { message_id: Number(jsonMessage.id), parser_version: 2, synced_at: Date.now() });
+  await dbRequest("processed", "readwrite", "put", { message_id: Number(jsonMessage.id), parser_version: 3, synced_at: Date.now() });
   return true;
 }
 
@@ -171,15 +215,15 @@ async function processJsonMessage(message) {
   if (!message || !message.media || !messageName(message).toLowerCase().endsWith(".json")) return false;
   const id = Number(message.id);
   const processed = await dbRequest("processed", "readonly", "get", id);
-  if (processed?.parser_version >= 2) return false;
+  if (processed?.parser_version >= 3) return false;
   const downloaded = await state.client.downloadMedia(message);
   if (!downloaded) return false;
   const text = await bytesToBlob(downloaded, "application/json").text();
   let manifest;
   try { manifest = JSON.parse(text.replace(/^\uFEFF/, "")); }
-  catch { await dbRequest("processed", "readwrite", "put", { message_id: id, parser_version: 2, skipped: "invalid JSON" }); return false; }
+  catch { await dbRequest("processed", "readwrite", "put", { message_id: id, parser_version: 3, skipped: "invalid JSON" }); return false; }
   if (manifest?.schema !== "ubuntu-linked-backup-v1") {
-    await dbRequest("processed", "readwrite", "put", { message_id: id, parser_version: 2, skipped: "unsupported schema" });
+    await dbRequest("processed", "readwrite", "put", { message_id: id, parser_version: 3, skipped: "unsupported schema" });
     return false;
   }
   await saveManifest(manifest, message);
@@ -352,8 +396,9 @@ function makeCard(file) {
   const name = document.createElement("div"); name.className = "name"; name.textContent = file.display_name; name.title = file.display_name;
   const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = formatSize(file.original_size);
   const path = document.createElement("div"); path.className = "path"; path.textContent = file.path; path.title = file.path;
+  const copyPath = document.createElement("button"); copyPath.className = "copy-path secondary"; copyPath.dataset.copyPath = file.file_id; copyPath.textContent = "Copy path";
   const button = document.createElement("button"); button.className = "open"; button.dataset.downloadFile = file.file_id; button.textContent = "Full HD download";
-  info.append(name, meta, path, button); article.append(info);
+  info.append(name, meta, path, copyPath, button); article.append(info);
   return article;
 }
 
@@ -526,6 +571,45 @@ async function downloadFullHd(file, button) {
   finally { button.disabled = false; }
 }
 
+async function copyText(value, successMessage) {
+  try {
+    await navigator.clipboard.writeText(value);
+    say(successMessage);
+  } catch (error) {
+    say(`Copy failed: ${error.message}`);
+  }
+}
+
+async function showChanges() {
+  const changes = (await getMeta("changeLog") || []).sort((a, b) => Number(b.changed_at) - Number(a.changed_at));
+  const list = $("#changesList");
+  list.replaceChildren();
+  if (!changes.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty-change";
+    empty.textContent = "No old/new file changes have been captured yet. Changes are recorded as new manifests are parsed.";
+    list.append(empty);
+  }
+  for (const change of changes) {
+    const card = document.createElement("article"); card.className = "change-card";
+    const path = document.createElement("strong"); path.className = "change-path"; path.textContent = change.path;
+    const date = document.createElement("time"); date.className = "change-date"; date.textContent = uploadedDate(change.changed_at, "");
+    const details = document.createElement("div"); details.className = "change-details";
+    for (const difference of change.differences) {
+      const row = document.createElement("p");
+      row.textContent = `${difference.field}: ${difference.old_value} → ${difference.new_value}`;
+      details.append(row);
+    }
+    const actions = document.createElement("div"); actions.className = "change-actions";
+    for (const side of ["old", "new"]) {
+      const button = document.createElement("button"); button.className = "secondary"; button.dataset.copyChange = change.change_id; button.dataset.copySide = side;
+      button.textContent = `Copy ${side} data`; actions.append(button);
+    }
+    card.append(path, date, details, actions); list.append(card);
+  }
+  $("#changesModal").classList.remove("hidden");
+}
+
 $("#loginForm").addEventListener("submit", async (event) => {
   event.preventDefault(); $("#loginError").textContent = ""; $("#connect").disabled = true;
   try {
@@ -536,6 +620,17 @@ $("#loginForm").addEventListener("submit", async (event) => {
   finally { $("#connect").disabled = false; }
 });
 $("#sync").addEventListener("click", syncHistory);
+$("#showChanges").addEventListener("click", () => showChanges().catch((error) => say(`Could not load change history: ${error.message}`)));
+$("#closeChanges").addEventListener("click", () => $("#changesModal").classList.add("hidden"));
+$("#changesList").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-copy-change]");
+  if (!button) return;
+  const change = (await getMeta("changeLog") || []).find((item) => item.change_id === button.dataset.copyChange);
+  if (!change) return;
+  const oldData = { path: change.path, ...change.old_version };
+  const newData = { path: change.path, ...change.new_version };
+  await copyText(JSON.stringify(button.dataset.copySide === "old" ? oldData : newData, null, 2), `Copied ${button.dataset.copySide} version data.`);
+});
 $("#refresh").addEventListener("click", () => loadLocalFiles().catch((error) => say(error.message)));
 $("#query").addEventListener("input", () => render(true));
 $("#settingsToggle").addEventListener("click", () => {
@@ -556,7 +651,7 @@ $("#clear").addEventListener("click", async () => {
   if (!window.confirm("Delete the saved gallery index and thumbnail cache from this browser?")) return;
   releaseUrls(); state.cards.clear();
   await Promise.all(["files", "thumbs", "originals", "processed"].map((name) => dbRequest(name, "readwrite", "clear")));
-  await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
+  await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "changeLog"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
   $("#settingsMenu").classList.add("hidden"); $("#settingsToggle").setAttribute("aria-expanded", "false");
   await loadLocalFiles();
 });
@@ -568,6 +663,12 @@ $("#logout").addEventListener("click", async () => {
   say("Telegram disconnected. The saved local gallery index remains in this browser.");
 });
 $("#grid").addEventListener("click", async (event) => {
+  const copyButton = event.target.closest("[data-copy-path]");
+  if (copyButton) {
+    const file = state.files.find((item) => item.file_id === copyButton.dataset.copyPath);
+    if (file) await copyText(file.path, "File path copied.");
+    return;
+  }
   const downloadButton = event.target.closest("[data-download-file]");
   const image = event.target.closest("[data-open-file]");
   const id = downloadButton?.dataset.downloadFile || image?.dataset.openFile;
