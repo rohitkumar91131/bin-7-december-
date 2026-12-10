@@ -97,6 +97,13 @@ function localDate(mtimeNs) {
   const ms = Number(mtimeNs || 0) / 1e6;
   return new Date(ms).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 }
+function manifestTimestamp(message) {
+  const value = message?.date instanceof Date ? message.date.getTime() : Number(message?.date || 0);
+  return value > 0 ? (value < 1e12 ? value * 1000 : value) : 0;
+}
+function uploadedDate(timestamp, fallback) {
+  return timestamp ? new Date(timestamp).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) : fallback;
+}
 async function fileId(path, size, mtimeNs) {
   return digest(new TextEncoder().encode(`${path}\0${size}\0${mtimeNs}`));
 }
@@ -114,6 +121,7 @@ function mimeFor(extensionName) {
 async function saveManifest(manifest, jsonMessage) {
   if (!manifest || manifest.schema !== "ubuntu-linked-backup-v1") return false;
   const files = new Map();
+  const uploadedAt = manifestTimestamp(jsonMessage);
   const fileFor = async (entry) => {
     const path = String(entry.path || "");
     const size = Number(entry.original_size || 0);
@@ -122,6 +130,7 @@ async function saveManifest(manifest, jsonMessage) {
     if (!files.has(id)) files.set(id, {
       file_id: id, path, display_name: path.split("/").pop() || path,
       original_size: size, mtime_ns: mtimeNs, file_date: localDate(mtimeNs), extension: extension(path),
+      uploaded_at: uploadedAt,
       parts: [], assets: [],
     });
     return files.get(id);
@@ -149,26 +158,28 @@ async function saveManifest(manifest, jsonMessage) {
   for (const record of files.values()) {
     const previous = await dbRequest("files", "readonly", "get", record.file_id);
     const merge = (oldRows, newRows, key) => [...new Map([...(oldRows || []), ...newRows].map((row) => [row[key], row])).values()];
+    record.uploaded_at = Math.max(uploadedAt, Number(previous?.uploaded_at || 0));
     record.parts = merge(previous?.parts, record.parts, "part_id");
     record.assets = merge(previous?.assets, record.assets, "asset_id");
     await dbRequest("files", "readwrite", "put", record);
   }
-  await dbRequest("processed", "readwrite", "put", { message_id: Number(jsonMessage.id), synced_at: Date.now() });
+  await dbRequest("processed", "readwrite", "put", { message_id: Number(jsonMessage.id), parser_version: 2, synced_at: Date.now() });
   return true;
 }
 
 async function processJsonMessage(message) {
   if (!message || !message.media || !messageName(message).toLowerCase().endsWith(".json")) return false;
   const id = Number(message.id);
-  if (await dbRequest("processed", "readonly", "get", id)) return false;
+  const processed = await dbRequest("processed", "readonly", "get", id);
+  if (processed?.parser_version >= 2) return false;
   const downloaded = await state.client.downloadMedia(message);
   if (!downloaded) return false;
   const text = await bytesToBlob(downloaded, "application/json").text();
   let manifest;
   try { manifest = JSON.parse(text.replace(/^\uFEFF/, "")); }
-  catch { await dbRequest("processed", "readwrite", "put", { message_id: id, skipped: "invalid JSON" }); return false; }
+  catch { await dbRequest("processed", "readwrite", "put", { message_id: id, parser_version: 2, skipped: "invalid JSON" }); return false; }
   if (manifest?.schema !== "ubuntu-linked-backup-v1") {
-    await dbRequest("processed", "readwrite", "put", { message_id: id, skipped: "unsupported schema" });
+    await dbRequest("processed", "readwrite", "put", { message_id: id, parser_version: 2, skipped: "unsupported schema" });
     return false;
   }
   await saveManifest(manifest, message);
@@ -242,9 +253,12 @@ async function loadLocalFiles() {
     file._latestManifestId = Math.max(0, ...(file.parts || []).map((part) => Number(part.manifest_message_id || 0)));
   }
   state.files.sort((a, b) => {
+    const aUploaded = Number(a.uploaded_at || 0), bUploaded = Number(b.uploaded_at || 0);
+    if (aUploaded !== bUploaded) return bUploaded - aUploaded;
+    if (a._latestManifestId !== b._latestManifestId) return b._latestManifestId - a._latestManifestId;
     const aTime = BigInt(a.mtime_ns || "0"), bTime = BigInt(b.mtime_ns || "0");
     if (aTime !== bTime) return aTime > bTime ? -1 : 1;
-    return b._latestManifestId - a._latestManifestId;
+    return 0;
   });
   $("#toolbar").classList.remove("hidden");
   $("#accountActions").classList.remove("hidden");
@@ -326,7 +340,9 @@ function makeCard(file) {
   else { image.loading = "lazy"; image.alt = "Thumbnail"; }
   image.onerror = () => { image.removeAttribute("src"); image.classList.add("thumb-missing"); };
   const media = document.createElement("div"); media.className = "media";
-  const date = document.createElement("time"); date.className = "date"; date.textContent = file.file_date; date.dateTime = file.file_date;
+  const date = document.createElement("time"); date.className = "date";
+  date.dateTime = uploadedDate(file.uploaded_at, file.file_date);
+  date.textContent = file.uploaded_at ? `Uploaded ${date.dateTime}` : date.dateTime;
   media.append(image, date); article.append(media);
   const info = document.createElement("div"); info.className = "info";
   const name = document.createElement("div"); name.className = "name"; name.textContent = file.display_name; name.title = file.display_name;
