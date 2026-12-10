@@ -710,7 +710,10 @@ $("#loginForm").addEventListener("submit", async (event) => {
   finally { $("#connect").disabled = false; }
 });
 $("#sync").addEventListener("click", syncHistory);
-$("#showChanges").addEventListener("click", () => showChanges().catch((error) => say(`Could not load change history: ${error.message}`)));
+$("#showChanges").addEventListener("click", () => {
+  closeSettingsMenu();
+  showChanges().catch((error) => say(`Could not load change history: ${error.message}`));
+});
 $("#closeChanges").addEventListener("click", () => $("#changesModal").classList.add("hidden"));
 window.addEventListener("beforeinstallprompt", (event) => {
   event.preventDefault();
@@ -723,12 +726,14 @@ window.addEventListener("appinstalled", () => {
   say("Bean Gallery installed. You can enable background sync now.");
 });
 $("#installApp").addEventListener("click", async () => {
+  closeSettingsMenu();
   if (!deferredInstallPrompt) return;
   await deferredInstallPrompt.prompt();
   deferredInstallPrompt = null;
   $("#installApp").classList.add("hidden");
 });
 $("#backgroundSync").addEventListener("click", async () => {
+  closeSettingsMenu();
   if (!state.client) { say("Connect Telegram before enabling background sync."); return; }
   if (!pwaRegistration?.periodicSync) {
     say("This browser does not support periodic background sync. Install the PWA in a supported browser and try again.");
@@ -757,7 +762,10 @@ $("#changesList").addEventListener("click", async (event) => {
   const newData = { path: change.path, ...change.new_version };
   await copyText(JSON.stringify(button.dataset.copySide === "old" ? oldData : newData, null, 2), `Copied ${button.dataset.copySide} version data.`);
 });
-$("#refresh").addEventListener("click", () => loadLocalFiles().catch((error) => say(error.message)));
+$("#refresh").addEventListener("click", () => {
+  closeSettingsMenu();
+  loadLocalFiles().catch((error) => say(error.message));
+});
 $("#query").addEventListener("input", () => render(true));
 $("#galleryTab").addEventListener("click", () => { state.activeTab = "gallery"; render(true); });
 $("#likesTab").addEventListener("click", () => { state.activeTab = "likes"; render(true); });
@@ -765,10 +773,13 @@ $("#settingsToggle").addEventListener("click", () => {
   const open = $("#settingsMenu").classList.toggle("hidden") === false;
   $("#settingsToggle").setAttribute("aria-expanded", String(open));
 });
+function closeSettingsMenu() {
+  $("#settingsMenu").classList.add("hidden");
+  $("#settingsToggle").setAttribute("aria-expanded", "false");
+}
 document.addEventListener("click", (event) => {
   if (!event.target.closest("#accountActions")) {
-    $("#settingsMenu").classList.add("hidden");
-    $("#settingsToggle").setAttribute("aria-expanded", "false");
+    closeSettingsMenu();
   }
 });
 const scrollObserver = new IntersectionObserver((entries) => {
