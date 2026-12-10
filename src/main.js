@@ -13,7 +13,7 @@ const DB_NAME = "bin-gallery-local";
 const BACKGROUND_SYNC_TAG = "bean-gallery-telegram-sync";
 const BACKGROUND_SYNC_MIN_INTERVAL = 2.5 * 60 * 60 * 1000;
 const $ = (selector) => document.querySelector(selector);
-const state = { client: null, binPeer: null, jsonPeer: null, files: [], rendered: 0, urls: new Set(), cards: new Map(), modalUrl: null, liveTimer: null, working: false };
+const state = { client: null, binPeer: null, jsonPeer: null, files: [], rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, liveTimer: null, working: false };
 let pwaRegistration = null;
 let deferredInstallPrompt = null;
 const thumbObserver = new IntersectionObserver((entries) => {
@@ -332,7 +332,11 @@ async function activateTelegram(user) {
 
 async function loadLocalFiles() {
   const previouslyRendered = state.rendered;
-  state.files = await dbRequest("files", "readonly", "getAll");
+  const [files, likedFileIds] = await Promise.all([
+    dbRequest("files", "readonly", "getAll"), getMeta("likedFileIds"),
+  ]);
+  state.files = files;
+  state.likedFileIds = new Set(likedFileIds || []);
   for (const file of state.files) {
     file._latestManifestId = Math.max(0, ...(file.parts || []).map((part) => Number(part.manifest_message_id || 0)));
   }
@@ -362,7 +366,8 @@ function filteredFiles() {
   const photoExtensions = new Set(["jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "heic", "heif", "tif", "tiff"]);
   const videoExtensions = new Set(["mp4", "mov", "mkv", "webm", "avi", "m4v", "3gp", "mpeg", "mpg"]);
   const typeOf = (item) => photoExtensions.has(item.extension) ? "photo" : videoExtensions.has(item.extension) ? "video" : item.extension === "pdf" ? "pdf" : "other";
-  return state.files.filter((item) => {
+  const source = state.activeTab === "likes" ? state.files.filter((item) => state.likedFileIds.has(item.file_id)) : state.files;
+  return source.filter((item) => {
     const type = typeOf(item);
     const allowedTypes = requestedTypes.size ? requestedTypes : new Set(["photo", "video"]);
     return allowedTypes.has(type) && (!textQuery || `${item.display_name} ${item.path}`.toLowerCase().includes(textQuery));
@@ -430,7 +435,11 @@ function makeCard(file) {
   const date = document.createElement("time"); date.className = "date";
   date.dateTime = uploadedDate(file.uploaded_at, file.file_date);
   date.textContent = file.uploaded_at ? `Uploaded ${date.dateTime}` : date.dateTime;
-  media.append(image, date); article.append(media);
+  const like = document.createElement("button"); like.className = "like-toggle"; like.dataset.likeFile = file.file_id;
+  like.setAttribute("aria-pressed", String(state.likedFileIds.has(file.file_id)));
+  like.setAttribute("aria-label", state.likedFileIds.has(file.file_id) ? "Remove from likes" : "Add to likes");
+  like.textContent = state.likedFileIds.has(file.file_id) ? "♥" : "♡";
+  media.append(image, date, like); article.append(media);
   const info = document.createElement("div"); info.className = "info";
   const name = document.createElement("div"); name.className = "name"; name.textContent = file.display_name; name.title = file.display_name;
   const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = formatSize(file.original_size);
@@ -454,6 +463,11 @@ function render(reset = false, preserveCount = false) {
     const date = card.querySelector(".date");
     date.dateTime = uploadedDate(file.uploaded_at, file.file_date);
     date.textContent = file.uploaded_at ? `Uploaded ${date.dateTime}` : date.dateTime;
+    const like = card.querySelector(".like-toggle");
+    const liked = state.likedFileIds.has(file.file_id);
+    like.setAttribute("aria-pressed", String(liked));
+    like.setAttribute("aria-label", liked ? "Remove from likes" : "Add to likes");
+    like.textContent = liked ? "♥" : "♡";
     const preview = card.querySelector(".thumb");
     if (!preview.getAttribute("src") && !preview.classList.contains("thumb-missing") && file.assets?.length && preview.dataset.previewLoading !== "true") thumbObserver.observe(preview);
     return card;
@@ -464,7 +478,9 @@ function render(reset = false, preserveCount = false) {
     if (!empty) {
       empty = document.createElement("div");
       empty.className = "empty";
-      empty.textContent = "No saved previews yet. Click Sync JSON history to import the manifests.";
+      empty.textContent = state.activeTab === "likes"
+        ? "No liked files yet. Tap ♡ on a card to save it here."
+        : "No saved previews yet. Click Sync JSON history to import the manifests.";
       grid.replaceChildren(empty);
     }
   } else {
@@ -476,7 +492,14 @@ function render(reset = false, preserveCount = false) {
   }
   state.rendered = targetCount;
   $("#sentinel").classList.toggle("hidden", state.rendered >= matches.length);
-  if (!state.working) say(`${matches.length.toLocaleString()} files saved locally · checks for new JSON every 5 minutes while this page stays open.`);
+  $("#galleryTab").classList.toggle("active", state.activeTab === "gallery");
+  $("#likesTab").classList.toggle("active", state.activeTab === "likes");
+  $("#galleryTab").setAttribute("aria-selected", String(state.activeTab === "gallery"));
+  $("#likesTab").setAttribute("aria-selected", String(state.activeTab === "likes"));
+  $("#likesCount").textContent = String(state.likedFileIds.size);
+  if (!state.working) say(state.activeTab === "likes"
+    ? `${matches.length.toLocaleString()} liked files · saved in this browser.`
+    : `${matches.length.toLocaleString()} files saved locally · checks for new JSON every 5 minutes while this page stays open.`);
 }
 
 async function syncHistory() {
@@ -707,6 +730,8 @@ $("#changesList").addEventListener("click", async (event) => {
 });
 $("#refresh").addEventListener("click", () => loadLocalFiles().catch((error) => say(error.message)));
 $("#query").addEventListener("input", () => render(true));
+$("#galleryTab").addEventListener("click", () => { state.activeTab = "gallery"; render(true); });
+$("#likesTab").addEventListener("click", () => { state.activeTab = "likes"; render(true); });
 $("#settingsToggle").addEventListener("click", () => {
   const open = $("#settingsMenu").classList.toggle("hidden") === false;
   $("#settingsToggle").setAttribute("aria-expanded", String(open));
@@ -726,7 +751,7 @@ $("#clear").addEventListener("click", async () => {
   if (pwaRegistration?.periodicSync) await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG).catch(() => {});
   releaseUrls(); state.cards.clear();
   await Promise.all(["files", "thumbs", "originals", "processed"].map((name) => dbRequest(name, "readwrite", "clear")));
-  await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "changeLog"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
+  await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "changeLog", "likedFileIds"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
   $("#settingsMenu").classList.add("hidden"); $("#settingsToggle").setAttribute("aria-expanded", "false");
   await loadLocalFiles();
   await refreshPwaControls();
@@ -741,6 +766,27 @@ $("#logout").addEventListener("click", async () => {
   await refreshPwaControls();
 });
 $("#grid").addEventListener("click", async (event) => {
+  const likeButton = event.target.closest("[data-like-file]");
+  if (likeButton) {
+    const fileId = likeButton.dataset.likeFile;
+    const liked = !state.likedFileIds.has(fileId);
+    if (liked) state.likedFileIds.add(fileId); else state.likedFileIds.delete(fileId);
+    try {
+      await setMeta("likedFileIds", [...state.likedFileIds]);
+      if (state.activeTab === "likes" && !liked) render(true);
+      else {
+        likeButton.textContent = liked ? "♥" : "♡";
+        likeButton.setAttribute("aria-pressed", String(liked));
+        likeButton.setAttribute("aria-label", liked ? "Remove from likes" : "Add to likes");
+        $("#likesCount").textContent = String(state.likedFileIds.size);
+      }
+      say(liked ? "Added to Likes." : "Removed from Likes.");
+    } catch (error) {
+      if (liked) state.likedFileIds.delete(fileId); else state.likedFileIds.add(fileId);
+      say(`Could not save like: ${error.message}`);
+    }
+    return;
+  }
   const downloadButton = event.target.closest("[data-download-file]");
   const image = event.target.closest("[data-open-file]");
   const id = downloadButton?.dataset.downloadFile || image?.dataset.openFile;

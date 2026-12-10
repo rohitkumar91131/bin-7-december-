@@ -14,6 +14,10 @@
   <main>
     <section id="toolbar" class="panel hidden">
       <label class="search">Search<input id="query" type="search" placeholder="File name or folder path · photo / video / pdf"></label>
+      <div class="view-tabs" role="tablist" aria-label="Gallery views">
+        <button id="galleryTab" class="view-tab active" role="tab" aria-selected="true">Gallery</button>
+        <button id="likesTab" class="view-tab" role="tab" aria-selected="false">Likes <span id="likesCount">0</span></button>
+      </div>
       <button id="sync">Sync JSON history</button><button id="showChanges" class="secondary">Changes</button><button id="refresh" class="secondary">Refresh</button>
       <button id="installApp" class="secondary hidden">Install app</button><button id="backgroundSync" class="secondary">Background sync unavailable</button>
     </section>
