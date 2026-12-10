@@ -770,12 +770,15 @@ $("#query").addEventListener("input", () => render(true));
 $("#galleryTab").addEventListener("click", () => { state.activeTab = "gallery"; render(true); });
 $("#likesTab").addEventListener("click", () => { state.activeTab = "likes"; render(true); });
 $("#settingsToggle").addEventListener("click", () => {
-  const open = $("#settingsMenu").classList.toggle("hidden") === false;
-  $("#settingsToggle").setAttribute("aria-expanded", String(open));
+  setSettingsMenuOpen($("#settingsMenu").classList.contains("hidden"));
 });
+function setSettingsMenuOpen(open) {
+  $("#settingsMenu").classList.toggle("hidden", !open);
+  $("#settingsToggle").setAttribute("aria-expanded", String(open));
+  $("#settingsIcon").src = open ? "/settings-open.png" : "/settings-closed.png";
+}
 function closeSettingsMenu() {
-  $("#settingsMenu").classList.add("hidden");
-  $("#settingsToggle").setAttribute("aria-expanded", "false");
+  setSettingsMenuOpen(false);
 }
 document.addEventListener("click", (event) => {
   if (!event.target.closest("#accountActions")) {
@@ -792,7 +795,7 @@ $("#clear").addEventListener("click", async () => {
   releaseUrls(); state.cards.clear();
   await Promise.all(["files", "thumbs", "originals", "processed"].map((name) => dbRequest(name, "readwrite", "clear")));
   await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "changeLog", "likedFileIds"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
-  $("#settingsMenu").classList.add("hidden"); $("#settingsToggle").setAttribute("aria-expanded", "false");
+  closeSettingsMenu();
   await loadLocalFiles();
   await refreshPwaControls();
 });
@@ -801,7 +804,7 @@ $("#logout").addEventListener("click", async () => {
   if (pwaRegistration?.periodicSync) await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG).catch(() => {});
   await state.client?.disconnect(); state.client = null; state.binPeer = null; state.jsonPeer = null;
   await Promise.all(["telegramSession", "telegramApi"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
-  $("#login").classList.remove("hidden"); $("#toolbar").classList.add("hidden"); $("#accountActions").classList.add("hidden"); $("#settingsMenu").classList.add("hidden"); $("#settingsToggle").setAttribute("aria-expanded", "false");
+  $("#login").classList.remove("hidden"); $("#toolbar").classList.add("hidden"); $("#accountActions").classList.add("hidden"); closeSettingsMenu();
   say("Telegram disconnected. The saved local gallery index remains in this browser.");
   await refreshPwaControls();
 });
