@@ -8,7 +8,8 @@ The deployed app is a static Vite site. It connects from the user's browser to T
 - The user's Telegram session, API ID/hash, and parsed file index are stored in that browser's IndexedDB. Thumbnail blobs are cached there too; full originals are fetched only when opened/downloaded.
 - The login form asks for the Telegram API ID/hash and phone number. The code and optional two-step password are requested by Telegram during sign-in. These values are used in the browser and are not sent to this app's server.
 - The signed-in Telegram account must be able to access Bin chat `-1005959711219` and JSON chat `-1005818508537`.
-- Click **Sync JSON history** once for older manifests. If that history scan is interrupted, it resumes after the next automatic Telegram reconnect. New JSON posts are checked every 5 minutes while the gallery stays open and parsed locally. Browser-only sync pauses when the page is closed.
+- Click **Sync JSON history** once for older manifests. If that history scan is interrupted, it resumes after the next automatic Telegram reconnect. New JSON posts are checked every 5 minutes while the gallery stays open; the optional PWA sync can also run while it is closed.
+- The site can be installed as a PWA. In a supported browser, install Bean Gallery, connect Telegram, then choose **Enable 2–3h sync**. Periodic Background Sync is best effort: the browser and operating system choose when to run it, and they may delay or skip a run. It reuses the Telegram session and IndexedDB data already stored for this site; logging out or clearing the local index disables it.
 - The card grid loads more files as you scroll. Dates appear on the cards; there is no date-range filter. Tapping a thumbnail opens the original, and **Full HD download** downloads it.
 - Viewed thumbnails are cached in IndexedDB for 30 days. Viewed or downloaded originals are cached for 7 days; expired cache entries are removed on connect.
 - **Clear local index** removes saved gallery metadata and media cache from that browser. Log out removes the saved Telegram session and API ID/hash but keeps the index.
@@ -18,7 +19,7 @@ Do not sign in on a shared browser profile. The local Telegram session is an acc
 
 ## Deploy on Vercel
 
-Vercel serves the built `dist/` output as static files. The `vercel.json` build command is `npm run build`; no project environment variables or database migration are needed. Keep the project root set to this repository root. Push `main` and Vercel will build/deploy the static client.
+Vercel serves the built `dist/` output as static files. The Vite build also emits the root-scoped `sw.js` module and PWA manifest. Keep the project root set to this repository root. Push `main` and Vercel will build/deploy the static client.
 
 ## Local development
 

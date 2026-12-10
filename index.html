@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#111318">
+  <link rel="manifest" href="/manifest.webmanifest">
   <title>Bean Gallery</title>
   <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="stylesheet" href="/src/style.css">
@@ -14,7 +15,9 @@
     <section id="toolbar" class="panel hidden">
       <label class="search">Search<input id="query" type="search" placeholder="File name or folder path · photo / video / pdf"></label>
       <button id="sync">Sync JSON history</button><button id="showChanges" class="secondary">Changes</button><button id="refresh" class="secondary">Refresh</button>
+      <button id="installApp" class="secondary hidden">Install app</button><button id="backgroundSync" class="secondary">Background sync unavailable</button>
     </section>
+    <div id="backgroundSyncStatus" class="background-sync-status sub"></div>
     <div class="activity"><div id="status" class="status">Checking this browser for a saved Telegram login…</div><img id="waiting" class="waiting hidden" src="/waiting.gif" alt="Loading"></div>
     <section id="grid" class="grid"></section>
     <div id="sentinel" class="sentinel hidden" aria-hidden="true"></div>

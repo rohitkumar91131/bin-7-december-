@@ -10,8 +10,12 @@ const VISIBLE_PAGE = 120;
 const THUMB_CACHE_MS = 30 * 24 * 60 * 60 * 1000;
 const ORIGINAL_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
 const DB_NAME = "bin-gallery-local";
+const BACKGROUND_SYNC_TAG = "bean-gallery-telegram-sync";
+const BACKGROUND_SYNC_MIN_INTERVAL = 2.5 * 60 * 60 * 1000;
 const $ = (selector) => document.querySelector(selector);
 const state = { client: null, binPeer: null, jsonPeer: null, files: [], rendered: 0, urls: new Set(), cards: new Map(), modalUrl: null, liveTimer: null, working: false };
+let pwaRegistration = null;
+let deferredInstallPrompt = null;
 const thumbObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     if (!entry.isIntersecting) continue;
@@ -78,6 +82,41 @@ function say(message) {
   const loading = /^(checking this browser|restoring your saved telegram login|connecting directly to telegram)/i.test(message);
   $("#waiting").classList.toggle("hidden", !loading);
   $(".activity").classList.toggle("is-loading", loading);
+}
+async function refreshPwaControls() {
+  const button = $("#backgroundSync");
+  if (!("serviceWorker" in navigator)) {
+    button.textContent = "Background sync unsupported";
+    button.disabled = true;
+  } else if (!pwaRegistration || !pwaRegistration.periodicSync) {
+    button.textContent = "Background sync unavailable";
+    button.disabled = false;
+  } else {
+    const tags = await pwaRegistration.periodicSync.getTags();
+    button.textContent = tags.includes(BACKGROUND_SYNC_TAG) ? "Disable background sync" : "Enable 2–3h sync";
+    button.disabled = false;
+  }
+  const [lastSync, error] = await Promise.all([getMeta("backgroundSyncAt"), getMeta("backgroundSyncError")]);
+  $("#backgroundSyncStatus").textContent = error
+    ? `Background sync issue: ${error}`
+    : lastSync ? `Last background sync: ${new Date(lastSync).toLocaleString()}` : "Background sync has not run yet. Browser timing is best effort.";
+}
+async function setupPwa() {
+  if (!("serviceWorker" in navigator)) return;
+  try {
+    const workerUrl = import.meta.env.DEV ? "/src/sw.js" : "/sw.js";
+    pwaRegistration = await navigator.serviceWorker.register(workerUrl, { type: "module" });
+    await navigator.serviceWorker.ready;
+    navigator.serviceWorker.addEventListener("message", async (event) => {
+      if (event.data?.type !== "gallery-background-sync") return;
+      if (event.data.imported) await loadLocalFiles();
+      await refreshPwaControls();
+    });
+    await refreshPwaControls();
+  } catch (error) {
+    console.warn("PWA service worker registration failed", error);
+    $("#backgroundSyncStatus").textContent = "Background sync could not start in this browser.";
+  }
 }
 function bytesToBlob(data, type = "application/octet-stream") {
   if (data instanceof Blob) return data;
@@ -396,9 +435,8 @@ function makeCard(file) {
   const name = document.createElement("div"); name.className = "name"; name.textContent = file.display_name; name.title = file.display_name;
   const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = formatSize(file.original_size);
   const path = document.createElement("div"); path.className = "path"; path.textContent = file.path; path.title = file.path;
-  const copyPath = document.createElement("button"); copyPath.className = "copy-path secondary"; copyPath.dataset.copyPath = file.file_id; copyPath.textContent = "Copy path";
   const button = document.createElement("button"); button.className = "open"; button.dataset.downloadFile = file.file_id; button.textContent = "Full HD download";
-  info.append(name, meta, path, copyPath, button); article.append(info);
+  info.append(name, meta, path, button); article.append(info);
   return article;
 }
 
@@ -622,6 +660,42 @@ $("#loginForm").addEventListener("submit", async (event) => {
 $("#sync").addEventListener("click", syncHistory);
 $("#showChanges").addEventListener("click", () => showChanges().catch((error) => say(`Could not load change history: ${error.message}`)));
 $("#closeChanges").addEventListener("click", () => $("#changesModal").classList.add("hidden"));
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  deferredInstallPrompt = event;
+  $("#installApp").classList.remove("hidden");
+});
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  $("#installApp").classList.add("hidden");
+  say("Bean Gallery installed. You can enable background sync now.");
+});
+$("#installApp").addEventListener("click", async () => {
+  if (!deferredInstallPrompt) return;
+  await deferredInstallPrompt.prompt();
+  deferredInstallPrompt = null;
+  $("#installApp").classList.add("hidden");
+});
+$("#backgroundSync").addEventListener("click", async () => {
+  if (!state.client) { say("Connect Telegram before enabling background sync."); return; }
+  if (!pwaRegistration?.periodicSync) {
+    say("This browser does not support periodic background sync. Install the PWA in a supported browser and try again.");
+    return;
+  }
+  try {
+    const tags = await pwaRegistration.periodicSync.getTags();
+    if (tags.includes(BACKGROUND_SYNC_TAG)) {
+      await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG);
+      say("Background sync disabled.");
+    } else {
+      await pwaRegistration.periodicSync.register(BACKGROUND_SYNC_TAG, { minInterval: BACKGROUND_SYNC_MIN_INTERVAL });
+      say("Background sync requested for about every 2–3 hours. The browser controls the actual timing.");
+    }
+    await refreshPwaControls();
+  } catch (error) {
+    say(`Could not enable background sync. Install Bean Gallery as an app first, then retry: ${error.message}`);
+  }
+});
 $("#changesList").addEventListener("click", async (event) => {
   const button = event.target.closest("[data-copy-change]");
   if (!button) return;
@@ -649,26 +723,24 @@ const scrollObserver = new IntersectionObserver((entries) => {
 scrollObserver.observe($("#sentinel"));
 $("#clear").addEventListener("click", async () => {
   if (!window.confirm("Delete the saved gallery index and thumbnail cache from this browser?")) return;
+  if (pwaRegistration?.periodicSync) await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG).catch(() => {});
   releaseUrls(); state.cards.clear();
   await Promise.all(["files", "thumbs", "originals", "processed"].map((name) => dbRequest(name, "readwrite", "clear")));
   await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "changeLog"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
   $("#settingsMenu").classList.add("hidden"); $("#settingsToggle").setAttribute("aria-expanded", "false");
   await loadLocalFiles();
+  await refreshPwaControls();
 });
 $("#logout").addEventListener("click", async () => {
   if (state.liveTimer) clearInterval(state.liveTimer);
+  if (pwaRegistration?.periodicSync) await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG).catch(() => {});
   await state.client?.disconnect(); state.client = null; state.binPeer = null; state.jsonPeer = null;
   await Promise.all(["telegramSession", "telegramApi"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
   $("#login").classList.remove("hidden"); $("#toolbar").classList.add("hidden"); $("#accountActions").classList.add("hidden"); $("#settingsMenu").classList.add("hidden"); $("#settingsToggle").setAttribute("aria-expanded", "false");
   say("Telegram disconnected. The saved local gallery index remains in this browser.");
+  await refreshPwaControls();
 });
 $("#grid").addEventListener("click", async (event) => {
-  const copyButton = event.target.closest("[data-copy-path]");
-  if (copyButton) {
-    const file = state.files.find((item) => item.file_id === copyButton.dataset.copyPath);
-    if (file) await copyText(file.path, "File path copied.");
-    return;
-  }
   const downloadButton = event.target.closest("[data-download-file]");
   const image = event.target.closest("[data-open-file]");
   const id = downloadButton?.dataset.downloadFile || image?.dataset.openFile;
@@ -681,6 +753,7 @@ $("#closeModal").addEventListener("click", () => { $("#modal").classList.add("hi
 $("#modal").addEventListener("click", (event) => { if (event.target.id === "modal") $("#closeModal").click(); });
 
 cacheWaitingGif().catch((error) => console.warn("Waiting GIF could not be saved in IndexedDB", error));
+setupPwa();
 
 (async function restoreSavedTelegramLogin() {
   try {
