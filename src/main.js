@@ -6,7 +6,7 @@ import "./overrides.css";
 const BIN_CHAT_ID = "-1005959711219";
 const JSON_CHAT_ID = "-1005818508537";
 const HISTORY_PAGE = 24;
-const VISIBLE_PAGE = 120;
+const VIRTUAL_OVERSCAN_ROWS = 3;
 const THUMB_CACHE_MS = 30 * 24 * 60 * 60 * 1000;
 const ORIGINAL_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
 const DB_NAME = "bin-gallery-local";
@@ -16,6 +16,8 @@ const $ = (selector) => document.querySelector(selector);
 const state = { client: null, binPeer: null, jsonPeer: null, files: [], rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, liveTimer: null, working: false };
 let pwaRegistration = null;
 let deferredInstallPrompt = null;
+let virtualWindowKey = "";
+let cachedMatches = null;
 const thumbObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     if (!entry.isIntersecting) continue;
@@ -23,7 +25,7 @@ const thumbObserver = new IntersectionObserver((entries) => {
     const file = state.files.find((item) => item.file_id === entry.target.dataset.openFile);
     if (file) showPreview(entry.target, file);
   }
-}, { rootMargin: "500px 0px" });
+}, { rootMargin: "250px 0px" });
 
 const dbReady = new Promise((resolve, reject) => {
 const request = indexedDB.open(DB_NAME, 2);
@@ -472,7 +474,9 @@ async function showPreview(media, file) {
       if (asset.sha256 && await digest(blob) !== asset.sha256.toLowerCase()) throw new Error("Preview checksum mismatch.");
       await dbRequest("thumbs", "readwrite", "put", { asset_id: asset.asset_id, blob, expires_at: Date.now() + THUMB_CACHE_MS });
     }
+    if (!media.isConnected) return;
     const url = previewUrl = createUrl(blob);
+    media.dataset.previewUrl = url;
     if (media instanceof HTMLImageElement) {
       const probe = new Image();
       probe.src = url;
@@ -519,12 +523,24 @@ function makeCard(file) {
   return article;
 }
 
-function render(reset = false, preserveCount = false) {
+function render(reset = false, preserveCount = false, quiet = false) {
   if (reset) state.rendered = 0;
-  const matches = filteredFiles();
-  const pageLimit = reset || state.rendered === 0 ? VISIBLE_PAGE : state.rendered + (preserveCount ? 0 : VISIBLE_PAGE);
-  const targetCount = Math.min(matches.length, pageLimit);
-  const desired = matches.slice(0, targetCount).map((file) => {
+  if (!quiet || !cachedMatches) cachedMatches = filteredFiles();
+  const matches = cachedMatches;
+  const grid = $("#grid");
+  const columns = Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(" ").length);
+  const measuredCard = grid.querySelector(".card");
+  const rowHeight = (measuredCard?.getBoundingClientRect().height || 340) + (Number.parseFloat(getComputedStyle(grid).rowGap) || 0);
+  const gridTop = grid.getBoundingClientRect().top + window.scrollY;
+  if (reset && window.scrollY > gridTop) window.scrollTo(0, gridTop);
+  const firstVisibleRow = reset ? 0 : Math.max(0, Math.floor((window.scrollY - gridTop) / rowHeight) - VIRTUAL_OVERSCAN_ROWS);
+  const visibleRows = Math.ceil(window.innerHeight / rowHeight) + VIRTUAL_OVERSCAN_ROWS * 2;
+  const start = Math.min(matches.length, firstVisibleRow * columns);
+  const end = Math.min(matches.length, start + visibleRows * columns);
+  const windowKey = `${state.activeTab}:${$("#query").value}:${start}:${end}:${matches.length}`;
+  if (quiet && virtualWindowKey === windowKey) return;
+  virtualWindowKey = windowKey;
+  const desired = matches.slice(start, end).map((file) => {
     let card = state.cards.get(file.file_id);
     if (!card) {
       card = makeCard(file);
@@ -542,8 +558,21 @@ function render(reset = false, preserveCount = false) {
     if (preview.dataset.previewReady !== "true" && !preview.classList.contains("thumb-missing") && file.assets?.length && preview.dataset.previewLoading !== "true") thumbObserver.observe(preview);
     return card;
   });
-  const grid = $("#grid");
+  const topSpacer = document.createElement("div");
+  topSpacer.className = "virtual-spacer";
+  topSpacer.style.height = `${Math.floor(start / columns) * rowHeight}px`;
+  const bottomSpacer = document.createElement("div");
+  bottomSpacer.className = "virtual-spacer";
+  bottomSpacer.style.height = `${Math.max(0, Math.ceil(matches.length / columns) - Math.ceil(end / columns)) * rowHeight}px`;
   if (matches.length === 0) {
+    for (const card of state.cards.values()) {
+      const media = card.querySelector(".thumb");
+      thumbObserver.unobserve(media);
+      if (media instanceof HTMLVideoElement) media.pause();
+      const url = media.dataset.previewUrl;
+      if (url) { URL.revokeObjectURL(url); state.urls.delete(url); }
+    }
+    state.cards.clear();
     let empty = grid.querySelector(".empty");
     if (!empty) {
       empty = document.createElement("div");
@@ -554,20 +583,25 @@ function render(reset = false, preserveCount = false) {
       grid.replaceChildren(empty);
     }
   } else {
-    for (let index = 0; index < desired.length; index++) {
-      const card = desired[index];
-      if (grid.children[index] !== card) grid.insertBefore(card, grid.children[index] || null);
+    grid.replaceChildren(topSpacer, ...desired, bottomSpacer);
+    const visibleIds = new Set(matches.slice(start, end).map((file) => file.file_id));
+    for (const [id, card] of state.cards) if (!visibleIds.has(id)) {
+      const media = card.querySelector(".thumb");
+      thumbObserver.unobserve(media);
+      if (media instanceof HTMLVideoElement) media.pause();
+      const url = media.dataset.previewUrl;
+      if (url) { URL.revokeObjectURL(url); state.urls.delete(url); }
+      state.cards.delete(id);
     }
-    while (grid.children.length > desired.length) grid.lastElementChild.remove();
   }
-  state.rendered = targetCount;
-  $("#sentinel").classList.toggle("hidden", state.rendered >= matches.length);
+  state.rendered = matches.length;
+  $("#sentinel").classList.add("hidden");
   $("#galleryTab").classList.toggle("active", state.activeTab === "gallery");
   $("#likesTab").classList.toggle("active", state.activeTab === "likes");
   $("#galleryTab").setAttribute("aria-selected", String(state.activeTab === "gallery"));
   $("#likesTab").setAttribute("aria-selected", String(state.activeTab === "likes"));
   $("#likesCount").textContent = String(state.files.filter((file) => state.likedFileIds.has(file.file_id)).length);
-  if (!state.working) say(state.activeTab === "likes"
+  if (!quiet && !state.working) say(state.activeTab === "likes"
     ? `${matches.length.toLocaleString()} liked files · saved in this browser.`
     : `${matches.length.toLocaleString()} files saved locally · checks for new JSON every 5 minutes while this page stays open.`);
 }
@@ -859,6 +893,13 @@ const scrollObserver = new IntersectionObserver((entries) => {
   if (entries.some((entry) => entry.isIntersecting) && !state.working && !$("#sentinel").classList.contains("hidden")) render(false);
 }, { rootMargin: "800px 0px" });
 scrollObserver.observe($("#sentinel"));
+let scrollRenderQueued = false;
+window.addEventListener("scroll", () => {
+  if (scrollRenderQueued) return;
+  scrollRenderQueued = true;
+  requestAnimationFrame(() => { scrollRenderQueued = false; render(false, true, true); });
+}, { passive: true });
+window.addEventListener("resize", () => render(false, true, true));
 $("#clear").addEventListener("click", async () => {
   if (!window.confirm("Delete the saved gallery index and thumbnail cache from this browser?")) return;
   if (pwaRegistration?.periodicSync) await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG).catch(() => {});
