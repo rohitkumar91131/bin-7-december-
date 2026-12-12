@@ -169,8 +169,9 @@ async function syncTelegram() {
     await client.connect();
     if (!await client.checkAuthorization()) throw new Error("Saved Telegram session expired.");
     const dialogs = Array.from(await client.getDialogs({ limit: 1000 }));
-    const bin = dialogs.find((dialog) => dialogMatches(dialog, BIN_CHAT_ID));
-    const json = dialogs.find((dialog) => dialogMatches(dialog, JSON_CHAT_ID));
+    const folderIds = await getMeta("backupFolderIds") || { bin: BIN_CHAT_ID, json: JSON_CHAT_ID };
+    const bin = dialogs.find((dialog) => dialogMatches(dialog, folderIds.bin));
+    const json = dialogs.find((dialog) => dialogMatches(dialog, folderIds.json));
     if (!bin || !json) throw new Error("Required Telegram backup chats are unavailable.");
 
     const recent = Array.from(await client.getMessages(json.entity, { limit: 60 }));

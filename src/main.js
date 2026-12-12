@@ -270,11 +270,59 @@ async function processJsonMessage(message) {
 }
 
 async function findPeers(client) {
-  const dialogs = await client.getDialogs({ limit: 1000 });
-  const bin = Array.from(dialogs).find((dialog) => matchingDialog(dialog, BIN_CHAT_ID));
-  const json = Array.from(dialogs).find((dialog) => matchingDialog(dialog, JSON_CHAT_ID));
-  if (!bin || !json) throw new Error("This Telegram account must be a member of both Bin and JSON backup chats. Check access to chat IDs -1005959711219 and -1005818508537.");
+  const dialogs = Array.from(await client.getDialogs({ limit: 1000 }));
+  const folderIds = await getMeta("backupFolderIds");
+  if (!folderIds) {
+    // Migrate the existing hardcoded IDs automatically on this browser.
+    await setMeta("backupFolderIds", { bin: BIN_CHAT_ID, json: JSON_CHAT_ID });
+  }
+  const saved = folderIds || { bin: BIN_CHAT_ID, json: JSON_CHAT_ID };
+  let bin = dialogs.find((dialog) => matchingDialog(dialog, saved.bin));
+  let json = dialogs.find((dialog) => matchingDialog(dialog, saved.json));
+  if (!bin || !json) {
+    const byName = (name) => dialogs.filter((dialog) => String(dialog.title || dialog.entity?.title || dialog.entity?.username || "").trim().toLowerCase() === name);
+    const binMatches = byName("bin"), jsonMatches = byName("json");
+    if (binMatches.length === 1 && jsonMatches.length === 1) {
+      bin = binMatches[0]; json = jsonMatches[0];
+      const idOf = (dialog) => String(dialog.id ?? dialog.entity?.id ?? dialog.entity?.channelId ?? dialog.entity?.chatId);
+      await setMeta("backupFolderIds", { bin: idOf(bin), json: idOf(json) });
+    } else {
+      const choice = await chooseBackupFolders(dialogs, binMatches, jsonMatches);
+      bin = choice.bin; json = choice.json;
+      const idOf = (dialog) => String(dialog.id ?? dialog.entity?.id ?? dialog.entity?.channelId ?? dialog.entity?.chatId);
+      await setMeta("backupFolderIds", { bin: idOf(bin), json: idOf(json) });
+    }
+  }
   return { binPeer: bin.entity, jsonPeer: json.entity };
+}
+
+function chooseBackupFolders(dialogs, binMatches = [], jsonMatches = []) {
+  const binSelect = $("#binFolder"), jsonSelect = $("#jsonFolder");
+  const labelOf = (dialog) => String(dialog.title || dialog.entity?.title || dialog.entity?.username || `Telegram chat ${dialog.id ?? dialog.entity?.id}`);
+  const fill = (select, preferred) => {
+    select.replaceChildren();
+    for (const dialog of dialogs) {
+      const option = document.createElement("option");
+      option.value = String(dialog.id ?? dialog.entity?.id ?? dialog.entity?.channelId ?? dialog.entity?.chatId);
+      option.textContent = labelOf(dialog);
+      option._dialog = dialog;
+      select.append(option);
+    }
+    if (preferred[0]) select.value = String(preferred[0].id ?? preferred[0].entity?.id ?? preferred[0].entity?.channelId ?? preferred[0].entity?.chatId);
+  };
+  fill(binSelect, binMatches); fill(jsonSelect, jsonMatches);
+  $("#folderPicker").classList.remove("hidden");
+  return new Promise((resolve, reject) => {
+    const button = $("#saveFolders");
+    const onClick = () => {
+      const bin = binSelect.selectedOptions[0]?._dialog, json = jsonSelect.selectedOptions[0]?._dialog;
+      if (!bin || !json || bin === json) { $("#loginError").textContent = "Choose two different Telegram chats."; return; }
+      button.removeEventListener("click", onClick);
+      $("#folderPicker").classList.add("hidden");
+      resolve({ bin, json });
+    };
+    button.addEventListener("click", onClick);
+  });
 }
 
 async function connectTelegram(apiIdValue, apiHashValue, phoneValue, restore = false) {
@@ -776,6 +824,23 @@ $("#galleryTab").addEventListener("click", () => { state.activeTab = "gallery"; 
 $("#likesTab").addEventListener("click", () => { state.activeTab = "likes"; render(true); });
 $("#settingsToggle").addEventListener("click", () => {
   setSettingsMenuOpen($("#settingsMenu").classList.contains("hidden"));
+});
+$("#chooseFolders").addEventListener("click", async () => {
+  closeSettingsMenu();
+  if (!state.client) return;
+  try {
+    const dialogs = Array.from(await state.client.getDialogs({ limit: 1000 }));
+    $("#login").classList.remove("hidden");
+    for (const child of $("#loginForm").children) if (child.id !== "folderPicker") child.classList.add("hidden");
+    $("#folderPicker").classList.remove("hidden");
+    const chosen = await chooseBackupFolders(dialogs);
+    const idOf = (dialog) => String(dialog.id ?? dialog.entity?.id ?? dialog.entity?.channelId ?? dialog.entity?.chatId);
+    await setMeta("backupFolderIds", { bin: idOf(chosen.bin), json: idOf(chosen.json) });
+    state.binPeer = chosen.bin.entity; state.jsonPeer = chosen.json.entity;
+    for (const child of $("#loginForm").children) child.classList.remove("hidden");
+    $("#login").classList.add("hidden");
+    say("Backup folders saved in this browser.");
+  } catch (error) { say(`Could not select backup folders: ${error.message}`); }
 });
 function setSettingsMenuOpen(open) {
   $("#settingsMenu").classList.toggle("hidden", !open);
