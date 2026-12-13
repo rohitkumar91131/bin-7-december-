@@ -26,7 +26,7 @@ const PREVIEWS_VISIBLE_STORAGE_KEY = "bean-gallery-previews-visible";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "recycle-bin-icon.png", "show-preview-icon.png", "hide-preview-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
-const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], newlyImportedFiles: [], sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
+const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], newlyImportedFiles: [], selectedNewItemIds: new Set(), sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
 try { state.currentFolderId = localStorage.getItem(CURRENT_FOLDER_STORAGE_KEY) || null; } catch {}
 try { state.previewsVisible = localStorage.getItem(PREVIEWS_VISIBLE_STORAGE_KEY) !== "false"; } catch {}
 document.body.classList.toggle("previews-hidden", !state.previewsVisible);
@@ -147,13 +147,17 @@ function showNewItemsSuggestion(previousIds) {
   const fresh = state.files.filter((file) => !previousIds.has(file.file_id));
   if (!fresh.length) return;
   state.newlyImportedFiles = [...new Map([...state.newlyImportedFiles, ...fresh].map((file) => [file.file_id, file])).values()];
+  for (const file of fresh) state.selectedNewItemIds.add(file.file_id);
   updateNewItemsSuggestion();
+  openNewItemsModal();
 }
 function updateNewItemsSuggestion() {
   const count = state.newlyImportedFiles.length;
   if (!count) {
     state.sortingNewItems = false;
     $("#newItemsSuggestion").classList.add("hidden");
+    $("#newItemsModal").classList.add("hidden");
+    state.selectedNewItemIds.clear();
     return;
   }
   $("#newItemsSuggestionText").textContent = state.sortingNewItems
@@ -162,6 +166,52 @@ function updateNewItemsSuggestion() {
   $("#moveNewItems").textContent = state.sortingNewItems ? "Continue sorting" : "Move to folder";
   $("#dismissNewItems").textContent = "Cancel";
   $("#newItemsSuggestion").classList.remove("hidden");
+}
+function openNewItemsModal() {
+  if (!state.newlyImportedFiles.length) return;
+  const count = state.newlyImportedFiles.length;
+  $("#newItemsModalTitle").textContent = state.sortingNewItems
+    ? `${count.toLocaleString()} ${count === 1 ? "item" : "items"} left to sort`
+    : `${count.toLocaleString()} new ${count === 1 ? "item" : "items"} found`;
+  const list = $("#newItemsFolderList");
+  list.replaceChildren();
+  const options = ["Home / no folder", ...state.folders.map((folder) => folderPath(folder.id))];
+  options.forEach((label, index) => {
+    const row = document.createElement("li");
+    const button = document.createElement("button"); button.type = "button"; button.className = "secondary";
+    button.textContent = `${index + 1}. ${label}`;
+    button.addEventListener("click", () => { $("#newItemsFolderNumber").value = String(index + 1); });
+    row.append(button); list.append(row);
+  });
+  const files = $("#newItemsFileList");
+  files.replaceChildren();
+  for (const file of state.newlyImportedFiles) {
+    const row = document.createElement("label"); row.className = "new-items-file-row";
+    const checkbox = document.createElement("input"); checkbox.type = "checkbox"; checkbox.dataset.newItemId = file.file_id;
+    checkbox.checked = state.selectedNewItemIds.has(file.file_id);
+    const hasPreview = Boolean(file.assets?.length);
+    const showPreview = hasPreview && state.previewsVisible;
+    const preview = document.createElement(showPreview ? "img" : "div"); preview.className = "new-item-preview";
+    if (showPreview) {
+      preview.alt = "Preview"; preview.src = "/waiting.gif"; preview.dataset.openFile = file.file_id; thumbObserver.observe(preview);
+    } else {
+      preview.classList.add("preview-placeholder"); preview.textContent = hasPreview ? "Preview hidden" : "No preview";
+    }
+    const text = document.createElement("span"); text.className = "new-item-details";
+    const name = document.createElement("strong"); name.textContent = file.display_name;
+    const path = document.createElement("small"); path.textContent = file.path;
+    text.append(name, path);
+    row.append(checkbox, preview, text); files.append(row);
+  }
+  updateNewItemsSelectionCount();
+  const currentIndex = state.currentFolderId ? state.folders.findIndex((folder) => folder.id === state.currentFolderId) + 2 : 0;
+  $("#newItemsFolderNumber").value = String(currentIndex > 1 ? currentIndex : state.folders.length ? 2 : 1);
+  $("#newItemsModal").classList.remove("hidden");
+}
+function updateNewItemsSelectionCount() {
+  const count = state.newlyImportedFiles.filter((file) => state.selectedNewItemIds.has(file.file_id)).length;
+  $("#newItemsSelectedCount").textContent = `${count} selected`;
+  $("#confirmNewItemsMove").disabled = count === 0;
 }
 function showActionToast(message, kind = "success") {
   const toast = $("#actionToast");
@@ -1708,7 +1758,7 @@ async function setFilesLiked(files) {
   render(true); updateSelectionUi();
   syncLikes().catch((error) => console.warn("Could not sync bulk likes", error));
 }
-async function runSelectionAction(action, files) {
+async function runSelectionAction(action, files, destinationNumber = null) {
   if (!files.length) return;
   closeSelectionMenu();
   if (action === "delete" && !window.confirm(`Move JSON manifests for ${files.length} selected file(s) to the private Delete channel and remove them from the gallery? Original media will remain in Bin.`)) return;
@@ -1729,10 +1779,12 @@ async function runSelectionAction(action, files) {
   } else if (action === "like") await setFilesLiked(files);
   else if (action === "move" || action === "move_hide") {
     const fromFolder = state.activeTab === "gallery" && Boolean(state.currentFolderId);
-    const available = state.folders.filter((folder) => !fromFolder || folder.id !== state.currentFolderId);
+    const available = destinationNumber !== null ? state.folders : state.folders.filter((folder) => !fromFolder || folder.id !== state.currentFolderId);
     const choices = ["Home / no folder", ...available.map((folder) => folderPath(folder.id))];
     const suggestedChoice = fromFolder ? "1" : state.currentFolderId ? String(available.findIndex((folder) => folder.id === state.currentFolderId) + 2) : "1";
-    const answer = window.prompt(`Move ${files.length} item(s) to which folder? Enter a number:\n${choices.map((choice, index) => `${index + 1}. ${choice}`).join("\n")}`, suggestedChoice);
+    const answer = destinationNumber === null
+      ? window.prompt(`Move ${files.length} item(s) to which folder? Enter a number:\n${choices.map((choice, index) => `${index + 1}. ${choice}`).join("\n")}`, suggestedChoice)
+      : String(destinationNumber);
     if (answer !== null) {
       const index = Number(answer) - 1;
       if (!Number.isInteger(index) || index < 0 || index >= choices.length) showActionToast("Choose a valid folder number.", "error");
@@ -1754,12 +1806,14 @@ async function runSelectionAction(action, files) {
             if (!moved) throw new Error("Its source manifest is no longer in the main JSON chat. Sync the folder channels and try again.");
           }
           await loadLocalFiles();
-          if (["move", "move_hide"].includes(action) && destination) {
+          if (["move", "move_hide"].includes(action)) {
             const movedIds = new Set(files.map((file) => file.file_id));
             const previousCount = state.newlyImportedFiles.length;
             state.newlyImportedFiles = state.newlyImportedFiles.filter((fresh) => !movedIds.has(fresh.file_id));
+            state.selectedNewItemIds = new Set(state.newlyImportedFiles.map((fresh) => fresh.file_id));
             if (state.newlyImportedFiles.length < previousCount) state.sortingNewItems = true;
             updateNewItemsSuggestion();
+            if (state.newlyImportedFiles.length) openNewItemsModal();
           }
         } catch (error) {
           showActionToast("Could not complete the folder move: " + error.message, "error");
@@ -2436,12 +2490,57 @@ $("#selectionActions").addEventListener("click", (event) => {
   showSelectionMenu(rect.left, rect.bottom + 6);
 });
 $("#moveNewItems").addEventListener("click", async () => {
-  if (state.newlyImportedFiles.length) await runSelectionAction("move", state.newlyImportedFiles.slice());
+  openNewItemsModal();
+});
+$("#newItemsFileList").addEventListener("change", (event) => {
+  const checkbox = event.target.closest("[data-new-item-id]");
+  if (!checkbox) return;
+  if (checkbox.checked) state.selectedNewItemIds.add(checkbox.dataset.newItemId);
+  else state.selectedNewItemIds.delete(checkbox.dataset.newItemId);
+  updateNewItemsSelectionCount();
+});
+$("#selectAllNewItems").addEventListener("click", () => {
+  state.selectedNewItemIds = new Set(state.newlyImportedFiles.map((file) => file.file_id));
+  $("#newItemsFileList").querySelectorAll("[data-new-item-id]").forEach((checkbox) => { checkbox.checked = true; });
+  updateNewItemsSelectionCount();
+});
+$("#unselectAllNewItems").addEventListener("click", () => {
+  state.selectedNewItemIds.clear();
+  $("#newItemsFileList").querySelectorAll("[data-new-item-id]").forEach((checkbox) => { checkbox.checked = false; });
+  updateNewItemsSelectionCount();
 });
 $("#dismissNewItems").addEventListener("click", () => {
   state.newlyImportedFiles = [];
+  state.selectedNewItemIds.clear();
   state.sortingNewItems = false;
   updateNewItemsSuggestion();
+  $("#newItemsModal").classList.add("hidden");
+});
+$("#sortLater").addEventListener("click", () => {
+  state.sortingNewItems = true;
+  updateNewItemsSuggestion();
+  $("#newItemsModal").classList.add("hidden");
+});
+$("#cancelNewItems").addEventListener("click", () => {
+  state.newlyImportedFiles = [];
+  state.selectedNewItemIds.clear();
+  state.sortingNewItems = false;
+  updateNewItemsSuggestion();
+  $("#newItemsModal").classList.add("hidden");
+});
+$("#confirmNewItemsMove").addEventListener("click", async () => {
+  const number = Number($("#newItemsFolderNumber").value);
+  if (!Number.isInteger(number) || number < 1 || number > state.folders.length + 1) {
+    showActionToast("Enter a folder number from the list.", "error");
+    return;
+  }
+  const files = state.newlyImportedFiles.filter((file) => state.selectedNewItemIds.has(file.file_id));
+  if (!files.length) return;
+  $("#newItemsModal").classList.add("hidden");
+  await runSelectionAction("move", files, number);
+});
+$("#newItemsModal").addEventListener("click", (event) => {
+  if (event.target.id === "newItemsModal") $("#sortLater").click();
 });
 $("#folderList").addEventListener("click", (event) => {
   const button = event.target.closest("[data-folder-id]");
