@@ -22,11 +22,16 @@ const $ = (selector) => document.querySelector(selector);
 const SEARCH_STORAGE_KEY = "bean-gallery-last-search";
 const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const CURRENT_FOLDER_STORAGE_KEY = "bean-gallery-current-folder";
+const PREVIEWS_VISIBLE_STORAGE_KEY = "bean-gallery-previews-visible";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
-const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "" };
+const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
 try { state.currentFolderId = localStorage.getItem(CURRENT_FOLDER_STORAGE_KEY) || null; } catch {}
+try { state.previewsVisible = localStorage.getItem(PREVIEWS_VISIBLE_STORAGE_KEY) !== "false"; } catch {}
+document.body.classList.toggle("previews-hidden", !state.previewsVisible);
+$("#togglePreviews").setAttribute("aria-pressed", String(state.previewsVisible));
+$("#previewToggleLabel").textContent = state.previewsVisible ? "Hide previews" : "Show previews";
   let suppressSelectionClick = false;
 let pwaRegistration = null;
 let deferredInstallPrompt = null;
@@ -62,6 +67,20 @@ const thumbObserver = new IntersectionObserver((entries) => {
     if (file) showPreview(entry.target, file);
   }
 }, { rootMargin: matchMedia("(max-width: 760px)").matches ? "48px 0px" : "250px 0px" });
+function setPreviewsVisible(visible) {
+  state.previewsVisible = visible;
+  document.body.classList.toggle("previews-hidden", !visible);
+  try { localStorage.setItem(PREVIEWS_VISIBLE_STORAGE_KEY, String(visible)); }
+  catch (error) { console.warn("Could not save preview visibility", error); }
+  const toggle = $("#togglePreviews");
+  toggle.setAttribute("aria-pressed", String(visible));
+  $("#previewToggleLabel").textContent = visible ? "Hide previews" : "Show previews";
+  if (!visible) {
+    thumbObserver.disconnect();
+    for (const job of previewQueue.splice(0)) job.resolve();
+  } else render(false);
+}
+$("#togglePreviews").addEventListener("click", () => setPreviewsVisible(!state.previewsVisible));
 
 const dbReady = new Promise((resolve, reject) => {
 const request = indexedDB.open(DB_NAME, 2);
@@ -1373,6 +1392,10 @@ function showPreview(media, file) {
   });
 }
 function pumpPreviewQueue() {
+  if (!state.previewsVisible) {
+    for (const job of previewQueue.splice(0)) job.resolve();
+    return;
+  }
   const limit = matchMedia("(max-width: 760px)").matches ? 1 : 4;
   while (previewsInFlight < limit && previewQueue.length) {
     const job = previewQueue.shift();
@@ -1643,7 +1666,7 @@ function render(reset = false, preserveCount = false, quiet = false) {
     like.setAttribute("aria-label", liked ? "Remove from likes" : "Add to likes");
     like.textContent = liked ? "♥" : "♡";
     const preview = card.querySelector(".thumb");
-    if (preview.dataset.previewReady !== "true" && !preview.classList.contains("thumb-missing") && file.assets?.length && preview.dataset.previewLoading !== "true") thumbObserver.observe(preview);
+    if (state.previewsVisible && preview.dataset.previewReady !== "true" && !preview.classList.contains("thumb-missing") && file.assets?.length && preview.dataset.previewLoading !== "true") thumbObserver.observe(preview);
     return card;
   });
   const topSpacer = document.createElement("div");
