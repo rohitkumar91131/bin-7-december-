@@ -24,6 +24,7 @@ let pwaRegistration = null;
 let deferredInstallPrompt = null;
 let virtualWindowKey = "";
 let cachedMatches = null;
+let actionToastTimer = null;
 const thumbObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     if (!entry.isIntersecting) continue;
@@ -90,6 +91,31 @@ function say(message) {
   const loading = /^(checking this browser|restoring your saved telegram login|connecting directly to telegram)/i.test(message);
   $("#waiting").classList.toggle("hidden", !loading);
   $(".activity").classList.toggle("is-loading", loading);
+}
+function showActionToast(message, kind = "success") {
+  const toast = $("#actionToast");
+  clearTimeout(actionToastTimer);
+  toast.textContent = message;
+  toast.dataset.kind = kind;
+  toast.classList.remove("hidden");
+  if (kind !== "working") actionToastTimer = setTimeout(() => toast.classList.add("hidden"), kind === "error" ? 7000 : 4500);
+}
+function revealUpdatedFile(fileId) {
+  if (!filteredFiles().some((file) => file.file_id === fileId)) {
+    $("#query").value = "";
+    if (state.activeTab === "likes" && !state.likedFileIds.has(fileId)) state.activeTab = "gallery";
+  }
+  cachedMatches = null;
+  virtualWindowKey = "";
+  render(true);
+  requestAnimationFrame(() => {
+    const card = state.cards.get(fileId);
+    if (!card) return;
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    card.classList.remove("card-updated");
+    void card.offsetWidth;
+    card.classList.add("card-updated");
+  });
 }
 async function refreshPwaControls() {
   const button = $("#backgroundSync");
@@ -602,20 +628,23 @@ async function renameMedia(file) {
   if (!nextName || nextName === baseName) return;
   if (/[\\/\0]/.test(nextName) || extension(nextName) !== file.extension) {
     say("Enter a file name without folders and keep its current extension.");
+    showActionToast("Keep the file extension and enter a name without folders.", "error");
     return;
   }
   const parentPath = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/") + 1) : "";
   const nextPath = `${parentPath}${nextName}`;
   if (state.files.some((item) => item.path === nextPath && item.file_id !== file.file_id)) {
     say("A file with that path already exists in the gallery.");
+    showActionToast("That name is already used in the gallery.", "error");
     return;
   }
   const batch = latestFileBatch(file);
-  if (!batch?.parts.length) { say("This file has no stored Telegram parts to rename."); return; }
-  if (state.backupActionInProgress) { say("Another backup update is already in progress."); return; }
+  if (!batch?.parts.length) { say("This file has no stored Telegram parts to rename."); showActionToast("This file has no Telegram parts to rename.", "error"); return; }
+  if (state.backupActionInProgress) { say("Another backup update is already in progress."); showActionToast("Another backup update is in progress.", "error"); return; }
   state.backupActionInProgress = true;
   try {
     say(`Updating backup name for ${file.display_name}…`);
+    showActionToast(`Renaming ${file.display_name}…`, "working");
     const nextFileId = await fileId(nextPath, file.original_size, file.mtime_ns);
     const batchId = crypto.randomUUID();
     const parts = batch.parts.slice().sort((a, b) => a.part_number - b.part_number).map((part) => ({
@@ -632,21 +661,24 @@ async function renameMedia(file) {
     const operation = { operation_id: crypto.randomUUID(), type: "rename", old_file_id: file.file_id, new_file_id: nextFileId, path: nextPath, updated_at: Date.now() };
     await postGalleryManifest({ schema: "ubuntu-linked-backup-v1", batch_id: batchId, parts, assets, gallery_operations: [operation] }, "rename");
     await moveLikeToReplacement(file.file_id, nextFileId);
+    revealUpdatedFile(nextFileId);
     say(`Backup renamed to ${nextName}.`);
-  } catch (error) { say(`Rename failed: ${error.message}`); }
+    showActionToast(`Renamed to ${nextName}. Updated item is highlighted.`, "success");
+  } catch (error) { say(`Rename failed: ${error.message}`); showActionToast(`Rename failed: ${error.message}`, "error"); }
   finally { state.backupActionInProgress = false; }
 }
 async function replaceMedia(file, replacement) {
   if (!replacement) return;
-  if (extension(replacement.name) !== file.extension) { say(`Choose a replacement .${file.extension} file.`); return; }
-  if (replacement.size > 450 * 1024 * 1024) { say("Replacement files must be 450 MiB or smaller."); return; }
-  if (state.backupActionInProgress) { say("Another backup update is already in progress."); return; }
+  if (extension(replacement.name) !== file.extension) { say(`Choose a replacement .${file.extension} file.`); showActionToast(`Choose a .${file.extension} replacement file.`, "error"); return; }
+  if (replacement.size > 450 * 1024 * 1024) { say("Replacement files must be 450 MiB or smaller."); showActionToast("Replacement files must be 450 MiB or smaller.", "error"); return; }
+  if (state.backupActionInProgress) { say("Another backup update is already in progress."); showActionToast("Another backup update is in progress.", "error"); return; }
   if (!window.confirm(`Replace ${file.display_name} in its existing Telegram message(s)? If the new file needs fewer split messages, unused old parts will be deleted. Older manifests that reference edited messages will show the replacement too.`)) return;
   state.backupActionInProgress = true;
   let editedParts = [];
   let manifestPosted = false;
   try {
     say(`Preparing to replace ${file.display_name} in its existing Telegram message(s)…`);
+    showActionToast(`Preparing ${file.display_name} for replacement…`, "working");
     const batch = latestFileBatch(file);
     if (!batch?.parts.length) throw new Error("This file has no stored Telegram parts to replace.");
     const oldParts = batch.parts.slice().sort((a, b) => a.part_number - b.part_number);
@@ -689,6 +721,7 @@ async function replaceMedia(file, replacement) {
     editedParts = [];
     for (const item of replacementParts) {
       say(`Replacing Telegram message ${editedParts.length + 1} of ${replacementParts.length}…`);
+      showActionToast(`Replacing media ${editedParts.length + 1} of ${replacementParts.length}…`, "working");
       const editedMessage = await state.client.editMessage(state.binPeer, {
         message: Number(item.part.telegram_message_id), file: item.nextPartFile, forceDocument: true,
         text: item.originalMessage.message || "", formattingEntities: item.originalMessage.entities || [],
@@ -707,7 +740,9 @@ async function replaceMedia(file, replacement) {
     if (unusedPartIds.length) await state.client.deleteMessages(state.binPeer, unusedPartIds, { revoke: true });
     for (const asset of file.assets || []) await dbRequest("thumbs", "readwrite", "delete", asset.asset_id);
     await moveLikeToReplacement(file.file_id, nextFileId);
+    revealUpdatedFile(nextFileId);
     say(`Backup replaced for ${file.display_name}.`);
+    showActionToast(`Replaced ${file.display_name} in Telegram. Updated item is highlighted.`, "success");
   } catch (error) {
     if (editedParts.length && !manifestPosted) {
       const rollbackFailures = [];
@@ -719,11 +754,19 @@ async function replaceMedia(file, replacement) {
           });
         } catch (rollbackError) { rollbackFailures.push(rollbackError.message); }
       }
-      say(rollbackFailures.length
+      const message = rollbackFailures.length
         ? `Replace failed and some Telegram messages could not be restored: ${rollbackFailures.join("; ")}`
-        : `Replace failed; the original Telegram media was restored. ${error.message}`);
-    } else if (manifestPosted) say(`Telegram media was replaced and the manifest was posted, but a follow-up cleanup or local refresh failed: ${error.message}`);
-    else say(`Replace failed: ${error.message}`);
+        : `Replace failed; the original Telegram media was restored. ${error.message}`;
+      say(message);
+      showActionToast(message, "error");
+    } else if (manifestPosted) {
+      const message = `Telegram media was replaced and the manifest was posted, but a follow-up cleanup or local refresh failed: ${error.message}`;
+      say(message);
+      showActionToast(message, "error");
+    } else {
+      say(`Replace failed: ${error.message}`);
+      showActionToast(`Replace failed: ${error.message}`, "error");
+    }
   } finally { state.backupActionInProgress = false; }
 }
 function setModalUrl(blob) {
