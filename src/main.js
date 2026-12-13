@@ -406,7 +406,7 @@ async function relocateFileManifests(file, destinationPeer) {
     if (Number(entry.manifest_message_id)) ids.add(Number(entry.manifest_message_id));
     sources.set(chatId, ids);
   }
-  if (!sources.size) return;
+  if (!sources.size) return true;
   let movedEntries = 0;
   const deletePlans = [];
   for (const [chatId, idSet] of sources) {
@@ -438,7 +438,7 @@ async function relocateFileManifests(file, destinationPeer) {
       }
     }
   }
-  if (!movedEntries) throw new Error("This file has no readable JSON manifest to move.");
+  if (!movedEntries) return false;
   const byPeer = new Map();
   for (const plan of deletePlans) {
     const key = peerId(plan.peer), group = byPeer.get(key) || { peer: plan.peer, ids: [] };
@@ -449,6 +449,7 @@ async function relocateFileManifests(file, destinationPeer) {
       await state.client.deleteMessages(group.peer, group.ids.slice(offset, offset + 100), { revoke: true });
     }
   }
+  return true;
 }
 function rootFolderFor(folderId) {
   let folder = state.folders.find((item) => item.id === folderId);
@@ -641,7 +642,8 @@ async function activateTelegram(user) {
   state.historyComplete = historyComplete;
   if (!historyComplete) $("#storageSummaryText").textContent = "Storage · parsing JSON…";
   await loadLocalFiles();
-  await syncFoldersChannel();
+  try { await syncFoldersChannel(); }
+  catch (error) { console.warn("Folder-channel sync failed; keeping the Telegram session active", error); }
   await loadLocalFiles();
   say(`Connected as ${user.firstName || user.username || "Telegram user"}. New JSON check runs every 5 minutes.`);
   await pollNewJson();
@@ -1475,7 +1477,8 @@ async function runSelectionAction(action, files) {
           showActionToast("Moving JSON manifests to the selected folder…", "working");
           for (const file of files) {
             const latest = await dbRequest("files", "readonly", "get", file.file_id) || file;
-            await relocateFileManifests(latest, destinationPeer);
+            const moved = await relocateFileManifests(latest, destinationPeer);
+            if (!moved) throw new Error("Its source manifest is no longer in the main JSON chat. Sync the folder channels and try again.");
           }
           await loadLocalFiles();
         } catch (error) {
@@ -1664,17 +1667,6 @@ async function syncFoldersChannel() {
     if (messageName(message).toLowerCase() === "folders.json" && await processJsonMessage(message, "metadata", state.foldersPeer)) imported = true;
   }
   await ensureRootChannels();
-  await loadLocalFiles();
-  for (const file of state.files) {
-    const destination = state.folderAssignments[file.file_id];
-    if (!destination || !state.hiddenFromHome.has(file.file_id)) continue;
-    const root = rootFolderFor(destination);
-    const targetPeer = root && state.rootFolderPeers[root.id];
-    if (!targetPeer) continue;
-    const hasJsonSource = [...(file.parts || []), ...(file.assets || [])]
-      .some((entry) => !entry.manifest_chat_id || entry.manifest_chat_id === peerId(state.jsonPeer));
-    if (hasJsonSource) await relocateFileManifests(file, targetPeer);
-  }
   const rootCursors = await getMeta("rootHistoryCursors") || {};
   const rootLiveCursors = await getMeta("rootLiveCursors") || {};
   for (const root of state.folders.filter((folder) => !folder.parentId)) {
@@ -1707,6 +1699,22 @@ async function syncFoldersChannel() {
       rootCursors[root.id] = cursor;
       await setMeta("rootHistoryCursors", rootCursors);
       keepScanning = batch.length === HISTORY_PAGE;
+    }
+  }
+  await loadLocalFiles();
+  for (const file of state.files) {
+    const destination = state.folderAssignments[file.file_id];
+    if (!destination || !state.hiddenFromHome.has(file.file_id)) continue;
+    const root = rootFolderFor(destination);
+    const targetPeer = root && state.rootFolderPeers[root.id];
+    if (!targetPeer) continue;
+    const hasJsonSource = [...(file.parts || []), ...(file.assets || [])]
+      .some((entry) => !entry.manifest_chat_id || entry.manifest_chat_id === peerId(state.jsonPeer));
+    if (hasJsonSource) {
+      try {
+        const moved = await relocateFileManifests(file, targetPeer);
+        if (!moved) console.warn("Skipped stale folder migration; no source manifest is available", file.path);
+      } catch (error) { console.warn("Could not migrate this folder manifest yet", file.path, error); }
     }
   }
   await loadLocalFiles();
