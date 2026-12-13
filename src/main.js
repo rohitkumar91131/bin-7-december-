@@ -24,7 +24,7 @@ const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
-const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, currentFolderId: null, currentFolderName: "" };
+const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "" };
   let suppressSelectionClick = false;
 let pwaRegistration = null;
 let deferredInstallPrompt = null;
@@ -344,6 +344,7 @@ async function processJsonMessage(message) {
       await setMeta("folderState", manifest);
       state.folders = Array.isArray(manifest.folders) ? manifest.folders : [];
       state.folderAssignments = manifest.assignments && typeof manifest.assignments === "object" ? manifest.assignments : {};
+      state.hiddenFromHome = new Set(Array.isArray(manifest.hidden_from_home) ? manifest.hidden_from_home : []);
       renderFolders(); render(true);
     }
     await dbRequest("processed", "readwrite", "put", { message_id: id, parser_version: PARSER_VERSION, synced_at: Date.now() });
@@ -359,7 +360,7 @@ async function processJsonMessage(message) {
 
 async function persistFolderState() {
   const previous = await getMeta("folderState") || {};
-  const next = { schema: "bean-gallery-folders-v1", revision: Number(previous.revision || 0) + 1, updated_at: Date.now(), folders: state.folders, assignments: state.folderAssignments };
+  const next = { schema: "bean-gallery-folders-v1", revision: Number(previous.revision || 0) + 1, updated_at: Date.now(), folders: state.folders, assignments: state.folderAssignments, hidden_from_home: [...state.hiddenFromHome] };
   await setMeta("folderState", next);
   if (state.client && state.jsonPeer) {
     const file = new File([JSON.stringify(next, null, 2)], "folders.json", { type: "application/json" });
@@ -540,6 +541,7 @@ async function loadLocalFiles() {
   const folderState = await getMeta("folderState");
   state.folders = Array.isArray(folderState?.folders) ? folderState.folders : [];
   state.folderAssignments = folderState?.assignments && typeof folderState.assignments === "object" ? folderState.assignments : {};
+  state.hiddenFromHome = new Set(Array.isArray(folderState?.hidden_from_home) ? folderState.hidden_from_home : []);
   const retiredFileIds = new Set();
   const hiddenById = new Map();
   for (const operation of galleryOperations || []) {
@@ -702,6 +704,7 @@ function filteredFiles() {
   const source = state.activeTab === "hidden" ? state.hiddenFiles
     : state.activeTab === "likes" ? state.files.filter((item) => state.likedFileIds.has(item.file_id)) : state.files;
   return source.filter((item) => {
+    if (state.activeTab === "gallery" && !state.currentFolderId && state.hiddenFromHome.has(item.file_id)) return false;
     if (state.activeTab === "gallery" && state.currentFolderId && state.folderAssignments[item.file_id] !== state.currentFolderId) return false;
     const type = typeOf(item);
     const allowedTypes = requestedTypes.size ? requestedTypes
@@ -1286,7 +1289,7 @@ function showSelectionMenu(x, y) {
   const options = hidden
     ? [["restore", "Restore to gallery"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]]
     : [["hide", "Hide"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]];
-  if (!hidden) options.unshift(["move", "Move to this folder"]);
+  if (!hidden) options.unshift(["move_hide", "Move to folder & hide from Home"], ["move", "Move to this folder"]);
   if (count === 1) options.push(["rename", "Rename"], ["replace", "Replace"]);
   options.push(["unselect", "Unselect all"]);
   menu.replaceChildren();
@@ -1328,7 +1331,7 @@ async function runSelectionAction(action, files) {
     showActionToast(`Deleting ${files.length} selected file(s)…`, "working");
     for (const file of files) await deleteMedia(file, { confirmed: true });
   } else if (action === "like") await setFilesLiked(files);
-  else if (action === "move") {
+  else if (action === "move" || action === "move_hide") {
     const available = state.folders;
     const choices = ["Home / no folder", ...available.map((folder) => folderPath(folder.id))];
     const answer = window.prompt(`Move ${files.length} item(s) to which folder? Enter a number:\n${choices.map((choice, index) => `${index + 1}. ${choice}`).join("\n")}`, state.currentFolderId ? String(available.findIndex((folder) => folder.id === state.currentFolderId) + 2) : "1");
@@ -1337,9 +1340,13 @@ async function runSelectionAction(action, files) {
       if (!Number.isInteger(index) || index < 0 || index >= choices.length) showActionToast("Choose a valid folder number.", "error");
       else {
         const destination = index === 0 ? null : available[index - 1].id;
-        for (const file of files) state.folderAssignments[file.file_id] = destination;
+        for (const file of files) {
+          state.folderAssignments[file.file_id] = destination;
+          if (action === "move_hide" && destination) state.hiddenFromHome.add(file.file_id);
+          else state.hiddenFromHome.delete(file.file_id);
+        }
         await persistFolderState();
-        showActionToast(destination ? `Moved ${files.length} item(s) to ${folderPath(destination)}.` : `Moved ${files.length} item(s) to Home.`);
+        showActionToast(destination ? `Moved ${files.length} item(s) to ${folderPath(destination)}${action === "move_hide" ? " and hidden from Home" : ""}.` : `Moved ${files.length} item(s) to Home.`);
       }
     }
   }
@@ -1953,7 +1960,7 @@ $("#deleteFolder").addEventListener("click", async () => {
   const remove = new Set([folder.id]);
   let changed = true;
   while (changed) { changed = false; for (const item of state.folders) if (remove.has(item.parentId) && !remove.has(item.id)) { remove.add(item.id); changed = true; } }
-  for (const [fileId, folderId] of Object.entries(state.folderAssignments)) if (remove.has(folderId)) delete state.folderAssignments[fileId];
+  for (const [fileId, folderId] of Object.entries(state.folderAssignments)) if (remove.has(folderId)) { delete state.folderAssignments[fileId]; state.hiddenFromHome.delete(fileId); }
   state.folders = state.folders.filter((item) => !remove.has(item.id)); state.currentFolderId = folder.parentId || null;
   await persistFolderState(); render(true);
 });
