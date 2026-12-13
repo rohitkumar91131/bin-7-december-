@@ -22,7 +22,7 @@ const $ = (selector) => document.querySelector(selector);
 const SEARCH_STORAGE_KEY = "bean-gallery-last-search";
 const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
-const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
+const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
 const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "" };
   let suppressSelectionClick = false;
@@ -495,7 +495,10 @@ function renderFolders() {
     const button = document.createElement("button"); button.type = "button"; button.className = "folder-item"; button.dataset.folderId = folder.id;
     const nested = state.folders.filter((child) => child.parentId === folder.id).length;
     const count = Object.values(state.folderAssignments).filter((id) => id === folder.id).length;
-    button.textContent = `📁 ${folder.name} · ${count} items${nested ? ` · ${nested} folders` : ""}  ›`;
+    const icon = document.createElement("img"); icon.src = "/folder-icon.png"; icon.alt = "";
+    const label = document.createElement("span"); label.textContent = `${folder.name} · ${count} items${nested ? ` · ${nested} folders` : ""}`;
+    const arrow = document.createElement("span"); arrow.className = "folder-chevron"; arrow.textContent = "›";
+    button.append(icon, label, arrow);
     list.append(button);
   }
   if (!children.length) { const empty = document.createElement("span"); empty.className = "sub"; empty.textContent = current ? "No subfolders yet." : "Create a folder to organize files."; list.append(empty); }
@@ -1413,7 +1416,9 @@ function showSelectionMenu(x, y) {
   menu.replaceChildren();
   const heading = document.createElement("strong"); heading.textContent = `${count} selected`; menu.append(heading);
   for (const [action, label] of options) {
-    const button = document.createElement("button"); button.type = "button"; button.dataset.selectionAction = action; button.textContent = label; button.setAttribute("role", "menuitem"); menu.append(button);
+    const button = document.createElement("button"); button.type = "button"; button.dataset.selectionAction = action;
+    if (action === "move" || action === "move_hide") { const icon = document.createElement("img"); icon.src = "/folder-move-icon.png"; icon.alt = ""; icon.className = "selection-action-icon"; button.append(icon); }
+    const text = document.createElement("span"); text.textContent = label; button.append(text); button.setAttribute("role", "menuitem"); menu.append(button);
   }
   menu.classList.remove("hidden");
   const rect = menu.getBoundingClientRect();
