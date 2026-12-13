@@ -26,7 +26,7 @@ const PREVIEWS_VISIBLE_STORAGE_KEY = "bean-gallery-previews-visible";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "recycle-bin-icon.png", "show-preview-icon.png", "hide-preview-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
-const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
+const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], newlyImportedFiles: [], sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
 try { state.currentFolderId = localStorage.getItem(CURRENT_FOLDER_STORAGE_KEY) || null; } catch {}
 try { state.previewsVisible = localStorage.getItem(PREVIEWS_VISIBLE_STORAGE_KEY) !== "false"; } catch {}
 document.body.classList.toggle("previews-hidden", !state.previewsVisible);
@@ -143,6 +143,26 @@ function say(message) {
   $("#waiting").classList.toggle("hidden", !loading);
   $(".activity").classList.toggle("is-loading", loading);
 }
+function showNewItemsSuggestion(previousIds) {
+  const fresh = state.files.filter((file) => !previousIds.has(file.file_id));
+  if (!fresh.length) return;
+  state.newlyImportedFiles = [...new Map([...state.newlyImportedFiles, ...fresh].map((file) => [file.file_id, file])).values()];
+  updateNewItemsSuggestion();
+}
+function updateNewItemsSuggestion() {
+  const count = state.newlyImportedFiles.length;
+  if (!count) {
+    state.sortingNewItems = false;
+    $("#newItemsSuggestion").classList.add("hidden");
+    return;
+  }
+  $("#newItemsSuggestionText").textContent = state.sortingNewItems
+    ? `${count.toLocaleString()} ${count === 1 ? "item" : "items"} left to sort`
+    : `${count.toLocaleString()} new ${count === 1 ? "item" : "items"} found`;
+  $("#moveNewItems").textContent = state.sortingNewItems ? "Continue sorting" : "Move to folder";
+  $("#dismissNewItems").textContent = "Cancel";
+  $("#newItemsSuggestion").classList.remove("hidden");
+}
 function showActionToast(message, kind = "success") {
   const toast = $("#actionToast");
   clearTimeout(actionToastTimer);
@@ -199,8 +219,10 @@ async function setupPwa() {
     await navigator.serviceWorker.ready;
     navigator.serviceWorker.addEventListener("message", async (event) => {
       if (event.data?.type !== "gallery-background-sync") return;
+      const previousIds = new Set(state.files.map((file) => file.file_id));
       state.historyComplete = Boolean(await getMeta("historyComplete"));
       if (event.data.imported || state.historyComplete) await loadLocalFiles();
+      if (event.data.imported && state.historyComplete) showNewItemsSuggestion(previousIds);
       await refreshPwaControls();
     });
     await refreshPwaControls();
@@ -1732,6 +1754,13 @@ async function runSelectionAction(action, files) {
             if (!moved) throw new Error("Its source manifest is no longer in the main JSON chat. Sync the folder channels and try again.");
           }
           await loadLocalFiles();
+          if (["move", "move_hide"].includes(action) && destination) {
+            const movedIds = new Set(files.map((file) => file.file_id));
+            const previousCount = state.newlyImportedFiles.length;
+            state.newlyImportedFiles = state.newlyImportedFiles.filter((fresh) => !movedIds.has(fresh.file_id));
+            if (state.newlyImportedFiles.length < previousCount) state.sortingNewItems = true;
+            updateNewItemsSuggestion();
+          }
         } catch (error) {
           showActionToast("Could not complete the folder move: " + error.message, "error");
           return;
@@ -1846,6 +1875,8 @@ function render(reset = false, preserveCount = false, quiet = false) {
 
 async function syncHistory() {
   if (!state.client || state.working) return;
+  const previousFileIds = new Set(state.files.map((file) => file.file_id));
+  const hadCompletedHistory = state.historyComplete;
   state.working = true; $("#sync").disabled = true; $("#syncIcon").src = "/mr-bean-sync-v2.gif";
   try {
     let latestImported = 0;
@@ -1883,6 +1914,7 @@ async function syncHistory() {
     }
     state.historyComplete = Boolean(await getMeta("historyComplete"));
     await loadLocalFiles();
+    if (hadCompletedHistory) showNewItemsSuggestion(previousFileIds);
     say(`Sync complete · folder channels, Likes, and JSON checked · ${latestImported.toLocaleString()} recent manifests updated · ${scanned.toLocaleString()} history messages scanned · ${imported.toLocaleString()} older manifests parsed · saved in this browser.`);
   } catch (error) { await loadLocalFiles(); say(`Sync paused: ${error.message}\nClick Sync latest + history to resume.`); }
   finally {
@@ -1893,11 +1925,12 @@ async function syncHistory() {
 
 async function pollNewJson() {
   if (!state.client || !state.jsonPeer || state.working) return;
+  const previousFileIds = new Set(state.files.map((file) => file.file_id));
+  const canSuggest = state.historyComplete;
   try {
-    await syncFoldersChannel();
+    let importedRecent = await syncFoldersChannel();
     // Recheck recent messages so upgrades can backfill manifests already seen by an older app version.
     const recentMessages = Array.from(await state.client.getMessages(state.jsonPeer, { limit: 60 }));
-    let importedRecent = false;
     for (const message of recentMessages.reverse()) {
       if (messageName(message).toLowerCase().endsWith(".json") && await processJsonMessage(message)) importedRecent = true;
     }
@@ -1906,16 +1939,23 @@ async function pollNewJson() {
     let cursor = Number(await getMeta("liveCursor") || 0);
     if (!cursor) {
       const newest = Array.from(await state.client.getMessages(state.jsonPeer, { limit: 1 }))[0];
-      cursor = Number(newest?.id || 0); await setMeta("liveCursor", cursor); return;
+      cursor = Number(newest?.id || 0); await setMeta("liveCursor", cursor);
+      if (importedRecent && canSuggest) showNewItemsSuggestion(previousFileIds);
+      return;
     }
     const messages = Array.from(await state.client.getMessages(state.jsonPeer, { minId: cursor, limit: 60, reverse: true }));
     for (const message of messages) if (await processJsonMessage(message)) {
-      cursor = Math.max(cursor, Number(message.id));
-      await setMeta("liveCursor", cursor);
-      await loadLocalFiles();
-      say(`New JSON manifest parsed · ${messageName(message)} · saved in this browser.`);
-    }
+        importedRecent = true;
+        cursor = Math.max(cursor, Number(message.id));
+        await setMeta("liveCursor", cursor);
+        await loadLocalFiles();
+        say(`New JSON manifest parsed · ${messageName(message)} · saved in this browser.`);
+      }
     if (messages.length) await setMeta("liveCursor", Math.max(cursor, ...messages.map((message) => Number(message.id))));
+    if (importedRecent) {
+      await loadLocalFiles();
+      if (canSuggest) showNewItemsSuggestion(previousFileIds);
+    }
   } catch (error) { console.warn("Live JSON check failed", error); }
 }
 
@@ -2394,6 +2434,14 @@ $("#selectionContextMenu").addEventListener("click", (event) => {
 $("#selectionActions").addEventListener("click", (event) => {
   const rect = event.currentTarget.getBoundingClientRect();
   showSelectionMenu(rect.left, rect.bottom + 6);
+});
+$("#moveNewItems").addEventListener("click", async () => {
+  if (state.newlyImportedFiles.length) await runSelectionAction("move", state.newlyImportedFiles.slice());
+});
+$("#dismissNewItems").addEventListener("click", () => {
+  state.newlyImportedFiles = [];
+  state.sortingNewItems = false;
+  updateNewItemsSuggestion();
 });
 $("#folderList").addEventListener("click", (event) => {
   const button = event.target.closest("[data-folder-id]");
