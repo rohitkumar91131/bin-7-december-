@@ -24,9 +24,9 @@ const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const CURRENT_FOLDER_STORAGE_KEY = "bean-gallery-current-folder";
 const PREVIEWS_VISIBLE_STORAGE_KEY = "bean-gallery-previews-visible";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
-const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
+const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
-const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
+const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
 try { state.currentFolderId = localStorage.getItem(CURRENT_FOLDER_STORAGE_KEY) || null; } catch {}
 try { state.previewsVisible = localStorage.getItem(PREVIEWS_VISIBLE_STORAGE_KEY) !== "false"; } catch {}
 document.body.classList.toggle("previews-hidden", !state.previewsVisible);
@@ -416,6 +416,7 @@ function setCurrentFolder(folderId) {
 }
 function peerForManifestChat(chatId) {
   if (!chatId || chatId === peerId(state.jsonPeer)) return state.jsonPeer;
+  if (state.deletePeer && peerId(state.deletePeer) === chatId) return state.deletePeer;
   return Object.values(state.rootFolderPeers).find((peer) => peerId(peer) === chatId) || null;
 }
 async function postManifestToPeer(peer, manifest, label) {
@@ -500,6 +501,20 @@ async function ensureRootChannel(root) {
   if (!id || id === "undefined") throw new Error("Could not identify the Telegram channel for “" + root.name + "”.");
   state.rootChannelIds[root.id] = id;
   state.rootFolderPeers[root.id] = peer;
+  return peer;
+}
+async function ensureDeleteChannel() {
+  if (state.deletePeer) return state.deletePeer;
+  const dialogs = Array.from(await state.client.getDialogs({ limit: 1000 }));
+  const savedId = await getMeta("deleteChatId");
+  let dialog = savedId ? dialogs.find((item) => matchingDialog(item, savedId)) : null;
+  if (!dialog) dialog = dialogs.find((item) => String(item.title || item.entity?.title || "").trim().toLowerCase() === "delete");
+  let peer = dialog?.entity || null;
+  if (!peer) peer = await state.client.createChannel({ title: "Delete", about: "Bean Gallery deleted JSON manifests; original media is kept", megagroup: false });
+  const id = String(dialog?.id ?? dialog?.entity?.id ?? peer?.id ?? peer?.channelId ?? "");
+  if (!id || id === "undefined") throw new Error("Could not identify the Telegram Delete channel.");
+  state.deletePeer = peer;
+  await setMeta("deleteChatId", id);
   return peer;
 }
 async function ensureRootChannels() {
@@ -1145,50 +1160,35 @@ async function deleteMedia(file, { confirmed = false } = {}) {
   }
   const batch = latestFileBatch(file);
   if (!batch?.parts.length) {
-    showActionToast("This file has no Telegram parts to delete.", "error");
+    showActionToast("This file has no JSON manifest records to remove.", "error");
     return;
   }
-  const batchId = batch.parts[0].batch_id;
-  const manifestId = batch.manifestId;
-  const messageIds = [...new Set([
-    ...batch.parts.map((part) => Number(part.telegram_message_id)),
-    ...(file.assets || []).filter((asset) => asset.batch_id === batchId && Number(asset.manifest_message_id) === manifestId)
-      .map((asset) => Number(asset.telegram_message_id)),
-  ].filter((id) => Number.isSafeInteger(id) && id > 0))];
-  if (!messageIds.length) {
-    showActionToast("No Telegram media messages were found for this file.", "error");
-    return;
-  }
-  if (!confirmed && !window.confirm(`Delete ${file.display_name} and its ${messageIds.length} Telegram media message(s) from the shared backup? This cannot be undone.`)) return;
+  if (!confirmed && !window.confirm(`Move ${file.display_name}'s JSON manifest to the private Delete channel and remove it from the gallery? The original media will remain in Bin.`)) return;
   state.backupActionInProgress = true;
   state.files = state.files.filter((item) => item.file_id !== file.file_id);
   state.hiddenFiles = state.hiddenFiles.filter((item) => item.file_id !== file.file_id);
   cachedMatches = null;
   render(true);
   try {
-    showActionToast(`Deleting ${file.display_name}…`, "working");
-    await deleteInBatches(file._peer || state.binPeer, messageIds);
+    showActionToast(`Moving ${file.display_name}'s JSON to the private Delete channel…`, "working");
     const operation = { operation_id: crypto.randomUUID(), type: "delete", old_file_id: file.file_id, path: file.path, updated_at: Date.now() };
     const operations = await getMeta("galleryOperations") || [];
     await setMeta("galleryOperations", [...new Map([...operations, operation].map((item) => [item.operation_id, item])).values()]);
+    await postGalleryManifest({ schema: "ubuntu-linked-backup-v1", batch_id: crypto.randomUUID(), parts: [], assets: [], gallery_operations: [operation] }, "delete");
+    const deletePeer = await ensureDeleteChannel();
+    const archived = await relocateFileManifests(file, deletePeer);
+    if (!archived) throw new Error("The source JSON manifest could not be moved to the Delete channel.");
     if (state.likedFileIds.delete(file.file_id)) await setMeta("likedFileIds", [...state.likedFileIds]);
-    await dbRequest("originals", "readwrite", "delete", file.file_id);
-    await loadLocalFiles();
-    try {
-      await postGalleryManifest({ schema: "ubuntu-linked-backup-v1", batch_id: crypto.randomUUID(), parts: [], assets: [], gallery_operations: [operation] }, "delete");
-      if (file.hidden_message_id && state.hiddenPeer) {
-        await deleteInBatches(state.hiddenPeer, [Number(file.hidden_message_id)]).catch((error) => console.warn("Could not remove the hidden JSON record", error));
-      }
-      say(`${file.display_name} deleted from the shared backup.`);
-      showActionToast("Media deleted from the shared backup.");
-    } catch (error) {
-      say(`Media deleted from Telegram, but the deletion manifest could not be posted: ${error.message}`);
-      showActionToast("Media deleted; sync the JSON chat to publish the deletion.", "error");
+    if (file.hidden_message_id && state.hiddenPeer) {
+      await deleteInBatches(state.hiddenPeer, [Number(file.hidden_message_id)]).catch((error) => console.warn("Could not remove the hidden JSON record", error));
     }
+    await loadLocalFiles();
+    say(`${file.display_name}'s JSON moved to the private Delete channel. Original media remains in Bin.`);
+    showActionToast("JSON moved to Delete; original media kept.");
   } catch (error) {
     await loadLocalFiles().catch(() => {});
-    say(`Could not delete ${file.display_name}: ${error.message}`);
-    showActionToast(`Could not delete media: ${error.message}`, "error");
+    say(`Could not move JSON for ${file.display_name} to Delete: ${error.message}`);
+    showActionToast(`Could not move JSON to Delete: ${error.message}`, "error");
   } finally { state.backupActionInProgress = false; }
 }
 async function replaceMedia(file, replacement) {
@@ -1546,8 +1546,8 @@ function showSelectionMenu(x, y) {
     ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]]
     : [["hide", "Hide"], ["download_json", "Download JSON"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]];
   if (!hidden) options.unshift(
-    ["move_hide", currentFolder ? `Move from ${currentFolder.name} & hide from ${currentFolder.name}` : "Move to folder & hide from Home"],
-    ["move", currentFolder ? "Move to another folder" : "Move to this folder"],
+    ["move_hide", currentFolder ? "Move to another folder" : "Move to folder & hide from Home"],
+    ["move", currentFolder ? "Copy to another folder" : "Copy to this folder"],
   );
   if (count === 1) options.push(["rename", "Rename"], ["replace", "Replace"]);
   options.push(["unselect", "Unselect all"]);
@@ -1581,7 +1581,7 @@ async function setFilesLiked(files) {
 async function runSelectionAction(action, files) {
   if (!files.length) return;
   closeSelectionMenu();
-  if (action === "delete" && !window.confirm(`Delete ${files.length} selected file(s) and their Telegram media from the shared backup? This cannot be undone.`)) return;
+  if (action === "delete" && !window.confirm(`Move JSON manifests for ${files.length} selected file(s) to the private Delete channel and remove them from the gallery? Original media will remain in Bin.`)) return;
   if (action === "hide") {
     showActionToast(`Hiding ${files.length} selected file(s)…`, "working");
     for (const file of files) await hideMedia(file);
@@ -1589,7 +1589,7 @@ async function runSelectionAction(action, files) {
     if (!window.confirm(`Restore ${files.length} selected file(s) from Hidden?`)) return;
     for (const file of files) await restoreHiddenMedia(file, { confirmed: true, preserveTab: true });
   } else if (action === "delete") {
-    showActionToast(`Deleting ${files.length} selected file(s)…`, "working");
+    showActionToast(`Moving JSON manifests for ${files.length} selected file(s) to Delete…`, "working");
     for (const file of files) await deleteMedia(file, { confirmed: true });
   } else if (action === "like") await setFilesLiked(files);
   else if (action === "move" || action === "move_hide") {
@@ -2170,7 +2170,7 @@ $("#logout").addEventListener("click", async () => {
   if (state.liveTimer) clearInterval(state.liveTimer);
   if (state.likesTimer) clearInterval(state.likesTimer);
   if (pwaRegistration?.periodicSync) await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG).catch(() => {});
-  await state.client?.disconnect(); state.client = null; state.binPeer = null; state.jsonPeer = null; state.foldersPeer = null; state.rootFolderPeers = {}; state.likesPeer = null;
+  await state.client?.disconnect(); state.client = null; state.binPeer = null; state.jsonPeer = null; state.foldersPeer = null; state.deletePeer = null; state.rootFolderPeers = {}; state.likesPeer = null;
   await Promise.all(["telegramSession", "telegramApi"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
   $("#login").classList.remove("hidden"); $("#toolbar").classList.add("hidden"); $("#accountActions").classList.add("hidden"); closeSettingsMenu();
   say("Telegram disconnected. The saved local gallery index remains in this browser.");
@@ -2349,11 +2349,11 @@ function folderSubtreeIds(folderId) {
 async function deleteFilesFromFolder(folderIds) {
   const files = state.files.filter((file) => folderIds.has(state.folderAssignments[file.file_id]));
   if (!files.length) { showActionToast("There are no files in this folder."); return; }
-  if (!window.confirm(`Permanently delete all ${files.length} file(s) in this folder and its subfolders from Telegram? This cannot be undone.`)) return;
-  showActionToast(`Deleting ${files.length} file(s)…`, "working");
+  if (!window.confirm(`Move JSON manifests for all ${files.length} file(s) in this folder and its subfolders to the private Delete channel? Original media will remain in Bin.`)) return;
+  showActionToast(`Moving JSON manifests for ${files.length} file(s) to Delete…`, "working");
   for (const file of files) await deleteMedia(file, { confirmed: true });
   state.selectedFileIds.clear(); state.selectMode = false; updateSelectionUi();
-  showActionToast(`Deleted ${files.length} file(s) from this folder.`);
+  showActionToast(`Moved ${files.length} JSON manifest(s) to Delete; original media kept.`);
 }
 $("#deleteFolderFiles").addEventListener("click", () => {
   if (!state.currentFolderId) return;
@@ -2379,7 +2379,7 @@ $("#deleteFolder").addEventListener("click", async () => {
   const remove = folderSubtreeIds(folder.id);
   const movingBack = state.files.filter((file) => remove.has(state.folderAssignments[file.file_id]));
   const destinations = state.folders.filter((item) => !remove.has(item.id));
-  const choices = ["Move files to Home", "Delete all files permanently", ...destinations.map((item) => `Move files to ${folderPath(item.id)}`)];
+  const choices = ["Move files to Home", "Move all file JSON to Delete (keep media)", ...destinations.map((item) => `Move files to ${folderPath(item.id)}`)];
   const answer = window.prompt(`Delete “${folder.name}” and its subfolders? Choose what to do with its ${movingBack.length} file(s):\n${choices.map((choice, index) => `${index + 1}. ${choice}`).join("\n")}`, "1");
   if (answer === null) return;
   const choiceIndex = Number(answer) - 1;
@@ -2388,8 +2388,8 @@ $("#deleteFolder").addEventListener("click", async () => {
   const destination = choiceIndex >= 2 ? destinations[choiceIndex - 2].id : null;
   try {
     if (deleteFiles && movingBack.length) {
-      if (!window.confirm(`Permanently delete ${movingBack.length} file(s) from Telegram along with this folder? This cannot be undone.`)) return;
-      showActionToast(`Deleting ${movingBack.length} file(s)…`, "working");
+      if (!window.confirm(`Move JSON manifests for ${movingBack.length} file(s) to the private Delete channel along with this folder? Original media will remain in Bin.`)) return;
+      showActionToast(`Moving JSON manifests for ${movingBack.length} file(s) to Delete…`, "working");
       for (const file of movingBack) await deleteMedia(file, { confirmed: true });
     } else if (movingBack.length) {
       const destinationPeer = destination ? await ensureRootChannel(rootFolderFor(destination)) : state.jsonPeer;
