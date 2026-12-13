@@ -511,12 +511,18 @@ function renderFolders() {
     const button = document.createElement("button"); button.type = "button"; button.className = "folder-item"; button.dataset.folderId = folder.id;
     const nested = state.folders.filter((child) => child.parentId === folder.id).length;
     const count = Object.values(state.folderAssignments).filter((id) => id === folder.id).length;
+    const iconWrap = document.createElement("span"); iconWrap.className = "folder-icon-wrap";
     const icon = document.createElement("img"); icon.src = folder.iconData || "/folder-icon.png"; icon.alt = "";
+    iconWrap.append(icon);
+    if (!folder.iconData) {
+      const initial = document.createElement("span"); initial.className = "folder-initial"; initial.setAttribute("aria-hidden", "true"); initial.textContent = [...folder.name.trim()][0]?.toLocaleUpperCase() || "?";
+      iconWrap.append(initial);
+    }
     button.title = folder.name; button.setAttribute("aria-label", "Open folder " + folder.name);
     const label = document.createElement("span"); label.className = "folder-label"; label.textContent = `${folder.name} · ${count} items${nested ? ` · ${nested} folders` : ""}`;
     label.dataset.shortName = folder.name.trim().split(/\s+/).slice(0, 4).join(" ");
     const arrow = document.createElement("span"); arrow.className = "folder-chevron"; arrow.textContent = "›";
-    button.append(icon, label, arrow);
+    button.append(iconWrap, label, arrow);
     card.append(button); list.append(card);
   }
   if (!children.length) { const empty = document.createElement("span"); empty.className = "sub"; empty.textContent = current ? "No subfolders yet." : "Create a folder to organize files."; list.append(empty); }
