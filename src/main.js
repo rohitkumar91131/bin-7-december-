@@ -22,8 +22,9 @@ const $ = (selector) => document.querySelector(selector);
 const SEARCH_STORAGE_KEY = "bean-gallery-last-search";
 const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
+const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
-const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, files: [], rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false };
+const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, files: [], backedUpFiles: [], rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false };
 let pwaRegistration = null;
 let deferredInstallPrompt = null;
 let virtualWindowKey = "";
@@ -32,8 +33,8 @@ let actionToastTimer = null;
 const originalDownloads = new Map();
 function updateStorageSummary() {
   const summary = {
-    bytes: state.files.reduce((sum, file) => sum + Math.max(0, Number(file.original_size) || 0), 0),
-    fileCount: state.files.length,
+    bytes: state.backedUpFiles.reduce((sum, file) => sum + Math.max(0, Number(file.original_size) || 0), 0),
+    fileCount: state.backedUpFiles.length,
     updatedAt: Date.now(),
   };
   try { localStorage.setItem(STORAGE_SUMMARY_KEY, JSON.stringify(summary)); }
@@ -44,7 +45,7 @@ function renderStorageSummary(summary) {
   $("#storageSummary").textContent = `Storage · ${formatSize(summary.bytes)} used`;
 }
 setInterval(() => {
-  if (state.files.length) updateStorageSummary();
+  if (state.backedUpFiles.length) updateStorageSummary();
 }, STORAGE_REFRESH_INTERVAL);
 const thumbObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
@@ -306,9 +307,9 @@ async function saveManifest(manifest, jsonMessage) {
     await dbRequest("files", "readwrite", "put", record);
   }
   const operations = (manifest.gallery_operations || []).filter((operation) =>
-    ["rename", "replace"].includes(operation.type)
+    ["rename", "replace", "delete"].includes(operation.type)
     && typeof operation.old_file_id === "string"
-    && typeof operation.new_file_id === "string"
+    && (operation.type === "delete" || typeof operation.new_file_id === "string")
     && typeof operation.operation_id === "string")
     .map((operation) => ({ ...operation, manifest_message_id: Number(jsonMessage.id) }));
   if (operations.length) {
@@ -478,7 +479,8 @@ async function loadLocalFiles() {
     retiredFileIds.add(operation.old_file_id);
     retiredFileIds.delete(operation.new_file_id);
   }
-  state.files = files.filter((file) => !retiredFileIds.has(file.file_id));
+  state.backedUpFiles = files.filter((file) => !retiredFileIds.has(file.file_id));
+  state.files = state.backedUpFiles.filter((file) => !APP_UI_ASSET_NAMES.has((file.display_name || file.path.split("/").pop() || "").toLowerCase()));
   updateStorageSummary();
   const validLikedIds = [...new Set(likedFileIds || [])];
   state.likedFileIds = new Set(validLikedIds);
@@ -701,6 +703,52 @@ async function renameMedia(file) {
     showActionToast(`Renamed to ${nextName}. Updated item is highlighted.`, "success");
   } catch (error) { say(`Rename failed: ${error.message}`); showActionToast(`Rename failed: ${error.message}`, "error"); }
   finally { state.backupActionInProgress = false; }
+}
+
+async function deleteMedia(file) {
+  if (state.backupActionInProgress) {
+    showActionToast("Another backup update is in progress.", "error");
+    return;
+  }
+  const batch = latestFileBatch(file);
+  if (!batch?.parts.length) {
+    showActionToast("This file has no Telegram parts to delete.", "error");
+    return;
+  }
+  const batchId = batch.parts[0].batch_id;
+  const manifestId = batch.manifestId;
+  const messageIds = [...new Set([
+    ...batch.parts.map((part) => Number(part.telegram_message_id)),
+    ...(file.assets || []).filter((asset) => asset.batch_id === batchId && Number(asset.manifest_message_id) === manifestId)
+      .map((asset) => Number(asset.telegram_message_id)),
+  ].filter((id) => Number.isSafeInteger(id) && id > 0))];
+  if (!messageIds.length) {
+    showActionToast("No Telegram media messages were found for this file.", "error");
+    return;
+  }
+  if (!window.confirm(`Delete ${file.display_name} and its ${messageIds.length} Telegram media message(s) from the shared backup? This cannot be undone.`)) return;
+  state.backupActionInProgress = true;
+  try {
+    showActionToast(`Deleting ${file.display_name}…`, "working");
+    await state.client.deleteMessages(state.binPeer, messageIds, { revoke: true });
+    const operation = { operation_id: crypto.randomUUID(), type: "delete", old_file_id: file.file_id, path: file.path, updated_at: Date.now() };
+    const operations = await getMeta("galleryOperations") || [];
+    await setMeta("galleryOperations", [...new Map([...operations, operation].map((item) => [item.operation_id, item])).values()]);
+    if (state.likedFileIds.delete(file.file_id)) await setMeta("likedFileIds", [...state.likedFileIds]);
+    await dbRequest("originals", "readwrite", "delete", file.file_id);
+    await loadLocalFiles();
+    try {
+      await postGalleryManifest({ schema: "ubuntu-linked-backup-v1", batch_id: crypto.randomUUID(), parts: [], assets: [], gallery_operations: [operation] }, "delete");
+      say(`${file.display_name} deleted from the shared backup.`);
+      showActionToast("Media deleted from the shared backup.");
+    } catch (error) {
+      say(`Media deleted from Telegram, but the deletion manifest could not be posted: ${error.message}`);
+      showActionToast("Media deleted; sync the JSON chat to publish the deletion.", "error");
+    }
+  } catch (error) {
+    say(`Could not delete ${file.display_name}: ${error.message}`);
+    showActionToast(`Could not delete media: ${error.message}`, "error");
+  } finally { state.backupActionInProgress = false; }
 }
 async function replaceMedia(file, replacement) {
   if (!replacement) return;
@@ -969,7 +1017,7 @@ function makeCard(file) {
   const menuToggle = document.createElement("button"); menuToggle.className = "media-menu-toggle"; menuToggle.dataset.mediaMenu = file.file_id;
   menuToggle.type = "button"; menuToggle.textContent = "⋮"; menuToggle.setAttribute("aria-label", `Actions for ${file.display_name}`); menuToggle.setAttribute("aria-expanded", "false");
   const menu = document.createElement("div"); menu.className = "media-menu hidden"; menu.setAttribute("role", "menu");
-  for (const [action, label] of [["rename", "Rename"], ["replace", "Replace"]]) {
+  for (const [action, label] of [["rename", "Rename"], ["replace", "Replace"], ["delete", "Delete"]]) {
     const option = document.createElement("button"); option.type = "button"; option.dataset.mediaAction = action; option.dataset.fileId = file.file_id; option.setAttribute("role", "menuitem"); option.textContent = label; menu.append(option);
   }
   actions.append(menuToggle, menu);
@@ -1440,6 +1488,7 @@ $("#grid").addEventListener("click", async (event) => {
     const file = state.files.find((item) => item.file_id === mediaAction.dataset.fileId);
     if (!file) return;
     if (mediaAction.dataset.mediaAction === "rename") await renameMedia(file);
+    else if (mediaAction.dataset.mediaAction === "delete") await deleteMedia(file);
     else {
       const input = $("#replaceFileInput");
       input.dataset.fileId = file.file_id;
