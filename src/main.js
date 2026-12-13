@@ -1,7 +1,11 @@
 import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
+import * as pdfjsLib from "pdfjs-dist";
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import "./style.css";
 import "./overrides.css";
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const BIN_CHAT_ID = "-1005959711219";
 const JSON_CHAT_ID = "-1005818508537";
@@ -14,7 +18,7 @@ const DB_NAME = "bin-gallery-local";
 const BACKGROUND_SYNC_TAG = "bean-gallery-telegram-sync";
 const BACKGROUND_SYNC_MIN_INTERVAL = 2.5 * 60 * 60 * 1000;
 const $ = (selector) => document.querySelector(selector);
-const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, files: [], rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, liveTimer: null, likesTimer: null, working: false, likesSyncing: false };
+const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, files: [], rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false };
 let pwaRegistration = null;
 let deferredInstallPrompt = null;
 let virtualWindowKey = "";
@@ -543,6 +547,83 @@ function setModalUrl(blob) {
   state.modalUrl = URL.createObjectURL(blob);
   return state.modalUrl;
 }
+function resetPdfViewer() {
+  state.pdfGeneration++;
+  state.pdfObserver?.disconnect();
+  state.pdfObserver = null;
+  for (const task of state.pdfRenderTasks.values()) task.cancel();
+  state.pdfRenderTasks.clear();
+  const previousDocument = state.pdfDocument;
+  state.pdfDocument = null;
+  previousDocument?.destroy().catch(() => {});
+  $("#pdfPages").replaceChildren();
+  return state.pdfGeneration;
+}
+async function renderPdfPage(pageBox, generation) {
+  if (generation !== state.pdfGeneration || !state.pdfDocument || pageBox.dataset.rendering === "true" || pageBox.dataset.rendered === "true") return;
+  pageBox.dataset.rendering = "true";
+  try {
+    const page = await state.pdfDocument.getPage(Number(pageBox.dataset.pageNumber));
+    if (generation !== state.pdfGeneration) return;
+    const baseViewport = page.getViewport({ scale: 1 });
+    const scale = Math.min(2, Math.max(0.1, (pageBox.clientWidth || $("#pdfPages").clientWidth) / baseViewport.width));
+    const outputScale = Math.min(window.devicePixelRatio || 1, 1.5);
+    const viewport = page.getViewport({ scale: scale * outputScale });
+    const canvas = document.createElement("canvas");
+    canvas.className = "pdf-page-canvas";
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", `Page ${pageBox.dataset.pageNumber}`);
+    pageBox.style.aspectRatio = `${baseViewport.width} / ${baseViewport.height}`;
+    pageBox.replaceChildren(canvas);
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) throw new Error("This browser could not create a PDF drawing surface.");
+    const task = page.render({ canvasContext: context, viewport });
+    state.pdfRenderTasks.set(pageBox, task);
+    await task.promise;
+    if (generation === state.pdfGeneration) pageBox.dataset.rendered = "true";
+  } catch (error) {
+    if (error?.name !== "RenderingCancelledException" && generation === state.pdfGeneration) {
+      console.warn("PDF page rendering failed", error);
+      pageBox.classList.add("pdf-page-error");
+      pageBox.textContent = `Page ${pageBox.dataset.pageNumber} could not be displayed.`;
+    }
+  } finally {
+    state.pdfRenderTasks.delete(pageBox);
+    delete pageBox.dataset.rendering;
+  }
+}
+async function showPdfViewer(blob) {
+  const generation = resetPdfViewer();
+  const viewer = $("#fullPdf");
+  const pages = $("#pdfPages");
+  viewer.classList.remove("hidden");
+  const loadingTask = pdfjsLib.getDocument({ data: await blob.arrayBuffer() });
+  const document = await loadingTask.promise;
+  if (generation !== state.pdfGeneration) { await document.destroy(); return 0; }
+  state.pdfDocument = document;
+  for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
+    const pageBox = document.createElement("div");
+    pageBox.className = "pdf-page";
+    pageBox.dataset.pageNumber = String(pageNumber);
+    pageBox.style.aspectRatio = "0.707";
+    pages.append(pageBox);
+  }
+  state.pdfObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      const pageBox = entry.target;
+      if (entry.isIntersecting) {
+        renderPdfPage(pageBox, generation);
+      } else if (pageBox.dataset.rendered === "true" && !state.pdfRenderTasks.has(pageBox)) {
+        pageBox.replaceChildren();
+        delete pageBox.dataset.rendered;
+      }
+    }
+  }, { root: viewer, rootMargin: "900px 0px" });
+  for (const pageBox of pages.children) state.pdfObserver.observe(pageBox);
+  return document.numPages;
+}
 
 async function fetchTelegramMedia(chat, messageId, progressCallback) {
   const result = await state.client.getMessages(chat, { ids: [Number(messageId)] });
@@ -830,17 +911,21 @@ async function fetchOriginal(file) {
 }
 
 async function openOriginal(file) {
+  resetPdfViewer();
   $("#modalTitle").textContent = file.display_name;
   $("#modalStatus").textContent = "Fetching original from Telegram…";
   $("#modalWaiting").classList.remove("hidden");
-  $("#fullImage").classList.add("hidden"); $("#fullVideo").classList.add("hidden"); $("#fullVideo").pause(); $("#fullPdf").classList.add("hidden"); $("#fullPdf").src = "about:blank"; $("#downloadOriginal").classList.add("hidden"); $("#modal").classList.remove("hidden");
+  $("#fullImage").classList.add("hidden"); $("#fullVideo").classList.add("hidden"); $("#fullVideo").pause(); $("#fullPdf").classList.add("hidden"); $("#downloadOriginal").classList.add("hidden"); $("#modal").classList.remove("hidden");
   try {
     const blob = await fetchOriginal(file), url = setModalUrl(blob);
     $("#modalWaiting").classList.add("hidden");
     $("#modalStatus").textContent = `${file.path} · ${formatSize(blob.size)} · cached for 7 days`;
     if (blob.type.startsWith("image/")) { $("#fullImage").src = url; $("#fullImage").classList.remove("hidden"); }
     else if (blob.type.startsWith("video/")) { $("#fullVideo").src = url; $("#fullVideo").classList.remove("hidden"); }
-    else if (file.extension === "pdf" || blob.type === "application/pdf") { $("#fullPdf").src = url; $("#fullPdf").classList.remove("hidden"); }
+    else if (file.extension === "pdf" || blob.type === "application/pdf") {
+      const pageCount = await showPdfViewer(blob);
+      $("#modalStatus").textContent = `${file.path} · ${formatSize(blob.size)} · ${pageCount} pages · cached for 7 days`;
+    }
     const link = $("#downloadOriginal"); link.href = url; link.download = file.display_name; link.classList.remove("hidden");
   } catch (error) { $("#modalWaiting").classList.add("hidden"); $("#modalStatus").textContent = error.message; }
 }
@@ -1068,7 +1153,7 @@ $("#grid").addEventListener("click", async (event) => {
   if (downloadButton) await downloadFullHd(file, downloadButton);
   else await openOriginal(file);
 });
-$("#closeModal").addEventListener("click", () => { $("#modal").classList.add("hidden"); $("#fullImage").src = ""; $("#fullVideo").pause(); $("#fullVideo").src = ""; $("#fullPdf").src = "about:blank"; if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
+$("#closeModal").addEventListener("click", () => { $("#modal").classList.add("hidden"); $("#fullImage").src = ""; $("#fullVideo").pause(); $("#fullVideo").src = ""; $("#fullPdf").classList.add("hidden"); resetPdfViewer(); if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
 $("#modal").addEventListener("click", (event) => { if (event.target.id === "modal") $("#closeModal").click(); });
 
 cacheWaitingGif().catch((error) => console.warn("Waiting GIF could not be saved in IndexedDB", error));
