@@ -833,13 +833,14 @@ async function openOriginal(file) {
   $("#modalTitle").textContent = file.display_name;
   $("#modalStatus").textContent = "Fetching original from Telegram…";
   $("#modalWaiting").classList.remove("hidden");
-  $("#fullImage").classList.add("hidden"); $("#fullVideo").classList.add("hidden"); $("#fullVideo").pause(); $("#downloadOriginal").classList.add("hidden"); $("#modal").classList.remove("hidden");
+  $("#fullImage").classList.add("hidden"); $("#fullVideo").classList.add("hidden"); $("#fullVideo").pause(); $("#fullPdf").classList.add("hidden"); $("#fullPdf").src = "about:blank"; $("#downloadOriginal").classList.add("hidden"); $("#modal").classList.remove("hidden");
   try {
     const blob = await fetchOriginal(file), url = setModalUrl(blob);
     $("#modalWaiting").classList.add("hidden");
     $("#modalStatus").textContent = `${file.path} · ${formatSize(blob.size)} · cached for 7 days`;
     if (blob.type.startsWith("image/")) { $("#fullImage").src = url; $("#fullImage").classList.remove("hidden"); }
     else if (blob.type.startsWith("video/")) { $("#fullVideo").src = url; $("#fullVideo").classList.remove("hidden"); }
+    else if (file.extension === "pdf" || blob.type === "application/pdf") { $("#fullPdf").src = url; $("#fullPdf").classList.remove("hidden"); }
     const link = $("#downloadOriginal"); link.href = url; link.download = file.display_name; link.classList.remove("hidden");
   } catch (error) { $("#modalWaiting").classList.add("hidden"); $("#modalStatus").textContent = error.message; }
 }
@@ -1067,7 +1068,7 @@ $("#grid").addEventListener("click", async (event) => {
   if (downloadButton) await downloadFullHd(file, downloadButton);
   else await openOriginal(file);
 });
-$("#closeModal").addEventListener("click", () => { $("#modal").classList.add("hidden"); $("#fullImage").src = ""; $("#fullVideo").pause(); $("#fullVideo").src = ""; if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
+$("#closeModal").addEventListener("click", () => { $("#modal").classList.add("hidden"); $("#fullImage").src = ""; $("#fullVideo").pause(); $("#fullVideo").src = ""; $("#fullPdf").src = "about:blank"; if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
 $("#modal").addEventListener("click", (event) => { if (event.target.id === "modal") $("#closeModal").click(); });
 
 cacheWaitingGif().catch((error) => console.warn("Waiting GIF could not be saved in IndexedDB", error));

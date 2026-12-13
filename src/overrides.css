@@ -12,3 +12,4 @@ header{position:relative;z-index:6;top:auto}#toolbar{top:0}
 .settings-toggle{display:grid;place-items:center;width:50px;height:50px;padding:0;background:transparent;border:0;border-radius:12px}.settings-toggle:hover,.settings-toggle[aria-expanded="true"]{background:#353945}.settings-toggle img{display:block;width:48px;height:48px;object-fit:contain}
 .icon-action{display:grid;place-items:center;width:64px;height:44px;padding:0}.icon-action img{width:60px;height:38px;object-fit:contain;border-radius:8px}.icon-action:disabled{opacity:1}
 .virtual-spacer{grid-column:1/-1;pointer-events:none}
+.full-pdf{display:block;width:100%;height:min(78vh,900px);margin:14px auto;border:0;border-radius:8px;background:#fff}
