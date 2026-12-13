@@ -1446,8 +1446,31 @@ window.addEventListener("scroll", () => {
   requestAnimationFrame(() => { scrollRenderQueued = false; render(false, true, true); });
 }, { passive: true });
 window.addEventListener("resize", () => render(false, true, true));
+function askClearLocalIndex() {
+  const modal = $("#clearConfirmModal");
+  modal.classList.remove("hidden");
+  return new Promise((resolve) => {
+    const finish = (confirmed) => {
+      modal.classList.add("hidden");
+      $("#confirmClear").removeEventListener("click", onConfirm);
+      $("#cancelClear").removeEventListener("click", onCancel);
+      modal.removeEventListener("click", onBackdrop);
+      document.removeEventListener("keydown", onKeydown);
+      resolve(confirmed);
+    };
+    const onConfirm = () => finish(true);
+    const onCancel = () => finish(false);
+    const onBackdrop = (event) => { if (event.target === modal) onCancel(); };
+    const onKeydown = (event) => { if (event.key === "Escape") onCancel(); };
+    $("#confirmClear").addEventListener("click", onConfirm);
+    $("#cancelClear").addEventListener("click", onCancel);
+    modal.addEventListener("click", onBackdrop);
+    document.addEventListener("keydown", onKeydown);
+    $("#cancelClear").focus();
+  });
+}
 $("#clear").addEventListener("click", async () => {
-  if (!window.confirm("Delete the saved gallery index and thumbnail cache from this browser?")) return;
+  if (!await askClearLocalIndex()) return;
   if (pwaRegistration?.periodicSync) await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG).catch(() => {});
   releaseUrls(); state.cards.clear();
   await Promise.all(["files", "thumbs", "originals", "processed"].map((name) => dbRequest(name, "readwrite", "clear")));
