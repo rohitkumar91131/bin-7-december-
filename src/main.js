@@ -1279,25 +1279,11 @@ async function showStorage() {
   closeSettingsMenu();
   const modal = $("#storageModal");
   modal.classList.remove("hidden");
-  $("#storageUsed").textContent = "Checking…";
-  $("#storageTotal").textContent = "Checking…";
-  $("#storagePercent").textContent = "";
-  $("#storageBar").style.width = "0%";
-  try {
-    if (!navigator.storage?.estimate) throw new Error("Storage details are not supported by this browser.");
-    const { usage, quota } = await navigator.storage.estimate();
-    if (!Number.isFinite(usage) || !Number.isFinite(quota)) throw new Error("Storage details are not available right now.");
-    const percent = quota > 0 ? Math.min(100, usage / quota * 100) : 0;
-    $("#storageUsed").textContent = formatStorageSize(usage);
-    $("#storageTotal").textContent = formatStorageSize(quota);
-    $("#storagePercent").textContent = `${percent.toFixed(1)}% of this website’s browser storage allowance used`;
-    $("#storageBar").style.width = `${percent}%`;
-    $(".storage-track").setAttribute("aria-valuenow", String(Math.round(percent)));
-  } catch (error) {
-    $("#storageUsed").textContent = "Unavailable";
-    $("#storageTotal").textContent = "Unavailable";
-    $("#storageNote").textContent = error.message;
-  }
+  const totalBytes = state.files.reduce((sum, file) => sum + Math.max(0, Number(file.original_size) || 0), 0);
+  $("#storageUsed").textContent = formatSize(totalBytes);
+  $("#storageTotal").textContent = "Unlimited";
+  $("#storageNote").textContent = "Calculated from original_size in your synced JSON manifests; each listed file is counted once.";
+  $("#storagePercent").textContent = `${state.files.length.toLocaleString()} backed-up files · total original file size`;
 }
 $("#showStorage").addEventListener("click", showStorage);
 $("#closeStorage").addEventListener("click", () => $("#storageModal").classList.add("hidden"));
