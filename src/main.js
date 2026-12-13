@@ -519,6 +519,97 @@ async function ensureDeleteChannel() {
   await setMeta("deleteChatId", id);
   return peer;
 }
+async function loadRecycleBin() {
+  const modal = $("#recycleBinModal"), list = $("#recycleBinList");
+  modal.classList.remove("hidden");
+  list.replaceChildren();
+  const loading = document.createElement("p"); loading.className = "sub"; loading.textContent = "Loading deleted JSON…"; list.append(loading);
+  try {
+    const peer = await ensureDeleteChannel();
+    const records = new Map();
+    let offsetId = 0, scanned = 0;
+    while (true) {
+      const messages = Array.from(await state.client.getMessages(peer, { limit: 100, offsetId }));
+      if (!messages.length) break;
+      scanned += messages.length;
+      loading.textContent = `Reading deleted JSON… ${scanned} messages scanned`;
+      for (const message of messages) {
+        if (!message?.media || !messageName(message).toLowerCase().endsWith(".json")) continue;
+        try {
+          const bytes = await state.client.downloadMedia(message);
+          const body = await bytesToBlob(bytes, "application/json").text();
+          const manifest = JSON.parse(body.replace(/^\uFEFF/, ""));
+          if (manifest?.schema !== "ubuntu-linked-backup-v1") continue;
+          const jsonId = Number(message.id);
+          const addEntry = (entry, kind) => {
+            const path = String(entry.path || "");
+            if (!path) return;
+            const originalSize = Number(entry.original_size || 0), mtimeNs = String(entry.mtime_ns || "0");
+            const key = `${path}\u0000${originalSize}\u0000${mtimeNs}`;
+            const record = records.get(key) || {
+              path, display_name: path.split("/").pop() || path, original_size: originalSize, mtime_ns: mtimeNs,
+              extension: extension(path), parts: new Map(), assets: new Map(), latest_message_id: 0,
+            };
+            record.latest_message_id = Math.max(record.latest_message_id, jsonId);
+            const common = { batch_id: String(manifest.batch_id), manifest_message_id: jsonId, manifest_chat_id: peerId(peer) };
+            if (kind === "part") {
+              const row = { ...common, part_id: String(entry.part_id), part_number: Number(entry.part_number || 1), total_parts: Number(entry.total_parts || 1), size_bytes: Number(entry.size_bytes || 0), sha256: entry.sha256 || "", telegram_message_id: Number(entry.telegram_message_id) };
+              const previous = record.parts.get(row.part_id);
+              if (!previous || row.manifest_message_id >= previous.manifest_message_id) record.parts.set(row.part_id, row);
+            } else {
+              const row = { ...common, asset_id: String(entry.asset_id), kind: String(entry.kind || "thumbnail"), size_bytes: Number(entry.size_bytes || 0), sha256: entry.sha256 || "", telegram_message_id: Number(entry.telegram_message_id) };
+              const previous = record.assets.get(row.asset_id);
+              if (!previous || row.manifest_message_id >= previous.manifest_message_id) record.assets.set(row.asset_id, row);
+            }
+            records.set(key, record);
+          };
+          for (const part of manifest.parts || []) addEntry(part, "part");
+          for (const asset of manifest.assets || []) addEntry(asset, "asset");
+        } catch (error) { console.warn(`Could not read Recycle bin JSON ${message.id}`, error); }
+      }
+      const nextOffset = Math.min(...messages.map((message) => Number(message.id) || Infinity));
+      if (messages.length < 100 || !Number.isFinite(nextOffset) || nextOffset === offsetId) break;
+      offsetId = nextOffset;
+    }
+    const files = [];
+    for (const record of records.values()) {
+      if (!record.parts.size) continue;
+      files.push({ ...record, file_id: await fileId(record.path, record.original_size, record.mtime_ns), parts: [...record.parts.values()], assets: [...record.assets.values()] });
+    }
+    files.sort((a, b) => b.latest_message_id - a.latest_message_id);
+    list.replaceChildren();
+    if (!files.length) { const empty = document.createElement("p"); empty.className = "sub"; empty.textContent = "Recycle bin is empty."; list.append(empty); return; }
+    list._files = files;
+    for (const file of files) {
+      const row = document.createElement("div"); row.className = "recycle-bin-row";
+      const details = document.createElement("div");
+      const name = document.createElement("div"); name.className = "recycle-bin-name"; name.textContent = file.display_name;
+      name.title = file.display_name;
+      const info = document.createElement("div"); info.className = "sub"; info.textContent = `${file.path} · ${formatSize(file.original_size)}`;
+      details.append(name, info);
+      const restore = document.createElement("button"); restore.type = "button"; restore.className = "secondary"; restore.dataset.recycleRestore = file.file_id; restore.textContent = "Restore";
+      row.append(details, restore); list.append(row);
+    }
+  } catch (error) {
+    list.replaceChildren();
+    const failure = document.createElement("p"); failure.className = "sub"; failure.textContent = `Could not load Recycle bin: ${error.message}`; list.append(failure);
+  }
+}
+async function restoreDeletedFile(file) {
+  if (state.backupActionInProgress) { showActionToast("Another backup update is already in progress.", "error"); return; }
+  state.backupActionInProgress = true;
+  try {
+    showActionToast(`Restoring ${file.display_name} from Recycle bin…`, "working");
+    const moved = await relocateFileManifests(file, state.jsonPeer);
+    if (!moved) throw new Error("The archived JSON could not be restored to the main JSON channel.");
+    const operation = { operation_id: crypto.randomUUID(), type: "restore", old_file_id: file.file_id, new_file_id: file.file_id, path: file.path, updated_at: Date.now() };
+    await postGalleryManifest({ schema: "ubuntu-linked-backup-v1", batch_id: crypto.randomUUID(), parts: [], assets: [], gallery_operations: [operation] }, "restore");
+    await loadLocalFiles();
+    await loadRecycleBin();
+    showActionToast("File restored from Recycle bin; original media kept.");
+  } catch (error) { showActionToast(`Could not restore ${file.display_name}: ${error.message}`, "error"); }
+  finally { state.backupActionInProgress = false; }
+}
 async function ensureRootChannels() {
   let changed = false;
   for (const root of state.folders.filter((folder) => !folder.parentId)) {
@@ -2084,6 +2175,20 @@ $("#openHidden").addEventListener("click", () => {
   state.selectedFileIds.clear(); updateSelectionUi();
   state.activeTab = "hidden";
   render(true);
+});
+$("#openRecycleBin").addEventListener("click", () => {
+  closeSettingsMenu();
+  loadRecycleBin();
+});
+$("#closeRecycleBin").addEventListener("click", () => $("#recycleBinModal").classList.add("hidden"));
+$("#recycleBinModal").addEventListener("click", (event) => {
+  if (event.target.id === "recycleBinModal") $("#recycleBinModal").classList.add("hidden");
+});
+$("#recycleBinList").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-recycle-restore]");
+  if (!button) return;
+  const file = $("#recycleBinList")._files?.find((item) => item.file_id === button.dataset.recycleRestore);
+  if (file) await restoreDeletedFile(file);
 });
 $("#settingsToggle").addEventListener("click", () => {
   setSettingsMenuOpen($("#settingsMenu").classList.contains("hidden"));
