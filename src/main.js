@@ -20,6 +20,8 @@ const BACKGROUND_SYNC_MIN_INTERVAL = 2.5 * 60 * 60 * 1000;
 const PARSER_VERSION = 4;
 const $ = (selector) => document.querySelector(selector);
 const SEARCH_STORAGE_KEY = "bean-gallery-last-search";
+const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
+const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
 const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, files: [], rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false };
 let pwaRegistration = null;
@@ -28,6 +30,22 @@ let virtualWindowKey = "";
 let cachedMatches = null;
 let actionToastTimer = null;
 const originalDownloads = new Map();
+function updateStorageSummary() {
+  const summary = {
+    bytes: state.files.reduce((sum, file) => sum + Math.max(0, Number(file.original_size) || 0), 0),
+    fileCount: state.files.length,
+    updatedAt: Date.now(),
+  };
+  try { localStorage.setItem(STORAGE_SUMMARY_KEY, JSON.stringify(summary)); }
+  catch (error) { console.warn("Could not cache the JSON storage total", error); }
+  renderStorageSummary(summary);
+}
+function renderStorageSummary(summary) {
+  $("#storageSummary").textContent = `Storage · ${formatSize(summary.bytes)} used`;
+}
+setInterval(() => {
+  if (state.files.length) updateStorageSummary();
+}, STORAGE_REFRESH_INTERVAL);
 const thumbObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     if (!entry.isIntersecting) continue;
@@ -461,6 +479,7 @@ async function loadLocalFiles() {
     retiredFileIds.delete(operation.new_file_id);
   }
   state.files = files.filter((file) => !retiredFileIds.has(file.file_id));
+  updateStorageSummary();
   const validLikedIds = [...new Set(likedFileIds || [])];
   state.likedFileIds = new Set(validLikedIds);
   for (const file of state.files) {
@@ -1275,21 +1294,6 @@ function formatStorageSize(bytes) {
   while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit++; }
   return `${size.toFixed(size >= 100 ? 0 : size >= 10 ? 1 : 2)} ${units[unit]}`;
 }
-async function showStorage() {
-  closeSettingsMenu();
-  const modal = $("#storageModal");
-  modal.classList.remove("hidden");
-  const totalBytes = state.files.reduce((sum, file) => sum + Math.max(0, Number(file.original_size) || 0), 0);
-  $("#storageUsed").textContent = formatSize(totalBytes);
-  $("#storageTotal").textContent = "Unlimited";
-  $("#storageNote").textContent = "Calculated from original_size in your synced JSON manifests; each listed file is counted once.";
-  $("#storagePercent").textContent = `${state.files.length.toLocaleString()} backed-up files · total original file size`;
-}
-$("#showStorage").addEventListener("click", showStorage);
-$("#closeStorage").addEventListener("click", () => $("#storageModal").classList.add("hidden"));
-$("#storageModal").addEventListener("click", (event) => {
-  if (event.target === $("#storageModal")) $("#storageModal").classList.add("hidden");
-});
 window.addEventListener("beforeinstallprompt", (event) => {
   event.preventDefault();
   deferredInstallPrompt = event;

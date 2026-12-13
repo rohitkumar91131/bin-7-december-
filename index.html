@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="/src/style.css">
 </head>
 <body>
-  <header><div class="head"><div><div class="brand"><img class="brand-icon" src="/favicon.png" alt="">Bean Gallery</div><div class="sub">Telegram backup · saved in this browser</div></div><div class="account-actions hidden" id="accountActions"><button id="settingsToggle" class="settings-toggle" aria-expanded="false" aria-controls="settingsMenu" aria-label="Settings"><img id="settingsIcon" src="/settings-closed.png" alt="" aria-hidden="true"></button><div id="settingsMenu" class="settings-menu hidden" role="menu" aria-label="Settings"><button id="chooseFolders" class="secondary">Choose Bin / JSON folders</button><button id="showChanges" class="secondary">Changes</button><button id="showStorage" class="secondary">Storage</button><button id="refresh" class="secondary">Refresh</button><button id="installApp" class="secondary hidden">Install app</button><button id="backgroundSync" class="secondary">Background sync unavailable</button><div class="settings-divider"></div><button id="clear" class="danger">Clear local index</button><button id="logout" class="secondary">Log out</button></div></div></div></header>
+  <header><div class="head"><div><div class="brand"><img class="brand-icon" src="/favicon.png" alt="">Bean Gallery</div><div class="sub">Telegram backup · saved in this browser</div></div><div class="account-actions hidden" id="accountActions"><button id="settingsToggle" class="settings-toggle" aria-expanded="false" aria-controls="settingsMenu" aria-label="Settings"><img id="settingsIcon" src="/settings-closed.png" alt="" aria-hidden="true"></button><div id="settingsMenu" class="settings-menu hidden" role="menu" aria-label="Settings"><button id="chooseFolders" class="secondary">Choose Bin / JSON folders</button><button id="showChanges" class="secondary">Changes</button><div id="storageSummary" class="storage-menu-summary" role="menuitem">Storage · Calculating…</div><button id="refresh" class="secondary">Refresh</button><button id="installApp" class="secondary hidden">Install app</button><button id="backgroundSync" class="secondary">Background sync unavailable</button><div class="settings-divider"></div><button id="clear" class="danger">Clear local index</button><button id="logout" class="secondary">Log out</button></div></div></div></header>
   <main>
     <section id="toolbar" class="panel hidden">
       <label class="search">Search<input id="query" type="search" placeholder="File name or folder path · photo / video / pdf"></label>
@@ -51,12 +51,6 @@
     <div class="modalbar"><strong>File changes</strong><button id="closeChanges" class="secondary">Close</button></div>
     <p class="sub">Previous and current versions captured from parsed Telegram manifests.</p>
     <div id="changesList" class="changes-list"></div>
-  </section></div>
-  <div id="storageModal" class="veil hidden"><section class="modalbox storagebox" role="dialog" aria-modal="true" aria-labelledby="storageTitle">
-    <div class="modalbar"><strong id="storageTitle">Browser storage</strong><button id="closeStorage" class="secondary">Close</button></div>
-    <p id="storageNote" class="sub">Total size of files listed in your synced JSON manifests.</p>
-    <div class="storage-stats"><div><span>Total used by backed-up files</span><strong id="storageUsed">Calculating…</strong></div><div><span>Storage limit</span><strong id="storageTotal">Unlimited</strong></div></div>
-    <p id="storagePercent" class="sub"></p>
   </section></div>
   <input id="replaceFileInput" class="hidden" type="file" aria-label="Choose replacement file">
   <div id="actionToast" class="action-toast hidden" role="status" aria-live="polite"></div>
