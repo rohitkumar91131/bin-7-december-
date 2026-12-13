@@ -61,7 +61,7 @@ const thumbObserver = new IntersectionObserver((entries) => {
       || state.hiddenFiles.find((item) => item.file_id === entry.target.dataset.openFile);
     if (file) showPreview(entry.target, file);
   }
-}, { rootMargin: "250px 0px" });
+}, { rootMargin: matchMedia("(max-width: 760px)").matches ? "48px 0px" : "250px 0px" });
 
 const dbReady = new Promise((resolve, reject) => {
 const request = indexedDB.open(DB_NAME, 2);
@@ -894,6 +894,39 @@ function latestFileBatch(file) {
   }
   return [...batches.values()].sort((a, b) => b.manifestId - a.manifestId)[0];
 }
+function manifestForFile(file) {
+  const batch = latestFileBatch(file);
+  if (!batch?.parts.length) throw new Error(`No JSON manifest is saved for ${file.display_name}.`);
+  const batchId = batch.parts[0].batch_id;
+  const parts = batch.parts.slice().sort((a, b) => a.part_number - b.part_number).map((part) => ({
+    path: file.path, original_size: file.original_size, mtime_ns: file.mtime_ns,
+    part_id: part.part_id, part_number: part.part_number, total_parts: part.total_parts,
+    size_bytes: part.size_bytes, sha256: part.sha256, telegram_message_id: part.telegram_message_id,
+  }));
+  const assets = (file.assets || []).filter((asset) => asset.batch_id === batchId && Number(asset.manifest_message_id) === batch.manifestId).map((asset) => ({
+    path: file.path, original_size: file.original_size, mtime_ns: file.mtime_ns,
+    asset_id: asset.asset_id, kind: asset.kind, size_bytes: asset.size_bytes,
+    sha256: asset.sha256, telegram_message_id: asset.telegram_message_id,
+  }));
+  return { schema: "ubuntu-linked-backup-v1", batch_id: batchId, parts, assets };
+}
+function downloadJsonFiles(files) {
+  try {
+    const entries = files.map((file) => ({ file_id: file.file_id, display_name: file.display_name, manifest: manifestForFile(file) }));
+    const payload = entries.length === 1 ? entries[0].manifest : {
+      schema: "bean-gallery-json-bundle-v1", exported_at: new Date().toISOString(), files: entries,
+    };
+    const json = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(json);
+    const link = document.createElement("a");
+    const safeNames = files[0].display_name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").replace(/\.\w+$/, "");
+    link.href = url;
+    link.download = entries.length === 1 ? `${safeNames || "file"}.json` : `bean-gallery-${entries.length}-files.json`;
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showActionToast(entries.length === 1 ? "JSON manifest downloaded." : `JSON bundle for ${entries.length} files downloaded.`);
+  } catch (error) { showActionToast("Could not download JSON: " + error.message, "error"); }
+}
 async function postGalleryManifest(manifest, actionLabel, onPosted = () => {}) {
   const jsonFile = new File([JSON.stringify(manifest)], `bean-gallery-${Date.now()}.json`, { type: "application/json" });
   const message = await state.client.sendFile(state.jsonPeer, { file: jsonFile, caption: `Bean Gallery ${actionLabel}: ${manifest.parts[0]?.path || "file update"}` });
@@ -1351,8 +1384,9 @@ function pumpPreviewQueue() {
   }
 }
 async function loadPreview(media, file) {
+  const mobile = matchMedia("(max-width: 760px)").matches;
   const isVideo = ["mp4", "mov", "mkv", "webm"].includes(file.extension);
-  const preferredKinds = isVideo ? ["preview", "thumbnail"]
+  const preferredKinds = isVideo ? (mobile ? ["thumbnail"] : ["preview", "thumbnail"])
     : file.extension === "pdf" ? ["pdf_thumbnail", "thumbnail", "preview"]
       : ["thumbnail", "preview"];
   const asset = preferredKinds.map((kind) => file.assets
@@ -1379,6 +1413,16 @@ async function loadPreview(media, file) {
       if (asset.sha256 && await digest(blob) !== asset.sha256.toLowerCase()) throw new Error("Preview checksum mismatch.");
       await dbRequest("thumbs", "readwrite", "put", { asset_id: asset.asset_id, blob, expires_at: Date.now() + THUMB_CACHE_MS });
     }
+    if (mobile && isVideo && blob.type.startsWith("image/")) {
+      const bitmap = await createImageBitmap(blob);
+      const scale = Math.min(1, 320 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      blob = await new Promise((resolve, reject) => canvas.toBlob((result) => result ? resolve(result) : reject(new Error("Could not make a still video thumbnail.")), "image/png"));
+    }
     if (!media.isConnected) return;
     const url = previewUrl = createUrl(blob);
     media.dataset.previewUrl = url;
@@ -1389,7 +1433,7 @@ async function loadPreview(media, file) {
       media.src = url;
     } else {
       media.src = url;
-      media.play().catch(() => {});
+      if (!mobile) media.play().catch(() => {});
     }
     media.dataset.previewReady = "true";
     media.classList.remove("thumb-missing");
@@ -1407,8 +1451,9 @@ function makeCard(file) {
   article.dataset.cardFileId = file.file_id;
   const isVideo = ["mp4", "mov", "mkv", "webm"].includes(file.extension);
   const hasPreview = Boolean(file.assets?.length);
-  const image = document.createElement(hasPreview ? (isVideo ? "video" : "img") : "button"); image.className = hasPreview ? "thumb" : "thumb thumb-placeholder"; image.dataset.openFile = file.file_id;
-  if (hasPreview && isVideo) { image.muted = true; image.loop = true; image.autoplay = true; image.playsInline = true; image.preload = "none"; image.poster = "/waiting.gif"; image.setAttribute("aria-label", "Video preview"); }
+  const mobile = matchMedia("(max-width: 760px)").matches;
+  const image = document.createElement(hasPreview ? (isVideo && !mobile ? "video" : "img") : "button"); image.className = hasPreview ? "thumb" : "thumb thumb-placeholder"; image.dataset.openFile = file.file_id;
+  if (hasPreview && isVideo && !mobile) { image.muted = true; image.loop = true; image.autoplay = true; image.playsInline = true; image.preload = "none"; image.poster = "/waiting.gif"; image.setAttribute("aria-label", "Video preview"); }
   else if (hasPreview) { image.loading = "lazy"; image.alt = "Thumbnail"; image.src = "/waiting.gif"; }
   else { image.type = "button"; image.textContent = `Open ${file.extension.toUpperCase() || "FILE"}`; image.setAttribute("aria-label", `Open ${file.display_name}`); }
   if (image instanceof HTMLImageElement) image.onerror = () => { image.removeAttribute("src"); image.classList.add("thumb-missing"); };
@@ -1428,8 +1473,8 @@ function makeCard(file) {
   menuToggle.type = "button"; menuToggle.textContent = "⋮"; menuToggle.setAttribute("aria-label", `Actions for ${file.display_name}`); menuToggle.setAttribute("aria-expanded", "false");
   const menu = document.createElement("div"); menu.className = "media-menu hidden"; menu.setAttribute("role", "menu");
   const actionsForCard = state.activeTab === "hidden"
-    ? [["restore", "Restore to gallery"], ["delete", "Delete"]]
-    : [["rename", "Rename"], ["replace", "Replace"], ["delete", "Delete"]];
+    ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"], ["delete", "Delete"]]
+    : [["rename", "Rename"], ["replace", "Replace"], ["download_json", "Download JSON"], ["delete", "Delete"]];
   for (const [action, label] of actionsForCard) {
     const option = document.createElement("button"); option.type = "button"; option.dataset.mediaAction = action; option.dataset.fileId = file.file_id; option.setAttribute("role", "menuitem"); option.textContent = label; menu.append(option);
   }
@@ -1474,8 +1519,8 @@ function showSelectionMenu(x, y) {
   const hidden = state.activeTab === "hidden";
   const files = selectionSource().filter((file) => state.selectedFileIds.has(file.file_id));
   const options = hidden
-    ? [["restore", "Restore to gallery"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]]
-    : [["hide", "Hide"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]];
+    ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]]
+    : [["hide", "Hide"], ["download_json", "Download JSON"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]];
   if (!hidden) options.unshift(["move_hide", "Move to folder & hide from Home"], ["move", "Move to this folder"]);
   if (count === 1) options.push(["rename", "Rename"], ["replace", "Replace"]);
   options.push(["unselect", "Unselect all"]);
@@ -1553,6 +1598,7 @@ async function runSelectionAction(action, files) {
       }
     }
   }
+  else if (action === "download_json") downloadJsonFiles(files);
   else if (action === "download") {
     showActionToast(`Preparing ${files.length} download(s)…`, "working");
     for (const file of files) await downloadFullHd(file, document.createElement("button"));
@@ -1573,8 +1619,9 @@ function render(reset = false, preserveCount = false, quiet = false) {
   const rowHeight = (measuredCard?.getBoundingClientRect().height || 340) + (Number.parseFloat(getComputedStyle(grid).rowGap) || 0);
   const gridTop = grid.getBoundingClientRect().top + window.scrollY;
   if (reset && window.scrollY > gridTop) window.scrollTo(0, gridTop);
-  const firstVisibleRow = reset ? 0 : Math.max(0, Math.floor((window.scrollY - gridTop) / rowHeight) - VIRTUAL_OVERSCAN_ROWS);
-  const visibleRows = Math.ceil(window.innerHeight / rowHeight) + VIRTUAL_OVERSCAN_ROWS * 2;
+  const overscanRows = matchMedia("(max-width: 760px)").matches ? 1 : VIRTUAL_OVERSCAN_ROWS;
+  const firstVisibleRow = reset ? 0 : Math.max(0, Math.floor((window.scrollY - gridTop) / rowHeight) - overscanRows);
+  const visibleRows = Math.ceil(window.innerHeight / rowHeight) + overscanRows * 2;
   const start = Math.min(matches.length, firstVisibleRow * columns);
   const end = Math.min(matches.length, start + visibleRows * columns);
   const windowKey = `${state.activeTab}:${$("#query").value}:${start}:${end}:${matches.length}`;
@@ -2131,6 +2178,7 @@ $("#grid").addEventListener("click", async (event) => {
     else if (mediaAction.dataset.mediaAction === "hide") await hideMedia(file);
     else if (mediaAction.dataset.mediaAction === "restore") await restoreHiddenMedia(file);
     else if (mediaAction.dataset.mediaAction === "delete") await deleteMedia(file);
+    else if (mediaAction.dataset.mediaAction === "download_json") downloadJsonFiles([file]);
     else {
       const input = $("#replaceFileInput");
       input.dataset.fileId = file.file_id;
