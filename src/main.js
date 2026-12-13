@@ -707,6 +707,13 @@ function askHidePermission(fileName) {
 }
 async function hideMedia(file) {
   if (state.backupActionInProgress) { showActionToast("Another backup update is in progress.", "error"); return; }
+  const signature = fileSignature(file);
+  const alreadyHidden = state.hiddenFiles.some((hidden) => hidden.file_id === file.file_id
+    || (signature && Number(hidden.original_size) === Number(file.original_size) && fileSignature(hidden) === signature));
+  if (alreadyHidden) {
+    showActionToast("This photo is already in Hidden.", "error");
+    return;
+  }
   const batch = latestFileBatch(file);
   if (!batch?.parts.length) { showActionToast("This file has no Telegram parts to hide.", "error"); return; }
   const latestManifestId = batch.manifestId;
@@ -715,6 +722,9 @@ async function hideMedia(file) {
   const sourceIds = [...parts.map((part) => Number(part.telegram_message_id)), ...assets.map((asset) => Number(asset.telegram_message_id))];
   if (!await askHidePermission(file.display_name)) return;
   state.backupActionInProgress = true;
+  state.files = state.files.filter((item) => item.file_id !== file.file_id);
+  cachedMatches = null;
+  render(true);
   let copiedIds = [];
   let manifestPosted = false;
   try {
@@ -743,6 +753,7 @@ async function hideMedia(file) {
     }
   } catch (error) {
     if (copiedIds.length && !manifestPosted) await deleteInBatches(state.hiddenPeer, copiedIds).catch(() => {});
+    await loadLocalFiles().catch(() => {});
     const message = manifestPosted
       ? `Hidden copy and JSON record were created, but the local gallery did not refresh: ${error.message}`
       : `Could not move ${file.display_name} to Hidden: ${error.message}`;

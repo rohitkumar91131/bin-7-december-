@@ -17,7 +17,6 @@
       <div class="view-tabs" role="tablist" aria-label="Gallery views">
         <button id="galleryTab" class="view-tab active" role="tab" aria-selected="true"><img class="tab-icon" src="/gallery-icon.png" alt="">Gallery</button>
         <button id="likesTab" class="view-tab" role="tab" aria-selected="false"><img class="tab-icon" src="/likes-icon.png" alt="">Likes <span id="likesCount">0</span></button>
-        <button id="hiddenTab" class="view-tab" role="tab" aria-selected="false"><img class="tab-icon" src="/hidden-icon.png" alt="">Hidden <span id="hiddenCount">0</span></button>
       </div>
       <button id="sync" class="icon-action" aria-label="Sync latest and history" title="Sync latest and history"><img id="syncIcon" src="/sync-icon.png" alt="" aria-hidden="true"></button>
     </section>
@@ -57,6 +56,11 @@
     <div class="modalbar"><strong id="clearConfirmTitle">Are you sure?</strong></div>
     <p id="clearConfirmText" class="sub">This will clear the saved gallery index, thumbnails, and cached originals from this browser. Your Telegram backup will not be deleted.</p>
     <div class="clear-confirm-actions"><button id="cancelClear" class="secondary">Cancel</button><button id="confirmClear" class="danger">Clear local index</button></div>
+  </section></div>
+  <div id="hideConfirmModal" class="veil hidden"><section class="modalbox clear-confirm-box" role="dialog" aria-modal="true" aria-labelledby="hideConfirmTitle" aria-describedby="hideConfirmText">
+    <div class="modalbar"><strong id="hideConfirmTitle">Move media to Hidden?</strong></div>
+    <p id="hideConfirmText" class="sub"></p>
+    <div class="clear-confirm-actions"><button id="cancelHide" class="secondary">Cancel</button><button id="confirmHide" class="danger">Move to Hidden</button></div>
   </section></div>
   <input id="replaceFileInput" class="hidden" type="file" aria-label="Choose replacement file">
   <div id="actionToast" class="action-toast hidden" role="status" aria-live="polite"></div>
