@@ -22,9 +22,9 @@ const $ = (selector) => document.querySelector(selector);
 const SEARCH_STORAGE_KEY = "bean-gallery-last-search";
 const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
-const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
+const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
-const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, files: [], backedUpFiles: [], rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false };
+const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false };
 let pwaRegistration = null;
 let deferredInstallPrompt = null;
 let virtualWindowKey = "";
@@ -307,9 +307,9 @@ async function saveManifest(manifest, jsonMessage) {
     await dbRequest("files", "readwrite", "put", record);
   }
   const operations = (manifest.gallery_operations || []).filter((operation) =>
-    ["rename", "replace", "delete"].includes(operation.type)
+    ["rename", "replace", "delete", "hide", "restore"].includes(operation.type)
     && typeof operation.old_file_id === "string"
-    && (operation.type === "delete" || typeof operation.new_file_id === "string")
+    && (["delete", "hide"].includes(operation.type) || typeof operation.new_file_id === "string")
     && typeof operation.operation_id === "string")
     .map((operation) => ({ ...operation, manifest_message_id: Number(jsonMessage.id) }));
   if (operations.length) {
@@ -380,7 +380,13 @@ async function findPeers(client) {
   }
   const likesPeerId = String(likesDialog?.id ?? likesDialog?.entity?.id ?? likesPeer?.id ?? likesPeer?.channelId);
   if (likesPeerId && likesPeerId !== "undefined") await setMeta("likesChatId", likesPeerId);
-  return { binPeer: bin.entity, jsonPeer: json.entity, likesPeer };
+  const hiddenId = await getMeta("hiddenChatId");
+  let hiddenDialog = hiddenId ? dialogs.find((dialog) => matchingDialog(dialog, hiddenId)) : null;
+  if (!hiddenDialog) hiddenDialog = dialogs.find((dialog) => String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === "hidden");
+  const hiddenPeer = hiddenDialog?.entity || null;
+  const hiddenPeerId = String(hiddenDialog?.id ?? hiddenDialog?.entity?.id ?? hiddenDialog?.entity?.channelId ?? "");
+  if (hiddenPeer && hiddenPeerId) await setMeta("hiddenChatId", hiddenPeerId);
+  return { binPeer: bin.entity, jsonPeer: json.entity, likesPeer, hiddenPeer };
 }
 
 function chooseBackupFolders(dialogs, binMatches = [], jsonMatches = []) {
@@ -444,6 +450,7 @@ async function connectTelegram(apiIdValue, apiHashValue, phoneValue, restore = f
     state.binPeer = peers.binPeer;
     state.jsonPeer = peers.jsonPeer;
     state.likesPeer = peers.likesPeer;
+    state.hiddenPeer = peers.hiddenPeer;
     return client.getMe();
   } catch (error) {
     await client.disconnect().catch(() => {});
@@ -475,12 +482,27 @@ async function loadLocalFiles() {
     dbRequest("files", "readonly", "getAll"), getMeta("likedFileIds"), getMeta("galleryOperations"),
   ]);
   const retiredFileIds = new Set();
+  const hiddenById = new Map();
   for (const operation of galleryOperations || []) {
-    retiredFileIds.add(operation.old_file_id);
-    retiredFileIds.delete(operation.new_file_id);
+    if (["rename", "replace"].includes(operation.type)) {
+      retiredFileIds.add(operation.old_file_id);
+      retiredFileIds.delete(operation.new_file_id);
+      hiddenById.delete(operation.old_file_id);
+    } else if (operation.type === "delete") {
+      retiredFileIds.add(operation.old_file_id);
+      hiddenById.delete(operation.old_file_id);
+    } else if (operation.type === "hide") {
+      retiredFileIds.add(operation.old_file_id);
+      if (operation.hidden_file) hiddenById.set(operation.old_file_id, operation.hidden_file);
+    } else if (operation.type === "restore") {
+      retiredFileIds.delete(operation.old_file_id);
+      hiddenById.delete(operation.old_file_id);
+    }
   }
-  state.backedUpFiles = files.filter((file) => !retiredFileIds.has(file.file_id));
-  state.files = state.backedUpFiles.filter((file) => !APP_UI_ASSET_NAMES.has((file.display_name || file.path.split("/").pop() || "").toLowerCase()));
+  state.hiddenFiles = [...hiddenById.values()].map((file) => ({ ...file, _peer: state.hiddenPeer }));
+  const currentFiles = files.filter((file) => !retiredFileIds.has(file.file_id));
+  state.backedUpFiles = [...currentFiles, ...state.hiddenFiles];
+  state.files = currentFiles.filter((file) => !APP_UI_ASSET_NAMES.has((file.display_name || file.path.split("/").pop() || "").toLowerCase()));
   updateStorageSummary();
   const validLikedIds = [...new Set(likedFileIds || [])];
   state.likedFileIds = new Set(validLikedIds);
@@ -603,11 +625,12 @@ function filteredFiles() {
   const photoExtensions = new Set(["jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "heic", "heif", "tif", "tiff"]);
   const videoExtensions = new Set(["mp4", "mov", "mkv", "webm", "avi", "m4v", "3gp", "mpeg", "mpg"]);
   const typeOf = (item) => photoExtensions.has(item.extension) ? "photo" : videoExtensions.has(item.extension) ? "video" : item.extension === "pdf" ? "pdf" : "other";
-  const source = state.activeTab === "likes" ? state.files.filter((item) => state.likedFileIds.has(item.file_id)) : state.files;
+  const source = state.activeTab === "hidden" ? state.hiddenFiles
+    : state.activeTab === "likes" ? state.files.filter((item) => state.likedFileIds.has(item.file_id)) : state.files;
   return source.filter((item) => {
     const type = typeOf(item);
     const allowedTypes = requestedTypes.size ? requestedTypes
-      : state.activeTab === "likes" ? new Set(["photo", "video", "pdf", "other"])
+      : state.activeTab !== "gallery" ? new Set(["photo", "video", "pdf", "other"])
         : new Set(["photo", "video"]);
     return allowedTypes.has(type) && (!textQuery || `${item.display_name} ${item.path}`.toLowerCase().includes(textQuery));
   });
@@ -630,6 +653,120 @@ async function postGalleryManifest(manifest, actionLabel, onPosted = () => {}) {
   onPosted(message);
   await saveManifest(manifest, message);
   await loadLocalFiles();
+}
+async function ensureHiddenPeer() {
+  if (state.hiddenPeer) return state.hiddenPeer;
+  const channel = await state.client.createChannel({ title: "Hidden", about: "Private hidden media for Bean Gallery", megagroup: false });
+  state.hiddenPeer = channel;
+  await setMeta("hiddenChatId", String(channel.id));
+  return channel;
+}
+async function forwardInBatches(toPeer, fromPeer, messageIds) {
+  const forwarded = [];
+  for (let index = 0; index < messageIds.length; index += 100) {
+    try {
+      const messages = await state.client.forwardMessages(toPeer, {
+        messages: messageIds.slice(index, index + 100), fromPeer, dropAuthor: true,
+      });
+      forwarded.push(...messages);
+    } catch (error) {
+      if (forwarded.length) await deleteInBatches(toPeer, forwarded.map((message) => Number(message?.id)).filter(Boolean)).catch(() => {});
+      throw error;
+    }
+  }
+  return forwarded;
+}
+async function deleteInBatches(peer, messageIds) {
+  for (let index = 0; index < messageIds.length; index += 100) {
+    await state.client.deleteMessages(peer, messageIds.slice(index, index + 100), { revoke: true });
+  }
+}
+async function hideMedia(file) {
+  if (state.backupActionInProgress) { showActionToast("Another backup update is in progress.", "error"); return; }
+  const batch = latestFileBatch(file);
+  if (!batch?.parts.length) { showActionToast("This file has no Telegram parts to hide.", "error"); return; }
+  const latestManifestId = batch.manifestId;
+  const parts = batch.parts.slice().sort((a, b) => a.part_number - b.part_number);
+  const assets = (file.assets || []).filter((asset) => asset.batch_id === parts[0].batch_id && Number(asset.manifest_message_id) === latestManifestId);
+  const sourceIds = [...parts.map((part) => Number(part.telegram_message_id)), ...assets.map((asset) => Number(asset.telegram_message_id))];
+  if (!window.confirm(`Move ${file.display_name} to the private Telegram Hidden channel?`)) return;
+  state.backupActionInProgress = true;
+  let copiedIds = [];
+  let manifestPosted = false;
+  try {
+    showActionToast(`Moving ${file.display_name} to Hidden…`, "working");
+    const hiddenPeer = await ensureHiddenPeer();
+    const forwarded = await forwardInBatches(hiddenPeer, state.binPeer, sourceIds);
+    if (forwarded.length !== sourceIds.length || forwarded.some((message) => !message?.id)) throw new Error("Telegram did not copy every media part to Hidden.");
+    copiedIds = forwarded.map((message) => Number(message.id));
+    const movedId = new Map(sourceIds.map((id, index) => [id, copiedIds[index]]));
+    const hiddenBatchId = crypto.randomUUID();
+    const hiddenFile = {
+      file_id: file.file_id, path: file.path, display_name: file.display_name, original_size: file.original_size,
+      mtime_ns: file.mtime_ns, file_date: file.file_date, extension: file.extension, uploaded_at: file.uploaded_at,
+      parts: parts.map((part) => ({ ...part, batch_id: hiddenBatchId, manifest_message_id: 0, telegram_message_id: movedId.get(Number(part.telegram_message_id)) })),
+      assets: assets.map((asset) => ({ ...asset, batch_id: hiddenBatchId, manifest_message_id: 0, telegram_message_id: movedId.get(Number(asset.telegram_message_id)) })),
+    };
+    const operation = { operation_id: crypto.randomUUID(), type: "hide", old_file_id: file.file_id, path: file.path, hidden_file: hiddenFile, updated_at: Date.now() };
+    await postGalleryManifest({ schema: "ubuntu-linked-backup-v1", batch_id: hiddenBatchId, parts: [], assets: [], gallery_operations: [operation] }, "hide", () => { manifestPosted = true; });
+    try {
+      await deleteInBatches(state.binPeer, sourceIds);
+      say(`${file.display_name} moved to Telegram Hidden.`);
+      showActionToast("Media moved to Hidden.");
+    } catch (error) {
+      say(`${file.display_name} is copied to Hidden, but the original is still in Bin: ${error.message}`);
+      showActionToast("Copied to Hidden; the original could not be removed from Bin.", "error");
+    }
+  } catch (error) {
+    if (copiedIds.length && !manifestPosted) await deleteInBatches(state.hiddenPeer, copiedIds).catch(() => {});
+    const message = manifestPosted
+      ? `Hidden copy and JSON record were created, but the local gallery did not refresh: ${error.message}`
+      : `Could not move ${file.display_name} to Hidden: ${error.message}`;
+    say(message);
+    showActionToast(manifestPosted ? "Hidden copy saved; refresh the gallery." : `Could not move media to Hidden: ${error.message}`, "error");
+  } finally { state.backupActionInProgress = false; }
+}
+async function restoreHiddenMedia(file) {
+  if (state.backupActionInProgress) { showActionToast("Another backup update is in progress.", "error"); return; }
+  if (!state.hiddenPeer) { showActionToast("Telegram Hidden channel is unavailable. Reconnect and try again.", "error"); return; }
+  const parts = (file.parts || []).slice().sort((a, b) => a.part_number - b.part_number);
+  if (!parts.length) { showActionToast("This hidden file has no Telegram parts to restore.", "error"); return; }
+  if (!window.confirm(`Restore ${file.display_name} from Hidden to the gallery?`)) return;
+  state.backupActionInProgress = true;
+  let restoredIds = [];
+  let manifestPosted = false;
+  try {
+    showActionToast(`Restoring ${file.display_name}…`, "working");
+    const assets = file.assets || [];
+    const sourceIds = [...parts.map((part) => Number(part.telegram_message_id)), ...assets.map((asset) => Number(asset.telegram_message_id))];
+    const forwarded = await forwardInBatches(state.binPeer, state.hiddenPeer, sourceIds);
+    if (forwarded.length !== sourceIds.length || forwarded.some((message) => !message?.id)) throw new Error("Telegram did not restore every media part.");
+    restoredIds = forwarded.map((message) => Number(message.id));
+    const movedId = new Map(sourceIds.map((id, index) => [id, restoredIds[index]]));
+    const batchId = crypto.randomUUID();
+    const manifestParts = parts.map((part) => ({
+      path: file.path, original_size: file.original_size, mtime_ns: file.mtime_ns,
+      part_id: part.part_id, part_number: part.part_number, total_parts: part.total_parts,
+      size_bytes: part.size_bytes, sha256: part.sha256, telegram_message_id: movedId.get(Number(part.telegram_message_id)),
+    }));
+    const manifestAssets = assets.map((asset) => ({
+      path: file.path, original_size: file.original_size, mtime_ns: file.mtime_ns,
+      asset_id: asset.asset_id, kind: asset.kind, size_bytes: asset.size_bytes,
+      sha256: asset.sha256, telegram_message_id: movedId.get(Number(asset.telegram_message_id)),
+    }));
+    const operation = { operation_id: crypto.randomUUID(), type: "restore", old_file_id: file.file_id, new_file_id: file.file_id, path: file.path, updated_at: Date.now() };
+    await postGalleryManifest({ schema: "ubuntu-linked-backup-v1", batch_id: batchId, parts: manifestParts, assets: manifestAssets, gallery_operations: [operation] }, "restore", () => { manifestPosted = true; });
+    try { await deleteInBatches(state.hiddenPeer, sourceIds); }
+    catch (error) { console.warn("Restored media, but could not remove its Hidden copy", error); }
+    state.activeTab = "gallery";
+    render(true);
+    say(`${file.display_name} restored to the gallery.`);
+    showActionToast("Media restored to the gallery.");
+  } catch (error) {
+    if (restoredIds.length && !manifestPosted) await deleteInBatches(state.binPeer, restoredIds).catch(() => {});
+    say(manifestPosted ? `Restore manifest posted, but the local gallery did not refresh: ${error.message}` : `Could not restore ${file.display_name}: ${error.message}`);
+    showActionToast(manifestPosted ? "Restore saved; refresh the gallery." : `Could not restore media: ${error.message}`, "error");
+  } finally { state.backupActionInProgress = false; }
 }
 async function moveLikeToReplacement(oldFileId, newFileId) {
   if (!state.likedFileIds.has(oldFileId)) return;
@@ -730,7 +867,7 @@ async function deleteMedia(file) {
   state.backupActionInProgress = true;
   try {
     showActionToast(`Deleting ${file.display_name}…`, "working");
-    await state.client.deleteMessages(state.binPeer, messageIds, { revoke: true });
+    await deleteInBatches(file._peer || state.binPeer, messageIds);
     const operation = { operation_id: crypto.randomUUID(), type: "delete", old_file_id: file.file_id, path: file.path, updated_at: Date.now() };
     const operations = await getMeta("galleryOperations") || [];
     await setMeta("galleryOperations", [...new Map([...operations, operation].map((item) => [item.operation_id, item])).values()]);
@@ -968,7 +1105,7 @@ async function showPreview(media, file) {
       await dbRequest("thumbs", "readwrite", "put", cached);
     } else if (cached) await dbRequest("thumbs", "readwrite", "delete", asset.asset_id);
     if (!blob) {
-      const item = await fetchTelegramMedia(state.binPeer, asset.telegram_message_id);
+      const item = await fetchTelegramMedia(file._peer || state.binPeer, asset.telegram_message_id);
       blob = item.blob;
       if (asset.sha256 && await digest(blob) !== asset.sha256.toLowerCase()) throw new Error("Preview checksum mismatch.");
       await dbRequest("thumbs", "readwrite", "put", { asset_id: asset.asset_id, blob, expires_at: Date.now() + THUMB_CACHE_MS });
@@ -1017,7 +1154,10 @@ function makeCard(file) {
   const menuToggle = document.createElement("button"); menuToggle.className = "media-menu-toggle"; menuToggle.dataset.mediaMenu = file.file_id;
   menuToggle.type = "button"; menuToggle.textContent = "⋮"; menuToggle.setAttribute("aria-label", `Actions for ${file.display_name}`); menuToggle.setAttribute("aria-expanded", "false");
   const menu = document.createElement("div"); menu.className = "media-menu hidden"; menu.setAttribute("role", "menu");
-  for (const [action, label] of [["rename", "Rename"], ["replace", "Replace"], ["delete", "Delete"]]) {
+  const actionsForCard = state.activeTab === "hidden"
+    ? [["restore", "Restore to gallery"], ["delete", "Delete"]]
+    : [["rename", "Rename"], ["replace", "Replace"], ["hide", "Hide"], ["delete", "Delete"]];
+  for (const [action, label] of actionsForCard) {
     const option = document.createElement("button"); option.type = "button"; option.dataset.mediaAction = action; option.dataset.fileId = file.file_id; option.setAttribute("role", "menuitem"); option.textContent = label; menu.append(option);
   }
   actions.append(menuToggle, menu);
@@ -1087,7 +1227,8 @@ function render(reset = false, preserveCount = false, quiet = false) {
       empty.className = "empty";
       empty.textContent = state.activeTab === "likes"
         ? "No liked files yet. Tap ♡ on a card to save it here."
-        : "No saved previews yet. Click Sync latest + history to import the manifests.";
+        : state.activeTab === "hidden" ? "No hidden files yet. Use a card’s ⋮ menu to hide media."
+          : "No saved previews yet. Click Sync latest + history to import the manifests.";
       grid.replaceChildren(empty);
     }
   } else {
@@ -1106,11 +1247,16 @@ function render(reset = false, preserveCount = false, quiet = false) {
   $("#sentinel").classList.add("hidden");
   $("#galleryTab").classList.toggle("active", state.activeTab === "gallery");
   $("#likesTab").classList.toggle("active", state.activeTab === "likes");
+  $("#hiddenTab").classList.toggle("active", state.activeTab === "hidden");
   $("#galleryTab").setAttribute("aria-selected", String(state.activeTab === "gallery"));
   $("#likesTab").setAttribute("aria-selected", String(state.activeTab === "likes"));
+  $("#hiddenTab").setAttribute("aria-selected", String(state.activeTab === "hidden"));
   $("#likesCount").textContent = String(state.files.filter((file) => state.likedFileIds.has(file.file_id)).length);
+  $("#hiddenCount").textContent = String(state.hiddenFiles.length);
+  $("#settingsHiddenCount").textContent = String(state.hiddenFiles.length);
   if (!quiet && !state.working) say(state.activeTab === "likes"
     ? `${matches.length.toLocaleString()} liked files · saved in this browser.`
+    : state.activeTab === "hidden" ? `${matches.length.toLocaleString()} hidden files · saved in your Telegram Hidden channel.`
     : `${matches.length.toLocaleString()} files saved locally · checks for new JSON every 5 minutes while this page stays open.`);
 }
 
@@ -1195,6 +1341,7 @@ function fetchOriginal(file) {
 }
 
 async function fetchOriginalOnce(file) {
+  const sourcePeer = file._peer || state.binPeer;
   const cached = await dbRequest("originals", "readonly", "get", file.file_id);
   if (cached?.expires_at > Date.now()) {
     cached.expires_at = Date.now() + ORIGINAL_CACHE_MS;
@@ -1220,7 +1367,7 @@ async function fetchOriginalOnce(file) {
     const part = selected.parts[index];
     let lastPercent = -1;
     say(`Downloading ${file.display_name}: ${Math.floor(completedBytes / totalBytes * 100)}% · part ${index + 1} of ${selected.parts.length}`);
-    const { blob } = await fetchTelegramMedia(state.binPeer, part.telegram_message_id, (downloaded) => {
+    const { blob } = await fetchTelegramMedia(sourcePeer, part.telegram_message_id, (downloaded) => {
       const bytes = Math.min(part.size_bytes, Number(downloaded?.toString?.() ?? downloaded));
       const percent = Math.min(100, Math.floor((completedBytes + bytes) / totalBytes * 100));
       if (percent !== lastPercent) {
@@ -1396,6 +1543,12 @@ $("#refresh").addEventListener("click", () => {
 $("#query").addEventListener("input", () => { persistSearchQuery($("#query").value); render(true); });
 $("#galleryTab").addEventListener("click", () => { state.activeTab = "gallery"; render(true); });
 $("#likesTab").addEventListener("click", () => { state.activeTab = "likes"; render(true); });
+$("#hiddenTab").addEventListener("click", () => { state.activeTab = "hidden"; render(true); });
+$("#openHidden").addEventListener("click", () => {
+  closeSettingsMenu();
+  state.activeTab = "hidden";
+  render(true);
+});
 $("#settingsToggle").addEventListener("click", () => {
   setSettingsMenuOpen($("#settingsMenu").classList.contains("hidden"));
 });
@@ -1508,9 +1661,12 @@ $("#grid").addEventListener("click", async (event) => {
       toggle.parentElement.querySelector(".media-menu").classList.add("hidden");
       toggle.setAttribute("aria-expanded", "false");
     }
-    const file = state.files.find((item) => item.file_id === mediaAction.dataset.fileId);
+    const sourceFiles = state.activeTab === "hidden" ? state.hiddenFiles : state.files;
+    const file = sourceFiles.find((item) => item.file_id === mediaAction.dataset.fileId);
     if (!file) return;
     if (mediaAction.dataset.mediaAction === "rename") await renameMedia(file);
+    else if (mediaAction.dataset.mediaAction === "hide") await hideMedia(file);
+    else if (mediaAction.dataset.mediaAction === "restore") await restoreHiddenMedia(file);
     else if (mediaAction.dataset.mediaAction === "delete") await deleteMedia(file);
     else {
       const input = $("#replaceFileInput");
@@ -1554,7 +1710,7 @@ $("#grid").addEventListener("click", async (event) => {
   const image = event.target.closest("[data-open-file]");
   const id = downloadButton?.dataset.downloadFile || image?.dataset.openFile;
   if (!id) return;
-  const file = state.files.find((item) => item.file_id === id);
+  const file = (state.activeTab === "hidden" ? state.hiddenFiles : state.files).find((item) => item.file_id === id);
   if (downloadButton) await downloadFullHd(file, downloadButton);
   else await openOriginal(file);
 });
