@@ -1232,6 +1232,7 @@ function showSelectionMenu(x, y) {
     ? [["restore", "Restore to gallery"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]]
     : [["hide", "Hide"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]];
   if (count === 1) options.push(["rename", "Rename"], ["replace", "Replace"]);
+  options.push(["unselect", "Unselect all"]);
   menu.replaceChildren();
   const heading = document.createElement("strong"); heading.textContent = `${count} selected`; menu.append(heading);
   for (const [action, label] of options) {
@@ -1948,7 +1949,7 @@ const finishTouchSelection = () => {
 document.addEventListener("touchend", finishTouchSelection, { passive: true });
 document.addEventListener("touchcancel", finishTouchSelection, { passive: true });
 document.addEventListener("click", (event) => {
-  if (!event.target.closest("#selectionContextMenu")) closeSelectionMenu();
+  if (!event.target.closest("#selectionContextMenu,#selectionActions")) closeSelectionMenu();
 });
 $("#replaceFileInput").addEventListener("change", async (event) => {
   const input = event.currentTarget;
