@@ -19,6 +19,8 @@ const BACKGROUND_SYNC_TAG = "bean-gallery-telegram-sync";
 const BACKGROUND_SYNC_MIN_INTERVAL = 2.5 * 60 * 60 * 1000;
 const PARSER_VERSION = 4;
 const $ = (selector) => document.querySelector(selector);
+const SEARCH_STORAGE_KEY = "bean-gallery-last-search";
+try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
 const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, files: [], rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false };
 let pwaRegistration = null;
 let deferredInstallPrompt = null;
@@ -100,9 +102,13 @@ function showActionToast(message, kind = "success") {
   toast.classList.remove("hidden");
   if (kind !== "working") actionToastTimer = setTimeout(() => toast.classList.add("hidden"), kind === "error" ? 7000 : 4500);
 }
+function persistSearchQuery(value) {
+  try { localStorage.setItem(SEARCH_STORAGE_KEY, value); } catch (error) { console.warn("Could not save the gallery search", error); }
+}
 function revealUpdatedFile(fileId) {
   if (!filteredFiles().some((file) => file.file_id === fileId)) {
     $("#query").value = "";
+    persistSearchQuery("");
     if (state.activeTab === "likes" && !state.likedFileIds.has(fileId)) state.activeTab = "gallery";
   }
   cachedMatches = null;
@@ -1157,16 +1163,20 @@ async function fetchOriginal(file) {
 
 async function openOriginal(file) {
   resetPdfViewer();
+  const video = $("#fullVideo");
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
   $("#modalTitle").textContent = file.display_name;
   $("#modalStatus").textContent = "Fetching original from Telegram…";
   $("#modalWaiting").classList.remove("hidden");
-  $("#fullImage").classList.add("hidden"); $("#fullVideo").classList.add("hidden"); $("#fullVideo").pause(); $("#fullPdf").classList.add("hidden"); $("#downloadOriginal").classList.add("hidden"); $("#modal").classList.remove("hidden");
+  $("#fullImage").classList.add("hidden"); video.classList.add("hidden"); $("#fullPdf").classList.add("hidden"); $("#downloadOriginal").classList.add("hidden"); $("#modal").classList.remove("hidden");
   try {
     const blob = await fetchOriginal(file), url = setModalUrl(blob);
     $("#modalWaiting").classList.add("hidden");
     $("#modalStatus").textContent = `${file.path} · ${formatSize(blob.size)} · cached for 7 days`;
     if (blob.type.startsWith("image/")) { $("#fullImage").src = url; $("#fullImage").classList.remove("hidden"); }
-    else if (blob.type.startsWith("video/")) { $("#fullVideo").src = url; $("#fullVideo").classList.remove("hidden"); }
+    else if (blob.type.startsWith("video/")) { video.src = url; video.classList.remove("hidden"); video.load(); }
     else if (file.extension === "pdf" || blob.type === "application/pdf") {
       const pageCount = await showPdfViewer(blob);
       $("#modalStatus").textContent = `${file.path} · ${formatSize(blob.size)} · ${pageCount} pages · cached for 7 days`;
@@ -1292,7 +1302,7 @@ $("#refresh").addEventListener("click", () => {
   closeSettingsMenu();
   loadLocalFiles().catch((error) => say(error.message));
 });
-$("#query").addEventListener("input", () => render(true));
+$("#query").addEventListener("input", () => { persistSearchQuery($("#query").value); render(true); });
 $("#galleryTab").addEventListener("click", () => { state.activeTab = "gallery"; render(true); });
 $("#likesTab").addEventListener("click", () => { state.activeTab = "likes"; render(true); });
 $("#settingsToggle").addEventListener("click", () => {
@@ -1440,7 +1450,16 @@ $("#replaceFileInput").addEventListener("change", async (event) => {
   if (file && replacement) await replaceMedia(file, replacement);
   input.value = "";
 });
-$("#closeModal").addEventListener("click", () => { $("#modal").classList.add("hidden"); $("#fullImage").src = ""; $("#fullVideo").pause(); $("#fullVideo").src = ""; $("#fullPdf").classList.add("hidden"); resetPdfViewer(); if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
+$("#fullVideo").addEventListener("error", () => {
+  const code = $("#fullVideo").error?.code;
+  const message = code === MediaError.MEDIA_ERR_DECODE
+    ? "This browser could not decode this video. Its codec may not be supported; use Full HD download to open it in another player."
+    : code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
+      ? "This browser does not support this video format or codec. Use Full HD download to open it in another player."
+      : "The video could not be loaded. Use Full HD download to try again.";
+  $("#modalStatus").textContent = message;
+});
+$("#closeModal").addEventListener("click", () => { $("#modal").classList.add("hidden"); $("#fullImage").src = ""; const video = $("#fullVideo"); video.pause(); video.removeAttribute("src"); video.load(); $("#fullPdf").classList.add("hidden"); resetPdfViewer(); if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
 $("#modal").addEventListener("click", (event) => { if (event.target.id === "modal") $("#closeModal").click(); });
 
 cacheWaitingGif().catch((error) => console.warn("Waiting GIF could not be saved in IndexedDB", error));
