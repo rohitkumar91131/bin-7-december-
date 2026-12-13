@@ -22,7 +22,7 @@ const $ = (selector) => document.querySelector(selector);
 const SEARCH_STORAGE_KEY = "bean-gallery-last-search";
 const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
-const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
+const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
 const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "" };
   let suppressSelectionClick = false;
@@ -32,6 +32,8 @@ let virtualWindowKey = "";
 let cachedMatches = null;
 let actionToastTimer = null;
 const originalDownloads = new Map();
+const previewQueue = [];
+let previewsInFlight = 0;
 function updateStorageSummary() {
   const summary = {
     bytes: state.backedUpFiles.reduce((sum, file) => sum + Math.max(0, Number(file.original_size) || 0), 0),
@@ -376,6 +378,7 @@ async function persistFolderState() {
     if (message?.id) await setMeta("folderState", { ...next, telegram_message_id: Number(message.id) });
   }
   renderFolders();
+  if (!$("#folderIconsModal").classList.contains("hidden")) renderFolderIconSettings();
 }
 
 function folderPath(id) {
@@ -486,7 +489,18 @@ function renderFolders() {
   if (state.activeTab !== "gallery") return;
   const current = state.folders.find((folder) => folder.id === state.currentFolderId);
   $("#folderHeading").textContent = current ? current.name : "Folders";
-  $("#folderPath").textContent = current ? `Home / ${folderPath(current.id)}` : "Home · all files";
+  const breadcrumb = $("#folderPath"); breadcrumb.replaceChildren();
+  const crumbs = [];
+  let ancestor = current; let pathGuard = 0;
+  while (ancestor && pathGuard++ < 100) { crumbs.unshift(ancestor); ancestor = state.folders.find((item) => item.id === ancestor.parentId); }
+  const homeCrumb = document.createElement("button"); homeCrumb.type = "button"; homeCrumb.className = "folder-crumb"; homeCrumb.dataset.folderCrumb = ""; homeCrumb.textContent = "Home"; breadcrumb.append(homeCrumb);
+  for (const folder of crumbs) {
+    const separator = document.createElement("span"); separator.className = "folder-crumb-separator"; separator.textContent = "›"; breadcrumb.append(separator);
+    const crumb = document.createElement("button"); crumb.type = "button"; crumb.className = "folder-crumb"; crumb.dataset.folderCrumb = folder.id; crumb.textContent = folder.name;
+    if (folder.id === current?.id) crumb.setAttribute("aria-current", "page");
+    breadcrumb.append(crumb);
+  }
+  $("#newSubfolder").classList.toggle("hidden", !current);
   $("#folderBack").classList.toggle("hidden", !current);
   $("#renameFolder").classList.toggle("hidden", !current);
   $("#deleteFolder").classList.toggle("hidden", !current);
@@ -502,13 +516,23 @@ function renderFolders() {
     const label = document.createElement("span"); label.textContent = `${folder.name} · ${count} items${nested ? ` · ${nested} folders` : ""}`;
     const arrow = document.createElement("span"); arrow.className = "folder-chevron"; arrow.textContent = "›";
     button.append(icon, label, arrow);
-    const actions = document.createElement("div"); actions.className = "folder-icon-actions";
-    const change = document.createElement("button"); change.type = "button"; change.className = "folder-icon-edit"; change.dataset.folderIcon = folder.id; change.textContent = folder.iconData ? "Change icon" : "Set icon";
-    actions.append(change);
-    if (folder.iconData) { const reset = document.createElement("button"); reset.type = "button"; reset.className = "folder-icon-reset"; reset.dataset.folderIconReset = folder.id; reset.textContent = "Reset"; actions.append(reset); }
-    card.append(button, actions); list.append(card);
+    card.append(button); list.append(card);
   }
   if (!children.length) { const empty = document.createElement("span"); empty.className = "sub"; empty.textContent = current ? "No subfolders yet." : "Create a folder to organize files."; list.append(empty); }
+}
+function renderFolderIconSettings() {
+  const list = $("#folderIconSettingsList"); list.replaceChildren();
+  const folders = [...state.folders].sort((a, b) => folderPath(a.id).localeCompare(folderPath(b.id)));
+  if (!folders.length) { const empty = document.createElement("p"); empty.className = "sub"; empty.textContent = "Create a folder first to set its icon."; list.append(empty); return; }
+  for (const folder of folders) {
+    const row = document.createElement("div"); row.className = "folder-icon-setting-row";
+    const icon = document.createElement("img"); icon.className = "folder-icon-setting-preview"; icon.src = folder.iconData || "/folder-icon.png"; icon.alt = "";
+    const name = document.createElement("span"); name.className = "folder-icon-setting-name"; name.textContent = folderPath(folder.id);
+    const change = document.createElement("button"); change.type = "button"; change.className = "secondary"; change.dataset.folderIcon = folder.id; change.textContent = folder.iconData ? "Change" : "Set icon";
+    row.append(icon, name, change);
+    if (folder.iconData) { const reset = document.createElement("button"); reset.type = "button"; reset.className = "secondary"; reset.dataset.folderIconReset = folder.id; reset.textContent = "Reset"; row.append(reset); }
+    list.append(row);
+  }
 }
 
 async function findPeers(client) {
@@ -1292,7 +1316,24 @@ async function fetchTelegramMedia(chat, messageId, progressCallback) {
   return { message, blob: bytesToBlob(data, message.file?.mimeType || "application/octet-stream") };
 }
 
-async function showPreview(media, file) {
+function showPreview(media, file) {
+  return new Promise((resolve) => {
+    previewQueue.push({ media, file, resolve });
+    pumpPreviewQueue();
+  });
+}
+function pumpPreviewQueue() {
+  const limit = matchMedia("(max-width: 760px)").matches ? 1 : 4;
+  while (previewsInFlight < limit && previewQueue.length) {
+    const job = previewQueue.shift();
+    if (!job.media.isConnected || job.media.dataset.previewReady === "true") { job.resolve(); continue; }
+    previewsInFlight++;
+    loadPreview(job.media, job.file).finally(() => {
+      previewsInFlight--; job.resolve(); pumpPreviewQueue();
+    });
+  }
+}
+async function loadPreview(media, file) {
   const isVideo = ["mp4", "mov", "mkv", "webm"].includes(file.extension);
   const preferredKinds = isVideo ? ["preview", "thumbnail"]
     : file.extension === "pdf" ? ["pdf_thumbnail", "thumbnail", "preview"]
@@ -1599,6 +1640,10 @@ async function syncHistory() {
   state.working = true; $("#sync").disabled = true; $("#syncIcon").src = "/mr-bean-sync-v2.gif";
   try {
     let latestImported = 0;
+    say("Syncing folder channels and Likes…");
+    try { await syncFoldersChannel(); }
+    catch (error) { console.warn("Folder-channel manual sync failed", error); }
+    await syncLikes();
     say("Checking recent JSON manifests…");
     const recentMessages = Array.from(await state.client.getMessages(state.jsonPeer, { limit: 60 }));
     for (const message of recentMessages.slice().reverse()) {
@@ -1629,7 +1674,7 @@ async function syncHistory() {
     }
     state.historyComplete = Boolean(await getMeta("historyComplete"));
     await loadLocalFiles();
-    say(`Sync complete · ${latestImported.toLocaleString()} recent manifests updated · ${scanned.toLocaleString()} history messages scanned · ${imported.toLocaleString()} older manifests parsed · saved in this browser.`);
+    say(`Sync complete · folder channels, Likes, and JSON checked · ${latestImported.toLocaleString()} recent manifests updated · ${scanned.toLocaleString()} history messages scanned · ${imported.toLocaleString()} older manifests parsed · saved in this browser.`);
   } catch (error) { await loadLocalFiles(); say(`Sync paused: ${error.message}\nClick Sync latest + history to resume.`); }
   finally {
     state.working = false; $("#sync").disabled = false; $("#syncIcon").src = "/sync-icon.png";
@@ -2137,22 +2182,32 @@ $("#selectionActions").addEventListener("click", (event) => {
   showSelectionMenu(rect.left, rect.bottom + 6);
 });
 $("#folderList").addEventListener("click", (event) => {
-  const changeIcon = event.target.closest("[data-folder-icon]");
-  if (changeIcon) {
-    const input = $("#folderIconInput"); input.dataset.folderId = changeIcon.dataset.folderIcon; input.value = ""; input.click(); return;
-  }
-  const resetIcon = event.target.closest("[data-folder-icon-reset]");
-  if (resetIcon) {
-    const folder = state.folders.find((item) => item.id === resetIcon.dataset.folderIconReset);
-    if (!folder) return;
-    delete folder.iconData;
-    persistFolderState().then(() => showActionToast("Folder icon reset.")).catch((error) => showActionToast("Could not save folder icon: " + error.message, "error"));
-    return;
-  }
   const button = event.target.closest("[data-folder-id]");
   if (!button) return;
   state.currentFolderId = button.dataset.folderId;
   state.selectedFileIds.clear(); updateSelectionUi(); renderFolders(); render(true);
+});
+$("#folderPath").addEventListener("click", (event) => {
+  const crumb = event.target.closest("[data-folder-crumb]");
+  if (!crumb) return;
+  state.currentFolderId = crumb.dataset.folderCrumb || null;
+  state.selectedFileIds.clear(); updateSelectionUi(); renderFolders(); render(true);
+});
+$("#manageFolderIcons").addEventListener("click", () => {
+  closeSettingsMenu(); renderFolderIconSettings(); $("#folderIconsModal").classList.remove("hidden");
+});
+$("#closeFolderIcons").addEventListener("click", () => $("#folderIconsModal").classList.add("hidden"));
+$("#folderIconsModal").addEventListener("click", (event) => {
+  if (event.target.id === "folderIconsModal") $("#folderIconsModal").classList.add("hidden");
+  const change = event.target.closest("[data-folder-icon]");
+  if (change) { const input = $("#folderIconInput"); input.dataset.folderId = change.dataset.folderIcon; input.value = ""; input.click(); return; }
+  const reset = event.target.closest("[data-folder-icon-reset]");
+  if (!reset) return;
+  const folder = state.folders.find((item) => item.id === reset.dataset.folderIconReset);
+  if (!folder) return;
+  delete folder.iconData;
+  persistFolderState().then(() => { renderFolderIconSettings(); showActionToast("Folder icon reset."); })
+    .catch((error) => showActionToast("Could not save folder icon: " + error.message, "error"));
 });
 $("#folderIconInput").addEventListener("change", async (event) => {
   const input = event.currentTarget, imageFile = input.files?.[0], folderId = input.dataset.folderId;
@@ -2170,21 +2225,26 @@ $("#folderIconInput").addEventListener("change", async (event) => {
     if (!folder) return;
     folder.iconData = canvas.toDataURL("image/png");
     await persistFolderState();
+    renderFolderIconSettings();
     showActionToast("Custom folder icon saved and synced.");
   } catch (error) { showActionToast("Could not use this image: " + error.message, "error"); }
 });
-$("#newFolder").addEventListener("click", async () => {
-  closeSettingsMenu();
+async function createFolder(parentId = state.currentFolderId) {
   const name = window.prompt("Folder name:");
   if (!name?.trim()) return;
-  if (state.folders.some((folder) => folder.parentId === (state.currentFolderId || null) && folder.name.toLowerCase() === name.trim().toLowerCase())) { showActionToast("A folder with that name already exists here.", "error"); return; }
-  const folder = { id: crypto.randomUUID(), parentId: state.currentFolderId || null, name: name.trim(), created_at: Date.now() };
+  const parent = parentId || null;
+  if (state.folders.some((folder) => (folder.parentId || null) === parent && folder.name.toLowerCase() === name.trim().toLowerCase())) { showActionToast("A folder with that name already exists here.", "error"); return; }
+  const folder = { id: crypto.randomUUID(), parentId: parent, name: name.trim(), created_at: Date.now() };
   state.folders.push(folder);
   try {
     if (!folder.parentId && state.client) await ensureRootChannel(folder);
     await persistFolderState();
+    renderFolders();
+    showActionToast(`Created ${folder.parentId ? "subfolder" : "folder"} “${folder.name}”.`);
   } catch (error) { state.folders = state.folders.filter((item) => item.id !== folder.id); showActionToast("Could not create folder: " + error.message, "error"); }
-});
+}
+$("#newFolder").addEventListener("click", async () => { closeSettingsMenu(); await createFolder(); });
+$("#newSubfolder").addEventListener("click", async () => { await createFolder(state.currentFolderId); });
 $("#folderBack").addEventListener("click", () => {
   const current = state.folders.find((folder) => folder.id === state.currentFolderId);
   state.currentFolderId = current?.parentId || null;
