@@ -17,14 +17,14 @@ const ORIGINAL_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
 const DB_NAME = "bin-gallery-local";
 const BACKGROUND_SYNC_TAG = "bean-gallery-telegram-sync";
 const BACKGROUND_SYNC_MIN_INTERVAL = 2.5 * 60 * 60 * 1000;
-const PARSER_VERSION = 5;
+const PARSER_VERSION = 6;
 const $ = (selector) => document.querySelector(selector);
 const SEARCH_STORAGE_KEY = "bean-gallery-last-search";
 const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
-const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false };
+const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, currentFolderId: null, currentFolderName: "" };
   let suppressSelectionClick = false;
 let pwaRegistration = null;
 let deferredInstallPrompt = null;
@@ -338,12 +338,61 @@ async function processJsonMessage(message) {
   let manifest;
   try { manifest = JSON.parse(text.replace(/^\uFEFF/, "")); }
   catch { await dbRequest("processed", "readwrite", "put", { message_id: id, parser_version: PARSER_VERSION, skipped: "invalid JSON" }); return false; }
+  if (manifest?.schema === "bean-gallery-folders-v1") {
+    const current = await getMeta("folderState");
+    if (!current || Number(manifest.revision || 0) > Number(current.revision || 0)) {
+      await setMeta("folderState", manifest);
+      state.folders = Array.isArray(manifest.folders) ? manifest.folders : [];
+      state.folderAssignments = manifest.assignments && typeof manifest.assignments === "object" ? manifest.assignments : {};
+      renderFolders(); render(true);
+    }
+    await dbRequest("processed", "readwrite", "put", { message_id: id, parser_version: PARSER_VERSION, synced_at: Date.now() });
+    return true;
+  }
   if (manifest?.schema !== "ubuntu-linked-backup-v1") {
     await dbRequest("processed", "readwrite", "put", { message_id: id, parser_version: PARSER_VERSION, skipped: "unsupported schema" });
     return false;
   }
   await saveManifest(manifest, message);
   return true;
+}
+
+async function persistFolderState() {
+  const previous = await getMeta("folderState") || {};
+  const next = { schema: "bean-gallery-folders-v1", revision: Number(previous.revision || 0) + 1, updated_at: Date.now(), folders: state.folders, assignments: state.folderAssignments };
+  await setMeta("folderState", next);
+  if (state.client && state.jsonPeer) {
+    const file = new File([JSON.stringify(next, null, 2)], "folders.json", { type: "application/json" });
+    await state.client.sendFile(state.jsonPeer, { file, caption: `Bean Gallery folders revision ${next.revision}` });
+  }
+  renderFolders();
+}
+
+function folderPath(id) {
+  const names = []; let folder = state.folders.find((item) => item.id === id); let guard = 0;
+  while (folder && guard++ < 100) { names.unshift(folder.name); folder = state.folders.find((item) => item.id === folder.parentId); }
+  return names.join(" / ");
+}
+function renderFolders() {
+  const panel = $("#folderPanel"), list = $("#folderList");
+  panel.classList.toggle("hidden", state.activeTab !== "gallery");
+  if (state.activeTab !== "gallery") return;
+  const current = state.folders.find((folder) => folder.id === state.currentFolderId);
+  $("#folderHeading").textContent = current ? current.name : "Folders";
+  $("#folderPath").textContent = current ? `Home / ${folderPath(current.id)}` : "Home · all files";
+  $("#folderBack").classList.toggle("hidden", !current);
+  $("#renameFolder").classList.toggle("hidden", !current);
+  $("#deleteFolder").classList.toggle("hidden", !current);
+  list.replaceChildren();
+  const children = state.folders.filter((folder) => (folder.parentId || null) === (current?.id || null));
+  for (const folder of children) {
+    const button = document.createElement("button"); button.type = "button"; button.className = "folder-item"; button.dataset.folderId = folder.id;
+    const nested = state.folders.filter((child) => child.parentId === folder.id).length;
+    const count = Object.values(state.folderAssignments).filter((id) => id === folder.id).length;
+    button.textContent = `📁 ${folder.name} · ${count} items${nested ? ` · ${nested} folders` : ""}  ›`;
+    list.append(button);
+  }
+  if (!children.length) { const empty = document.createElement("span"); empty.className = "sub"; empty.textContent = current ? "No subfolders yet." : "Create a folder to organize files."; list.append(empty); }
 }
 
 async function findPeers(client) {
@@ -488,6 +537,9 @@ async function loadLocalFiles() {
   const [files, likedFileIds, galleryOperations] = await Promise.all([
     dbRequest("files", "readonly", "getAll"), getMeta("likedFileIds"), getMeta("galleryOperations"),
   ]);
+  const folderState = await getMeta("folderState");
+  state.folders = Array.isArray(folderState?.folders) ? folderState.folders : [];
+  state.folderAssignments = folderState?.assignments && typeof folderState.assignments === "object" ? folderState.assignments : {};
   const retiredFileIds = new Set();
   const hiddenById = new Map();
   for (const operation of galleryOperations || []) {
@@ -524,6 +576,7 @@ async function loadLocalFiles() {
     if (aTime !== bTime) return aTime > bTime ? -1 : 1;
     return 0;
   });
+  renderFolders();
   $("#toolbar").classList.remove("hidden");
   $("#accountActions").classList.remove("hidden");
   $("#login").classList.add("hidden");
@@ -649,6 +702,7 @@ function filteredFiles() {
   const source = state.activeTab === "hidden" ? state.hiddenFiles
     : state.activeTab === "likes" ? state.files.filter((item) => state.likedFileIds.has(item.file_id)) : state.files;
   return source.filter((item) => {
+    if (state.activeTab === "gallery" && state.currentFolderId && state.folderAssignments[item.file_id] !== state.currentFolderId) return false;
     const type = typeOf(item);
     const allowedTypes = requestedTypes.size ? requestedTypes
       : state.activeTab !== "gallery" ? new Set(["photo", "video", "pdf", "other"])
@@ -1232,6 +1286,7 @@ function showSelectionMenu(x, y) {
   const options = hidden
     ? [["restore", "Restore to gallery"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]]
     : [["hide", "Hide"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]];
+  if (!hidden) options.unshift(["move", "Move to this folder"]);
   if (count === 1) options.push(["rename", "Rename"], ["replace", "Replace"]);
   options.push(["unselect", "Unselect all"]);
   menu.replaceChildren();
@@ -1273,6 +1328,21 @@ async function runSelectionAction(action, files) {
     showActionToast(`Deleting ${files.length} selected file(s)…`, "working");
     for (const file of files) await deleteMedia(file, { confirmed: true });
   } else if (action === "like") await setFilesLiked(files);
+  else if (action === "move") {
+    const available = state.folders;
+    const choices = ["Home / no folder", ...available.map((folder) => folderPath(folder.id))];
+    const answer = window.prompt(`Move ${files.length} item(s) to which folder? Enter a number:\n${choices.map((choice, index) => `${index + 1}. ${choice}`).join("\n")}`, state.currentFolderId ? String(available.findIndex((folder) => folder.id === state.currentFolderId) + 2) : "1");
+    if (answer !== null) {
+      const index = Number(answer) - 1;
+      if (!Number.isInteger(index) || index < 0 || index >= choices.length) showActionToast("Choose a valid folder number.", "error");
+      else {
+        const destination = index === 0 ? null : available[index - 1].id;
+        for (const file of files) state.folderAssignments[file.file_id] = destination;
+        await persistFolderState();
+        showActionToast(destination ? `Moved ${files.length} item(s) to ${folderPath(destination)}.` : `Moved ${files.length} item(s) to Home.`);
+      }
+    }
+  }
   else if (action === "download") {
     showActionToast(`Preparing ${files.length} download(s)…`, "working");
     for (const file of files) await downloadFullHd(file, document.createElement("button"));
@@ -1364,6 +1434,7 @@ function render(reset = false, preserveCount = false, quiet = false) {
   $("#likesTab").setAttribute("aria-selected", String(state.activeTab === "likes"));
   $("#likesCount").textContent = String(state.files.filter((file) => state.likedFileIds.has(file.file_id)).length);
   $("#settingsHiddenCount").textContent = String(state.hiddenFiles.length);
+  renderFolders();
   updateSelectionUi();
   if (!quiet && !state.working) say(state.activeTab === "likes"
     ? `${matches.length.toLocaleString()} liked files · saved in this browser.`
@@ -1849,6 +1920,42 @@ $("#selectionContextMenu").addEventListener("click", (event) => {
 $("#selectionActions").addEventListener("click", (event) => {
   const rect = event.currentTarget.getBoundingClientRect();
   showSelectionMenu(rect.left, rect.bottom + 6);
+});
+$("#folderList").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-folder-id]");
+  if (!button) return;
+  state.currentFolderId = button.dataset.folderId;
+  state.selectedFileIds.clear(); updateSelectionUi(); renderFolders(); render(true);
+});
+$("#newFolder").addEventListener("click", async () => {
+  const name = window.prompt("Folder name:");
+  if (!name?.trim()) return;
+  if (state.folders.some((folder) => folder.parentId === (state.currentFolderId || null) && folder.name.toLowerCase() === name.trim().toLowerCase())) { showActionToast("A folder with that name already exists here.", "error"); return; }
+  state.folders.push({ id: crypto.randomUUID(), parentId: state.currentFolderId || null, name: name.trim(), created_at: Date.now() });
+  await persistFolderState();
+});
+$("#folderBack").addEventListener("click", () => {
+  const current = state.folders.find((folder) => folder.id === state.currentFolderId);
+  state.currentFolderId = current?.parentId || null;
+  renderFolders(); render(true);
+});
+$("#renameFolder").addEventListener("click", async () => {
+  const folder = state.folders.find((item) => item.id === state.currentFolderId);
+  if (!folder) return;
+  const name = window.prompt("New folder name:", folder.name);
+  if (!name?.trim()) return;
+  if (state.folders.some((item) => item.id !== folder.id && item.parentId === folder.parentId && item.name.toLowerCase() === name.trim().toLowerCase())) { showActionToast("A folder with that name already exists here.", "error"); return; }
+  folder.name = name.trim(); await persistFolderState();
+});
+$("#deleteFolder").addEventListener("click", async () => {
+  const folder = state.folders.find((item) => item.id === state.currentFolderId);
+  if (!folder || !window.confirm(`Delete “${folder.name}” and its subfolders? Items inside will move to Home.`)) return;
+  const remove = new Set([folder.id]);
+  let changed = true;
+  while (changed) { changed = false; for (const item of state.folders) if (remove.has(item.parentId) && !remove.has(item.id)) { remove.add(item.id); changed = true; } }
+  for (const [fileId, folderId] of Object.entries(state.folderAssignments)) if (remove.has(folderId)) delete state.folderAssignments[fileId];
+  state.folders = state.folders.filter((item) => !remove.has(item.id)); state.currentFolderId = folder.parentId || null;
+  await persistFolderState(); render(true);
 });
 document.addEventListener("pointerdown", (event) => {
   if (event.button !== 0 || event.pointerType === "touch") return;

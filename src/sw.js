@@ -5,7 +5,7 @@ const DB_NAME = "bin-gallery-local";
 const BIN_CHAT_ID = "-1005959711219";
 const JSON_CHAT_ID = "-1005818508537";
 const SYNC_TAG = "bean-gallery-telegram-sync";
-const PARSER_VERSION = 5;
+const PARSER_VERSION = 6;
 const HISTORY_PAGE = 24;
 
 const dbReady = new Promise((resolve, reject) => {
@@ -95,6 +95,12 @@ async function parseMessage(client, message) {
   catch {
     await dbRequest("processed", "put", { message_id: messageId, parser_version: PARSER_VERSION, skipped: "invalid JSON" });
     return false;
+  }
+  if (manifest?.schema === "bean-gallery-folders-v1") {
+    const current = await getMeta("folderState");
+    if (!current || Number(manifest.revision || 0) > Number(current.revision || 0)) await setMeta("folderState", manifest);
+    await dbRequest("processed", "put", { message_id: messageId, parser_version: PARSER_VERSION, synced_at: Date.now() });
+    return true;
   }
   if (manifest?.schema !== "ubuntu-linked-backup-v1") {
     await dbRequest("processed", "put", { message_id: messageId, parser_version: PARSER_VERSION, skipped: "unsupported schema" });
