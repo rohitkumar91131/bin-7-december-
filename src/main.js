@@ -1210,10 +1210,8 @@ function makeCard(file) {
 function selectionSource() { return state.activeTab === "hidden" ? state.hiddenFiles : state.files; }
 function updateSelectionUi() {
   const count = state.selectedFileIds.size;
-  const toggle = $("#selectToggle");
+  if (count === 0) state.selectMode = false;
   $("#grid").classList.toggle("select-mode", state.selectMode);
-  toggle.textContent = state.selectMode ? "Done" : "Select";
-  toggle.setAttribute("aria-pressed", String(state.selectMode));
   $("#selectionCount").textContent = `${count.toLocaleString()} selected`;
   $("#selectionCount").classList.toggle("hidden", !state.selectMode && count === 0);
   $("#selectionActions").classList.toggle("hidden", count === 0);
@@ -1655,11 +1653,6 @@ $("#refresh").addEventListener("click", () => {
 $("#query").addEventListener("input", () => { persistSearchQuery($("#query").value); render(true); });
 $("#galleryTab").addEventListener("click", () => { state.activeTab = "gallery"; state.selectedFileIds.clear(); updateSelectionUi(); render(true); });
 $("#likesTab").addEventListener("click", () => { state.activeTab = "likes"; state.selectedFileIds.clear(); updateSelectionUi(); render(true); });
-$("#selectToggle").addEventListener("click", () => {
-  state.selectMode = !state.selectMode;
-  if (!state.selectMode) state.selectedFileIds.clear();
-  closeSelectionMenu(); updateSelectionUi();
-});
 $("#openHidden").addEventListener("click", () => {
   closeSettingsMenu();
   state.selectedFileIds.clear(); updateSelectionUi();
