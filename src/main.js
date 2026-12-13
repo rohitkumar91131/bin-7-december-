@@ -24,9 +24,9 @@ const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const CURRENT_FOLDER_STORAGE_KEY = "bean-gallery-current-folder";
 const PREVIEWS_VISIBLE_STORAGE_KEY = "bean-gallery-previews-visible";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
-const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
+const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "recycle-bin-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
-const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
+const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
 try { state.currentFolderId = localStorage.getItem(CURRENT_FOLDER_STORAGE_KEY) || null; } catch {}
 try { state.previewsVisible = localStorage.getItem(PREVIEWS_VISIBLE_STORAGE_KEY) !== "false"; } catch {}
 document.body.classList.toggle("previews-hidden", !state.previewsVisible);
@@ -520,10 +520,13 @@ async function ensureDeleteChannel() {
   return peer;
 }
 async function loadRecycleBin() {
-  const modal = $("#recycleBinModal"), list = $("#recycleBinList");
-  modal.classList.remove("hidden");
-  list.replaceChildren();
-  const loading = document.createElement("p"); loading.className = "sub"; loading.textContent = "Loading deleted JSON…"; list.append(loading);
+  state.activeTab = "recycleBin";
+  state.recycleFiles = [];
+  state.cards.clear();
+  state.selectedFileIds.clear(); updateSelectionUi();
+  cachedMatches = null;
+  render(true);
+  say("Loading deleted JSON from Telegram Delete…");
   try {
     const peer = await ensureDeleteChannel();
     const records = new Map();
@@ -532,7 +535,7 @@ async function loadRecycleBin() {
       const messages = Array.from(await state.client.getMessages(peer, { limit: 100, offsetId }));
       if (!messages.length) break;
       scanned += messages.length;
-      loading.textContent = `Reading deleted JSON… ${scanned} messages scanned`;
+      say(`Reading deleted JSON… ${scanned} messages scanned`);
       for (const message of messages) {
         if (!message?.media || !messageName(message).toLowerCase().endsWith(".json")) continue;
         try {
@@ -574,25 +577,18 @@ async function loadRecycleBin() {
     const files = [];
     for (const record of records.values()) {
       if (!record.parts.size) continue;
-      files.push({ ...record, file_id: await fileId(record.path, record.original_size, record.mtime_ns), parts: [...record.parts.values()], assets: [...record.assets.values()] });
+      files.push({ ...record, file_id: await fileId(record.path, record.original_size, record.mtime_ns), parts: [...record.parts.values()], assets: [...record.assets.values()], _peer: state.binPeer });
     }
     files.sort((a, b) => b.latest_message_id - a.latest_message_id);
-    list.replaceChildren();
-    if (!files.length) { const empty = document.createElement("p"); empty.className = "sub"; empty.textContent = "Recycle bin is empty."; list.append(empty); return; }
-    list._files = files;
-    for (const file of files) {
-      const row = document.createElement("div"); row.className = "recycle-bin-row";
-      const details = document.createElement("div");
-      const name = document.createElement("div"); name.className = "recycle-bin-name"; name.textContent = file.display_name;
-      name.title = file.display_name;
-      const info = document.createElement("div"); info.className = "sub"; info.textContent = `${file.path} · ${formatSize(file.original_size)}`;
-      details.append(name, info);
-      const restore = document.createElement("button"); restore.type = "button"; restore.className = "secondary"; restore.dataset.recycleRestore = file.file_id; restore.textContent = "Restore";
-      row.append(details, restore); list.append(row);
-    }
+    state.recycleFiles = files;
+    cachedMatches = null;
+    render(true);
+    say(files.length ? `${files.length.toLocaleString()} deleted files · saved in your Telegram Delete channel.` : "Recycle bin is empty.");
   } catch (error) {
-    list.replaceChildren();
-    const failure = document.createElement("p"); failure.className = "sub"; failure.textContent = `Could not load Recycle bin: ${error.message}`; list.append(failure);
+    state.recycleFiles = [];
+    cachedMatches = null;
+    render(true);
+    say(`Could not load Recycle bin: ${error.message}`);
   }
 }
 async function restoreDeletedFile(file) {
@@ -605,8 +601,8 @@ async function restoreDeletedFile(file) {
     const operation = { operation_id: crypto.randomUUID(), type: "restore", old_file_id: file.file_id, new_file_id: file.file_id, path: file.path, updated_at: Date.now() };
     await postGalleryManifest({ schema: "ubuntu-linked-backup-v1", batch_id: crypto.randomUUID(), parts: [], assets: [], gallery_operations: [operation] }, "restore");
     await loadLocalFiles();
-    await loadRecycleBin();
     showActionToast("File restored from Recycle bin; original media kept.");
+    await loadRecycleBin();
   } catch (error) { showActionToast(`Could not restore ${file.display_name}: ${error.message}`, "error"); }
   finally { state.backupActionInProgress = false; }
 }
@@ -1000,7 +996,8 @@ function filteredFiles() {
   const videoExtensions = new Set(["mp4", "mov", "mkv", "webm", "avi", "m4v", "3gp", "mpeg", "mpg"]);
   const typeOf = (item) => photoExtensions.has(item.extension) ? "photo" : videoExtensions.has(item.extension) ? "video" : item.extension === "pdf" ? "pdf" : "other";
   const source = state.activeTab === "hidden" ? state.hiddenFiles
-    : state.activeTab === "likes" ? state.files.filter((item) => state.likedFileIds.has(item.file_id)) : state.files;
+    : state.activeTab === "recycleBin" ? state.recycleFiles
+      : state.activeTab === "likes" ? state.files.filter((item) => state.likedFileIds.has(item.file_id)) : state.files;
   return source.filter((item) => {
     if (state.activeTab === "gallery" && !state.currentFolderId && state.hiddenFromHome.has(item.file_id)) return false;
     if (state.activeTab === "gallery" && state.currentFolderId && state.folderAssignments[item.file_id] !== state.currentFolderId) return false;
@@ -1580,6 +1577,7 @@ function makeCard(file) {
   date.dateTime = uploadedDate(file.uploaded_at, file.file_date);
   date.textContent = file.uploaded_at ? `Uploaded ${date.dateTime}` : date.dateTime;
   const like = document.createElement("button"); like.className = "like-toggle"; like.dataset.likeFile = file.file_id;
+  if (state.activeTab === "recycleBin") like.classList.add("hidden");
   like.setAttribute("aria-pressed", String(state.likedFileIds.has(file.file_id)));
   like.setAttribute("aria-label", state.likedFileIds.has(file.file_id) ? "Remove from likes" : "Add to likes");
   like.textContent = state.likedFileIds.has(file.file_id) ? "♥" : "♡";
@@ -1590,7 +1588,9 @@ function makeCard(file) {
   const menuToggle = document.createElement("button"); menuToggle.className = "media-menu-toggle"; menuToggle.dataset.mediaMenu = file.file_id;
   menuToggle.type = "button"; menuToggle.textContent = "⋮"; menuToggle.setAttribute("aria-label", `Actions for ${file.display_name}`); menuToggle.setAttribute("aria-expanded", "false");
   const menu = document.createElement("div"); menu.className = "media-menu hidden"; menu.setAttribute("role", "menu");
-  const actionsForCard = state.activeTab === "hidden"
+  const actionsForCard = state.activeTab === "recycleBin"
+    ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"]]
+    : state.activeTab === "hidden"
     ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"], ["delete", "Delete"]]
     : [["rename", "Rename"], ["replace", "Replace"], ["download_json", "Download JSON"], ["delete", "Delete"]];
   for (const [action, label] of actionsForCard) {
@@ -1602,7 +1602,7 @@ function makeCard(file) {
   const name = document.createElement("div"); name.className = "name"; name.textContent = file.display_name; name.title = file.display_name;
   const titleRow = document.createElement("div"); titleRow.className = "card-title-row";
   titleRow.append(name);
-  if (state.activeTab !== "hidden") {
+  if (state.activeTab !== "hidden" && state.activeTab !== "recycleBin") {
     const hideButton = document.createElement("button"); hideButton.className = "card-hide"; hideButton.type = "button";
     hideButton.dataset.mediaAction = "hide"; hideButton.dataset.fileId = file.file_id; hideButton.textContent = "Hide";
     hideButton.setAttribute("aria-label", `Hide ${file.display_name}`);
@@ -1615,7 +1615,7 @@ function makeCard(file) {
   return article;
 }
 
-function selectionSource() { return state.activeTab === "hidden" ? state.hiddenFiles : state.files; }
+function selectionSource() { return state.activeTab === "hidden" ? state.hiddenFiles : state.activeTab === "recycleBin" ? state.recycleFiles : state.files; }
 function updateSelectionUi() {
   const count = state.selectedFileIds.size;
   if (count === 0) state.selectMode = false;
@@ -1634,10 +1634,12 @@ function closeSelectionMenu() { $("#selectionContextMenu").classList.add("hidden
 function showSelectionMenu(x, y) {
   const menu = $("#selectionContextMenu");
   const count = state.selectedFileIds.size;
-  const hidden = state.activeTab === "hidden";
+  const hidden = state.activeTab === "hidden", recycleBin = state.activeTab === "recycleBin";
   const currentFolder = state.folders.find((folder) => folder.id === state.currentFolderId);
   const files = selectionSource().filter((file) => state.selectedFileIds.has(file.file_id));
-  const options = hidden
+  const options = recycleBin
+    ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"], ["unselect", "Unselect all"]]
+    : hidden
     ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]]
     : [["hide", "Hide"], ["download_json", "Download JSON"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]];
   if (!hidden) options.unshift(
@@ -1681,8 +1683,13 @@ async function runSelectionAction(action, files) {
     showActionToast(`Hiding ${files.length} selected file(s)…`, "working");
     for (const file of files) await hideMedia(file);
   } else if (action === "restore") {
-    if (!window.confirm(`Restore ${files.length} selected file(s) from Hidden?`)) return;
-    for (const file of files) await restoreHiddenMedia(file, { confirmed: true, preserveTab: true });
+    if (state.activeTab === "recycleBin") {
+      if (!window.confirm(`Restore ${files.length} selected file(s) from Recycle bin?`)) return;
+      for (const file of files) await restoreDeletedFile(file);
+    } else {
+      if (!window.confirm(`Restore ${files.length} selected file(s) from Hidden?`)) return;
+      for (const file of files) await restoreHiddenMedia(file, { confirmed: true, preserveTab: true });
+    }
   } else if (action === "delete") {
     showActionToast(`Moving JSON manifests for ${files.length} selected file(s) to Delete…`, "working");
     for (const file of files) await deleteMedia(file, { confirmed: true });
@@ -1738,6 +1745,7 @@ function render(reset = false, preserveCount = false, quiet = false) {
   if (!quiet || !cachedMatches) cachedMatches = filteredFiles();
   const matches = cachedMatches;
   const grid = $("#grid");
+  $("#recycleBinPanel").classList.toggle("hidden", state.activeTab !== "recycleBin");
   const columns = Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(" ").length);
   const measuredCard = grid.querySelector(".card");
   const rowHeight = (measuredCard?.getBoundingClientRect().height || 340) + (Number.parseFloat(getComputedStyle(grid).rowGap) || 0);
@@ -1792,6 +1800,7 @@ function render(reset = false, preserveCount = false, quiet = false) {
       empty.textContent = state.activeTab === "likes"
         ? "No liked files yet. Tap ♡ on a card to save it here."
         : state.activeTab === "hidden" ? "No hidden files yet. Use a card’s ⋮ menu to hide media."
+          : state.activeTab === "recycleBin" ? "Recycle bin is empty."
           : "No saved previews yet. Click Sync latest + history to import the manifests.";
       grid.replaceChildren(empty);
     }
@@ -1820,6 +1829,7 @@ function render(reset = false, preserveCount = false, quiet = false) {
   if (!quiet && !state.working) say(state.activeTab === "likes"
     ? `${matches.length.toLocaleString()} liked files · saved in this browser.`
     : state.activeTab === "hidden" ? `${matches.length.toLocaleString()} hidden files · saved in your Telegram Hidden channel.`
+    : state.activeTab === "recycleBin" ? `${matches.length.toLocaleString()} deleted files · saved in your Telegram Delete channel.`
     : `${matches.length.toLocaleString()} files saved locally · checks for new JSON every 5 minutes while this page stays open.`);
 }
 
@@ -2180,16 +2190,6 @@ $("#openRecycleBin").addEventListener("click", () => {
   closeSettingsMenu();
   loadRecycleBin();
 });
-$("#closeRecycleBin").addEventListener("click", () => $("#recycleBinModal").classList.add("hidden"));
-$("#recycleBinModal").addEventListener("click", (event) => {
-  if (event.target.id === "recycleBinModal") $("#recycleBinModal").classList.add("hidden");
-});
-$("#recycleBinList").addEventListener("click", async (event) => {
-  const button = event.target.closest("[data-recycle-restore]");
-  if (!button) return;
-  const file = $("#recycleBinList")._files?.find((item) => item.file_id === button.dataset.recycleRestore);
-  if (file) await restoreDeletedFile(file);
-});
 $("#settingsToggle").addEventListener("click", () => {
   setSettingsMenuOpen($("#settingsMenu").classList.contains("hidden"));
 });
@@ -2309,12 +2309,15 @@ $("#grid").addEventListener("click", async (event) => {
       toggle.parentElement.querySelector(".media-menu").classList.add("hidden");
       toggle.setAttribute("aria-expanded", "false");
     }
-    const sourceFiles = state.activeTab === "hidden" ? state.hiddenFiles : state.files;
+    const sourceFiles = state.activeTab === "hidden" ? state.hiddenFiles : state.activeTab === "recycleBin" ? state.recycleFiles : state.files;
     const file = sourceFiles.find((item) => item.file_id === mediaAction.dataset.fileId);
     if (!file) return;
     if (mediaAction.dataset.mediaAction === "rename") await renameMedia(file);
     else if (mediaAction.dataset.mediaAction === "hide") await hideMedia(file);
-    else if (mediaAction.dataset.mediaAction === "restore") await restoreHiddenMedia(file);
+    else if (mediaAction.dataset.mediaAction === "restore") {
+      if (state.activeTab === "recycleBin") await restoreDeletedFile(file);
+      else await restoreHiddenMedia(file);
+    }
     else if (mediaAction.dataset.mediaAction === "delete") await deleteMedia(file);
     else if (mediaAction.dataset.mediaAction === "download_json") downloadJsonFiles([file]);
     else {
@@ -2359,7 +2362,8 @@ $("#grid").addEventListener("click", async (event) => {
   const image = event.target.closest("[data-open-file]");
   const id = downloadButton?.dataset.downloadFile || image?.dataset.openFile;
   if (!id) return;
-  const file = (state.activeTab === "hidden" ? state.hiddenFiles : state.files).find((item) => item.file_id === id);
+  const sourceFiles = state.activeTab === "hidden" ? state.hiddenFiles : state.activeTab === "recycleBin" ? state.recycleFiles : state.files;
+  const file = sourceFiles.find((item) => item.file_id === id);
   if (downloadButton) await downloadFullHd(file, downloadButton);
   else await openOriginal(file);
 });
