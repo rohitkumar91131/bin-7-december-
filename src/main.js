@@ -1540,11 +1540,15 @@ function showSelectionMenu(x, y) {
   const menu = $("#selectionContextMenu");
   const count = state.selectedFileIds.size;
   const hidden = state.activeTab === "hidden";
+  const currentFolder = state.folders.find((folder) => folder.id === state.currentFolderId);
   const files = selectionSource().filter((file) => state.selectedFileIds.has(file.file_id));
   const options = hidden
     ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]]
     : [["hide", "Hide"], ["download_json", "Download JSON"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]];
-  if (!hidden) options.unshift(["move_hide", "Move to folder & hide from Home"], ["move", "Move to this folder"]);
+  if (!hidden) options.unshift(
+    ["move_hide", currentFolder ? `Move from ${currentFolder.name} & hide from Home` : "Move to folder & hide from Home"],
+    ["move", currentFolder ? "Move to another folder" : "Move to this folder"],
+  );
   if (count === 1) options.push(["rename", "Rename"], ["replace", "Replace"]);
   options.push(["unselect", "Unselect all"]);
   menu.replaceChildren();
@@ -1602,7 +1606,7 @@ async function runSelectionAction(action, files) {
           if (destination) destinationPeer = await ensureRootChannel(rootFolderFor(destination));
           for (const file of files) {
             state.folderAssignments[file.file_id] = destination;
-            if (action === "move_hide" && destination) state.hiddenFromHome.add(file.file_id);
+            if (action === "move_hide") state.hiddenFromHome.add(file.file_id);
             else state.hiddenFromHome.delete(file.file_id);
           }
           await persistFolderState();
