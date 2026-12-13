@@ -1885,7 +1885,6 @@ function beginSelectionSweep(pointerEvent, seedId = null) {
     const x1 = Math.min(origin.x, moveEvent.clientX), y1 = Math.min(origin.y, moveEvent.clientY);
     const x2 = Math.max(origin.x, moveEvent.clientX), y2 = Math.max(origin.y, moveEvent.clientY);
     box.style.left = `${x1}px`; box.style.top = `${y1}px`; box.style.width = `${Math.max(4, x2 - x1)}px`; box.style.height = `${Math.max(4, y2 - y1)}px`; box.classList.remove("hidden");
-    state.selectedFileIds.clear();
     if (seedId) state.selectedFileIds.add(seedId);
     for (const item of grid.querySelectorAll("[data-card-file-id]")) {
       const rect = item.getBoundingClientRect();
@@ -1936,7 +1935,7 @@ document.addEventListener("touchmove", (event) => {
   const x2 = Math.max(session.x, touch.clientX), y2 = Math.max(session.y, touch.clientY);
   const box = $("#selectionMarquee");
   box.style.left = `${x1}px`; box.style.top = `${y1}px`; box.style.width = `${Math.max(4, x2 - x1)}px`; box.style.height = `${Math.max(4, y2 - y1)}px`;
-  state.selectedFileIds.clear(); state.selectedFileIds.add(session.id);
+  state.selectedFileIds.add(session.id);
   for (const card of $("#grid").querySelectorAll("[data-card-file-id]")) {
     const rect = card.getBoundingClientRect();
     if (rect.left <= x2 && rect.right >= x1 && rect.top <= y2 && rect.bottom >= y1) state.selectedFileIds.add(card.dataset.cardFileId);
