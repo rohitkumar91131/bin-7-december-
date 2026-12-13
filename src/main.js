@@ -1546,7 +1546,7 @@ function showSelectionMenu(x, y) {
     ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]]
     : [["hide", "Hide"], ["download_json", "Download JSON"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]];
   if (!hidden) options.unshift(
-    ["move_hide", currentFolder ? `Move from ${currentFolder.name} & hide from Home` : "Move to folder & hide from Home"],
+    ["move_hide", currentFolder ? `Move from ${currentFolder.name} & hide from ${currentFolder.name}` : "Move to folder & hide from Home"],
     ["move", currentFolder ? "Move to another folder" : "Move to this folder"],
   );
   if (count === 1) options.push(["rename", "Rename"], ["replace", "Replace"]);
@@ -1593,9 +1593,11 @@ async function runSelectionAction(action, files) {
     for (const file of files) await deleteMedia(file, { confirmed: true });
   } else if (action === "like") await setFilesLiked(files);
   else if (action === "move" || action === "move_hide") {
-    const available = state.folders;
+    const fromFolder = state.activeTab === "gallery" && Boolean(state.currentFolderId);
+    const available = state.folders.filter((folder) => !fromFolder || folder.id !== state.currentFolderId);
     const choices = ["Home / no folder", ...available.map((folder) => folderPath(folder.id))];
-    const answer = window.prompt(`Move ${files.length} item(s) to which folder? Enter a number:\n${choices.map((choice, index) => `${index + 1}. ${choice}`).join("\n")}`, state.currentFolderId ? String(available.findIndex((folder) => folder.id === state.currentFolderId) + 2) : "1");
+    const suggestedChoice = fromFolder ? "1" : state.currentFolderId ? String(available.findIndex((folder) => folder.id === state.currentFolderId) + 2) : "1";
+    const answer = window.prompt(`Move ${files.length} item(s) to which folder? Enter a number:\n${choices.map((choice, index) => `${index + 1}. ${choice}`).join("\n")}`, suggestedChoice);
     if (answer !== null) {
       const index = Number(answer) - 1;
       if (!Number.isInteger(index) || index < 0 || index >= choices.length) showActionToast("Choose a valid folder number.", "error");
@@ -1606,7 +1608,7 @@ async function runSelectionAction(action, files) {
           if (destination) destinationPeer = await ensureRootChannel(rootFolderFor(destination));
           for (const file of files) {
             state.folderAssignments[file.file_id] = destination;
-            if (action === "move_hide") state.hiddenFromHome.add(file.file_id);
+            if (action === "move_hide" && !fromFolder) state.hiddenFromHome.add(file.file_id);
             else state.hiddenFromHome.delete(file.file_id);
           }
           await persistFolderState();
