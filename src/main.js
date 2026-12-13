@@ -623,14 +623,23 @@ async function moveLikeToReplacement(oldFileId, newFileId) {
   render(true);
 }
 async function renameMedia(file) {
-  const baseName = file.path.split("/").pop() || file.display_name;
-  const nextName = window.prompt("New file name (keep the same extension):", baseName)?.trim();
-  if (!nextName || nextName === baseName) return;
-  if (/[\\/\0]/.test(nextName) || extension(nextName) !== file.extension) {
-    say("Enter a file name without folders and keep its current extension.");
-    showActionToast("Keep the file extension and enter a name without folders.", "error");
+  const currentFilename = file.path.split("/").pop() || file.display_name;
+  const dotIndex = currentFilename.lastIndexOf(".");
+  const extensionSuffix = dotIndex > 0 ? currentFilename.slice(dotIndex) : "";
+  const currentBaseName = extensionSuffix ? currentFilename.slice(0, -extensionSuffix.length) : currentFilename;
+  const promptLabel = extensionSuffix ? `New name only (${extensionSuffix} stays unchanged):` : "New name only:";
+  const enteredName = window.prompt(promptLabel, currentBaseName)?.trim();
+  if (!enteredName) return;
+  const nextBaseName = extensionSuffix && enteredName.toLowerCase().endsWith(extensionSuffix.toLowerCase())
+    ? enteredName.slice(0, -extensionSuffix.length).trim()
+    : enteredName;
+  if (/[\\/\0]/.test(nextBaseName) || !nextBaseName) {
+    say("Enter a file name only; folders are not allowed here.");
+    showActionToast("Enter a name only; the extension stays unchanged.", "error");
     return;
   }
+  if (nextBaseName === currentBaseName) return;
+  const nextName = `${nextBaseName}${extensionSuffix}`;
   const parentPath = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/") + 1) : "";
   const nextPath = `${parentPath}${nextName}`;
   if (state.files.some((item) => item.path === nextPath && item.file_id !== file.file_id)) {
