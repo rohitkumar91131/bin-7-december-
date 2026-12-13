@@ -681,6 +681,30 @@ async function deleteInBatches(peer, messageIds) {
     await state.client.deleteMessages(peer, messageIds.slice(index, index + 100), { revoke: true });
   }
 }
+function askHidePermission(fileName) {
+  const modal = $("#hideConfirmModal");
+  $("#hideConfirmText").textContent = `Allow moving ${fileName} to the private Telegram Hidden channel? It will disappear from Gallery and be available from Settings → Hidden.`;
+  modal.classList.remove("hidden");
+  return new Promise((resolve) => {
+    const finish = (approved) => {
+      modal.classList.add("hidden");
+      $("#confirmHide").removeEventListener("click", onApprove);
+      $("#cancelHide").removeEventListener("click", onCancel);
+      modal.removeEventListener("click", onBackdrop);
+      document.removeEventListener("keydown", onKeydown);
+      resolve(approved);
+    };
+    const onApprove = () => finish(true);
+    const onCancel = () => finish(false);
+    const onBackdrop = (event) => { if (event.target === modal) onCancel(); };
+    const onKeydown = (event) => { if (event.key === "Escape") onCancel(); };
+    $("#confirmHide").addEventListener("click", onApprove);
+    $("#cancelHide").addEventListener("click", onCancel);
+    modal.addEventListener("click", onBackdrop);
+    document.addEventListener("keydown", onKeydown);
+    $("#cancelHide").focus();
+  });
+}
 async function hideMedia(file) {
   if (state.backupActionInProgress) { showActionToast("Another backup update is in progress.", "error"); return; }
   const batch = latestFileBatch(file);
@@ -689,7 +713,7 @@ async function hideMedia(file) {
   const parts = batch.parts.slice().sort((a, b) => a.part_number - b.part_number);
   const assets = (file.assets || []).filter((asset) => asset.batch_id === parts[0].batch_id && Number(asset.manifest_message_id) === latestManifestId);
   const sourceIds = [...parts.map((part) => Number(part.telegram_message_id)), ...assets.map((asset) => Number(asset.telegram_message_id))];
-  if (!window.confirm(`Move ${file.display_name} to the private Telegram Hidden channel?`)) return;
+  if (!await askHidePermission(file.display_name)) return;
   state.backupActionInProgress = true;
   let copiedIds = [];
   let manifestPosted = false;
@@ -1156,7 +1180,7 @@ function makeCard(file) {
   const menu = document.createElement("div"); menu.className = "media-menu hidden"; menu.setAttribute("role", "menu");
   const actionsForCard = state.activeTab === "hidden"
     ? [["restore", "Restore to gallery"], ["delete", "Delete"]]
-    : [["rename", "Rename"], ["replace", "Replace"], ["hide", "Hide"], ["delete", "Delete"]];
+    : [["rename", "Rename"], ["replace", "Replace"], ["delete", "Delete"]];
   for (const [action, label] of actionsForCard) {
     const option = document.createElement("button"); option.type = "button"; option.dataset.mediaAction = action; option.dataset.fileId = file.file_id; option.setAttribute("role", "menuitem"); option.textContent = label; menu.append(option);
   }
@@ -1164,10 +1188,18 @@ function makeCard(file) {
   media.append(image, date, like, actions); article.append(media);
   const info = document.createElement("div"); info.className = "info";
   const name = document.createElement("div"); name.className = "name"; name.textContent = file.display_name; name.title = file.display_name;
+  const titleRow = document.createElement("div"); titleRow.className = "card-title-row";
+  titleRow.append(name);
+  if (state.activeTab !== "hidden") {
+    const hideButton = document.createElement("button"); hideButton.className = "card-hide"; hideButton.type = "button";
+    hideButton.dataset.mediaAction = "hide"; hideButton.dataset.fileId = file.file_id; hideButton.textContent = "Hide";
+    hideButton.setAttribute("aria-label", `Hide ${file.display_name}`);
+    titleRow.append(hideButton);
+  }
   const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = formatSize(file.original_size);
   const path = document.createElement("div"); path.className = "path"; path.textContent = file.path; path.title = file.path;
   const button = document.createElement("button"); button.className = "open"; button.dataset.downloadFile = file.file_id; button.textContent = "Full HD download";
-  info.append(name, meta, path, button); article.append(info);
+  info.append(titleRow, meta, path, button); article.append(info);
   return article;
 }
 
@@ -1247,12 +1279,9 @@ function render(reset = false, preserveCount = false, quiet = false) {
   $("#sentinel").classList.add("hidden");
   $("#galleryTab").classList.toggle("active", state.activeTab === "gallery");
   $("#likesTab").classList.toggle("active", state.activeTab === "likes");
-  $("#hiddenTab").classList.toggle("active", state.activeTab === "hidden");
   $("#galleryTab").setAttribute("aria-selected", String(state.activeTab === "gallery"));
   $("#likesTab").setAttribute("aria-selected", String(state.activeTab === "likes"));
-  $("#hiddenTab").setAttribute("aria-selected", String(state.activeTab === "hidden"));
   $("#likesCount").textContent = String(state.files.filter((file) => state.likedFileIds.has(file.file_id)).length);
-  $("#hiddenCount").textContent = String(state.hiddenFiles.length);
   $("#settingsHiddenCount").textContent = String(state.hiddenFiles.length);
   if (!quiet && !state.working) say(state.activeTab === "likes"
     ? `${matches.length.toLocaleString()} liked files · saved in this browser.`
@@ -1543,7 +1572,6 @@ $("#refresh").addEventListener("click", () => {
 $("#query").addEventListener("input", () => { persistSearchQuery($("#query").value); render(true); });
 $("#galleryTab").addEventListener("click", () => { state.activeTab = "gallery"; render(true); });
 $("#likesTab").addEventListener("click", () => { state.activeTab = "likes"; render(true); });
-$("#hiddenTab").addEventListener("click", () => { state.activeTab = "hidden"; render(true); });
 $("#openHidden").addEventListener("click", () => {
   closeSettingsMenu();
   state.activeTab = "hidden";
