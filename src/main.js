@@ -22,7 +22,7 @@ const $ = (selector) => document.querySelector(selector);
 const SEARCH_STORAGE_KEY = "bean-gallery-last-search";
 const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
-const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
+const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
 const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false };
   let suppressSelectionClick = false;
@@ -148,15 +148,16 @@ function revealUpdatedFile(fileId) {
 }
 async function refreshPwaControls() {
   const button = $("#backgroundSync");
+  const label = button.querySelector(".settings-action-label");
   if (!("serviceWorker" in navigator)) {
-    button.textContent = "Background sync unsupported";
+    label.textContent = "Background sync unsupported";
     button.disabled = true;
   } else if (!pwaRegistration || !pwaRegistration.periodicSync) {
-    button.textContent = "Background sync unavailable";
+    label.textContent = "Background sync unavailable";
     button.disabled = false;
   } else {
     const tags = await pwaRegistration.periodicSync.getTags();
-    button.textContent = tags.includes(BACKGROUND_SYNC_TAG) ? "Disable background sync" : "Enable 2–3h sync";
+    label.textContent = tags.includes(BACKGROUND_SYNC_TAG) ? "Disable background sync" : "Enable 2–3h sync";
     button.disabled = false;
   }
   const [lastSync, error] = await Promise.all([getMeta("backgroundSyncAt"), getMeta("backgroundSyncError")]);
