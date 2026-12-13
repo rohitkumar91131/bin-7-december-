@@ -21,10 +21,12 @@ const PARSER_VERSION = 7;
 const $ = (selector) => document.querySelector(selector);
 const SEARCH_STORAGE_KEY = "bean-gallery-last-search";
 const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
+const CURRENT_FOLDER_STORAGE_KEY = "bean-gallery-current-folder";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
 const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "" };
+try { state.currentFolderId = localStorage.getItem(CURRENT_FOLDER_STORAGE_KEY) || null; } catch {}
   let suppressSelectionClick = false;
 let pwaRegistration = null;
 let deferredInstallPrompt = null;
@@ -386,6 +388,13 @@ function folderPath(id) {
   while (folder && guard++ < 100) { names.unshift(folder.name); folder = state.folders.find((item) => item.id === folder.parentId); }
   return names.join(" / ");
 }
+function setCurrentFolder(folderId) {
+  state.currentFolderId = folderId || null;
+  try {
+    if (state.currentFolderId) localStorage.setItem(CURRENT_FOLDER_STORAGE_KEY, state.currentFolderId);
+    else localStorage.removeItem(CURRENT_FOLDER_STORAGE_KEY);
+  } catch (error) { console.warn("Could not save the open folder", error); }
+}
 function peerForManifestChat(chatId) {
   if (!chatId || chatId === peerId(state.jsonPeer)) return state.jsonPeer;
   return Object.values(state.rootFolderPeers).find((peer) => peerId(peer) === chatId) || null;
@@ -503,6 +512,7 @@ function renderFolders() {
   $("#newSubfolder").classList.toggle("hidden", !current);
   $("#folderBack").classList.toggle("hidden", !current);
   $("#renameFolder").classList.toggle("hidden", !current);
+  $("#deleteFolderFiles").classList.toggle("hidden", !current);
   $("#deleteFolder").classList.toggle("hidden", !current);
   list.replaceChildren();
   const children = state.folders.filter((folder) => (folder.parentId || null) === (current?.id || null));
@@ -520,7 +530,6 @@ function renderFolders() {
     }
     button.title = folder.name; button.setAttribute("aria-label", "Open folder " + folder.name);
     const label = document.createElement("span"); label.className = "folder-label"; label.textContent = `${folder.name} · ${count} items${nested ? ` · ${nested} folders` : ""}`;
-    label.dataset.shortName = folder.name.trim().split(/\s+/).slice(0, 4).join(" ");
     const arrow = document.createElement("span"); arrow.className = "folder-chevron"; arrow.textContent = "›";
     button.append(iconWrap, label, arrow);
     card.append(button); list.append(card);
@@ -698,6 +707,7 @@ async function loadLocalFiles() {
   ]);
   const folderState = await getMeta("folderState");
   state.folders = Array.isArray(folderState?.folders) ? folderState.folders : [];
+  if (folderState && state.currentFolderId && !state.folders.some((folder) => folder.id === state.currentFolderId)) setCurrentFolder(null);
   state.folderAssignments = folderState?.assignments && typeof folderState.assignments === "object" ? folderState.assignments : {};
   state.hiddenFromHome = new Set(Array.isArray(folderState?.hidden_from_home) ? folderState.hidden_from_home : []);
   state.rootChannelIds = folderState?.root_channel_ids && typeof folderState.root_channel_ids === "object" ? folderState.root_channel_ids : {};
@@ -2191,13 +2201,13 @@ $("#selectionActions").addEventListener("click", (event) => {
 $("#folderList").addEventListener("click", (event) => {
   const button = event.target.closest("[data-folder-id]");
   if (!button) return;
-  state.currentFolderId = button.dataset.folderId;
+  setCurrentFolder(button.dataset.folderId);
   state.selectedFileIds.clear(); updateSelectionUi(); renderFolders(); render(true);
 });
 $("#folderPath").addEventListener("click", (event) => {
   const crumb = event.target.closest("[data-folder-crumb]");
   if (!crumb) return;
-  state.currentFolderId = crumb.dataset.folderCrumb || null;
+  setCurrentFolder(crumb.dataset.folderCrumb || null);
   state.selectedFileIds.clear(); updateSelectionUi(); renderFolders(); render(true);
 });
 $("#manageFolderIcons").addEventListener("click", () => {
@@ -2254,8 +2264,27 @@ $("#newFolder").addEventListener("click", async () => { closeSettingsMenu(); awa
 $("#newSubfolder").addEventListener("click", async () => { await createFolder(state.currentFolderId); });
 $("#folderBack").addEventListener("click", () => {
   const current = state.folders.find((folder) => folder.id === state.currentFolderId);
-  state.currentFolderId = current?.parentId || null;
+  setCurrentFolder(current?.parentId || null);
   renderFolders(); render(true);
+});
+function folderSubtreeIds(folderId) {
+  const ids = new Set([folderId]);
+  let changed = true;
+  while (changed) { changed = false; for (const item of state.folders) if (ids.has(item.parentId) && !ids.has(item.id)) { ids.add(item.id); changed = true; } }
+  return ids;
+}
+async function deleteFilesFromFolder(folderIds) {
+  const files = state.files.filter((file) => folderIds.has(state.folderAssignments[file.file_id]));
+  if (!files.length) { showActionToast("There are no files in this folder."); return; }
+  if (!window.confirm(`Permanently delete all ${files.length} file(s) in this folder and its subfolders from Telegram? This cannot be undone.`)) return;
+  showActionToast(`Deleting ${files.length} file(s)…`, "working");
+  for (const file of files) await deleteMedia(file, { confirmed: true });
+  state.selectedFileIds.clear(); state.selectMode = false; updateSelectionUi();
+  showActionToast(`Deleted ${files.length} file(s) from this folder.`);
+}
+$("#deleteFolderFiles").addEventListener("click", () => {
+  if (!state.currentFolderId) return;
+  deleteFilesFromFolder(folderSubtreeIds(state.currentFolderId)).catch((error) => showActionToast("Could not delete folder files: " + error.message, "error"));
 });
 $("#renameFolder").addEventListener("click", async () => {
   const folder = state.folders.find((item) => item.id === state.currentFolderId);
@@ -2273,18 +2302,39 @@ $("#renameFolder").addEventListener("click", async () => {
 });
 $("#deleteFolder").addEventListener("click", async () => {
   const folder = state.folders.find((item) => item.id === state.currentFolderId);
-  if (!folder || !window.confirm(`Delete “${folder.name}” and its subfolders? Items inside will move to Home.`)) return;
-  const remove = new Set([folder.id]);
-  let changed = true;
-  while (changed) { changed = false; for (const item of state.folders) if (remove.has(item.parentId) && !remove.has(item.id)) { remove.add(item.id); changed = true; } }
+  if (!folder) return;
+  const remove = folderSubtreeIds(folder.id);
   const movingBack = state.files.filter((file) => remove.has(state.folderAssignments[file.file_id]));
+  const destinations = state.folders.filter((item) => !remove.has(item.id));
+  const choices = ["Move files to Home", "Delete all files permanently", ...destinations.map((item) => `Move files to ${folderPath(item.id)}`)];
+  const answer = window.prompt(`Delete “${folder.name}” and its subfolders? Choose what to do with its ${movingBack.length} file(s):\n${choices.map((choice, index) => `${index + 1}. ${choice}`).join("\n")}`, "1");
+  if (answer === null) return;
+  const choiceIndex = Number(answer) - 1;
+  if (!Number.isInteger(choiceIndex) || choiceIndex < 0 || choiceIndex >= choices.length) { showActionToast("Choose a valid option.", "error"); return; }
+  const deleteFiles = choiceIndex === 1;
+  const destination = choiceIndex >= 2 ? destinations[choiceIndex - 2].id : null;
   try {
-    showActionToast("Returning folder JSON manifests to the main JSON channel…", "working");
-    for (const file of movingBack) await relocateFileManifests(file, state.jsonPeer);
+    if (deleteFiles && movingBack.length) {
+      if (!window.confirm(`Permanently delete ${movingBack.length} file(s) from Telegram along with this folder? This cannot be undone.`)) return;
+      showActionToast(`Deleting ${movingBack.length} file(s)…`, "working");
+      for (const file of movingBack) await deleteMedia(file, { confirmed: true });
+    } else if (movingBack.length) {
+      const destinationPeer = destination ? await ensureRootChannel(rootFolderFor(destination)) : state.jsonPeer;
+      showActionToast(destination ? `Moving files to ${folderPath(destination)}…` : "Moving files to Home…", "working");
+      for (const file of movingBack) {
+        const latest = await dbRequest("files", "readonly", "get", file.file_id) || file;
+        const moved = await relocateFileManifests(latest, destinationPeer);
+        if (!moved) throw new Error(`Could not move ${file.display_name}; sync folder channels and try again.`);
+      }
+    }
   } catch (error) { showActionToast("Could not delete this folder: " + error.message, "error"); return; }
-  for (const [fileId, folderId] of Object.entries(state.folderAssignments)) if (remove.has(folderId)) { delete state.folderAssignments[fileId]; state.hiddenFromHome.delete(fileId); }
+  for (const [fileId, folderId] of Object.entries(state.folderAssignments)) if (remove.has(folderId)) {
+    if (!deleteFiles && destination) state.folderAssignments[fileId] = destination;
+    else delete state.folderAssignments[fileId];
+    state.hiddenFromHome.delete(fileId);
+  }
   for (const rootId of remove) { delete state.rootChannelIds[rootId]; delete state.rootFolderPeers[rootId]; }
-  state.folders = state.folders.filter((item) => !remove.has(item.id)); state.currentFolderId = folder.parentId || null;
+  state.folders = state.folders.filter((item) => !remove.has(item.id)); setCurrentFolder(folder.parentId || null);
   await persistFolderState(); render(true);
 });
 document.addEventListener("pointerdown", (event) => {
