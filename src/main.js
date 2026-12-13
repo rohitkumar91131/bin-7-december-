@@ -150,6 +150,8 @@ function showNewItemsSuggestion(previousIds) {
   for (const file of fresh) state.selectedNewItemIds.add(file.file_id);
   updateNewItemsSuggestion();
   openNewItemsModal();
+  const count = fresh.length;
+  showActionToast(`${count.toLocaleString()} new ${count === 1 ? "item" : "items"} found. Choose files and a folder.`);
 }
 function updateNewItemsSuggestion() {
   const count = state.newlyImportedFiles.length;
@@ -1819,7 +1821,9 @@ async function runSelectionAction(action, files, destinationNumber = null) {
           showActionToast("Could not complete the folder move: " + error.message, "error");
           return;
         }
-        showActionToast(destination ? `Moved ${files.length} item(s) to ${folderPath(destination)}${action === "move_hide" ? " and hidden from Home" : ""}.` : `Moved ${files.length} item(s) to Home.`);
+        const movedMessage = destination ? `Moved ${files.length} item(s) to ${folderPath(destination)}${action === "move_hide" ? " and hidden from Home" : ""}.` : `Moved ${files.length} item(s) to Home.`;
+        const remainingMessage = state.newlyImportedFiles.length ? ` ${state.newlyImportedFiles.length} item(s) left to sort.` : "";
+        showActionToast(movedMessage + remainingMessage);
       }
     }
   }
@@ -2515,11 +2519,13 @@ $("#dismissNewItems").addEventListener("click", () => {
   state.sortingNewItems = false;
   updateNewItemsSuggestion();
   $("#newItemsModal").classList.add("hidden");
+  showActionToast("Sorting cancelled. New files remain in Gallery.");
 });
 $("#sortLater").addEventListener("click", () => {
   state.sortingNewItems = true;
   updateNewItemsSuggestion();
   $("#newItemsModal").classList.add("hidden");
+  showActionToast("Sorting paused. You can continue later.");
 });
 $("#cancelNewItems").addEventListener("click", () => {
   state.newlyImportedFiles = [];
@@ -2527,6 +2533,7 @@ $("#cancelNewItems").addEventListener("click", () => {
   state.sortingNewItems = false;
   updateNewItemsSuggestion();
   $("#newItemsModal").classList.add("hidden");
+  showActionToast("Sorting cancelled. New files remain in Gallery.");
 });
 $("#confirmNewItemsMove").addEventListener("click", async () => {
   const number = Number($("#newItemsFolderNumber").value);
