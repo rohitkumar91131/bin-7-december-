@@ -18,6 +18,8 @@
         <button id="galleryTab" class="view-tab active" role="tab" aria-selected="true"><img class="tab-icon" src="/gallery-icon.png" alt="">Gallery</button>
         <button id="likesTab" class="view-tab" role="tab" aria-selected="false"><img class="tab-icon" src="/likes-icon.png" alt="">Likes <span id="likesCount">0</span></button>
       </div>
+      <button id="selectToggle" class="secondary" type="button" aria-pressed="false">Select</button>
+      <span id="selectionCount" class="selection-count hidden" aria-live="polite">0 selected</span>
       <button id="sync" class="icon-action" aria-label="Sync latest and history" title="Sync latest and history"><img id="syncIcon" src="/sync-icon.png" alt="" aria-hidden="true"></button>
     </section>
     <div id="backgroundSyncStatus" class="background-sync-status sub"></div>
@@ -58,6 +60,8 @@
     <div class="clear-confirm-actions"><button id="cancelClear" class="secondary">Cancel</button><button id="confirmClear" class="danger"><img class="clear-index-icon" src="/clear-index-icon.png" alt="">Clear local index</button></div>
   </section></div>
   <input id="replaceFileInput" class="hidden" type="file" aria-label="Choose replacement file">
+  <div id="selectionContextMenu" class="selection-context-menu hidden" role="menu" aria-label="Selected media actions"></div>
+  <div id="selectionMarquee" class="selection-marquee hidden" aria-hidden="true"></div>
   <div id="actionToast" class="action-toast hidden" role="status" aria-live="polite"></div>
   <script type="module" src="/src/main.js"></script>
 </body>

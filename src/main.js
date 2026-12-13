@@ -24,7 +24,8 @@ const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
-const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false };
+const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false };
+let suppressSelectionClick = false;
 let pwaRegistration = null;
 let deferredInstallPrompt = null;
 let virtualWindowKey = "";
@@ -739,12 +740,12 @@ async function hideMedia(file) {
     showActionToast(manifestPosted ? "Hidden copy saved; refresh the gallery." : `Could not move media to Hidden: ${error.message}`, "error");
   } finally { state.backupActionInProgress = false; }
 }
-async function restoreHiddenMedia(file) {
+async function restoreHiddenMedia(file, { confirmed = false, preserveTab = false } = {}) {
   if (state.backupActionInProgress) { showActionToast("Another backup update is in progress.", "error"); return; }
   if (!state.hiddenPeer) { showActionToast("Telegram Hidden channel is unavailable. Reconnect and try again.", "error"); return; }
   const parts = (file.parts || []).slice().sort((a, b) => a.part_number - b.part_number);
   if (!parts.length) { showActionToast("This hidden file has no Telegram parts to restore.", "error"); return; }
-  if (!window.confirm(`Restore ${file.display_name} from Hidden to the gallery?`)) return;
+  if (!confirmed && !window.confirm(`Restore ${file.display_name} from Hidden to the gallery?`)) return;
   state.backupActionInProgress = true;
   let manifestPosted = false;
   try {
@@ -774,7 +775,7 @@ async function restoreHiddenMedia(file) {
     const operation = { operation_id: crypto.randomUUID(), type: "restore", old_file_id: file.file_id, new_file_id: file.file_id, path: file.path, updated_at: Date.now() };
     await postGalleryManifest({ schema: "ubuntu-linked-backup-v1", ...restoredManifest, gallery_operations: [operation] }, "restore", () => { manifestPosted = true; });
     await deleteInBatches(state.hiddenPeer, hiddenMessageIds);
-    state.activeTab = "gallery";
+    if (!preserveTab) state.activeTab = "gallery";
     render(true);
     say(`${file.display_name} restored to the gallery.`);
     showActionToast("Media restored to the gallery.");
@@ -857,7 +858,7 @@ async function renameMedia(file) {
   finally { state.backupActionInProgress = false; }
 }
 
-async function deleteMedia(file) {
+async function deleteMedia(file, { confirmed = false } = {}) {
   if (state.backupActionInProgress) {
     showActionToast("Another backup update is in progress.", "error");
     return;
@@ -878,8 +879,12 @@ async function deleteMedia(file) {
     showActionToast("No Telegram media messages were found for this file.", "error");
     return;
   }
-  if (!window.confirm(`Delete ${file.display_name} and its ${messageIds.length} Telegram media message(s) from the shared backup? This cannot be undone.`)) return;
+  if (!confirmed && !window.confirm(`Delete ${file.display_name} and its ${messageIds.length} Telegram media message(s) from the shared backup? This cannot be undone.`)) return;
   state.backupActionInProgress = true;
+  state.files = state.files.filter((item) => item.file_id !== file.file_id);
+  state.hiddenFiles = state.hiddenFiles.filter((item) => item.file_id !== file.file_id);
+  cachedMatches = null;
+  render(true);
   try {
     showActionToast(`Deleting ${file.display_name}…`, "working");
     await deleteInBatches(file._peer || state.binPeer, messageIds);
@@ -901,6 +906,7 @@ async function deleteMedia(file) {
       showActionToast("Media deleted; sync the JSON chat to publish the deletion.", "error");
     }
   } catch (error) {
+    await loadLocalFiles().catch(() => {});
     say(`Could not delete ${file.display_name}: ${error.message}`);
     showActionToast(`Could not delete media: ${error.message}`, "error");
   } finally { state.backupActionInProgress = false; }
@@ -1153,6 +1159,7 @@ async function showPreview(media, file) {
 
 function makeCard(file) {
   const article = document.createElement("article"); article.className = "card";
+  article.dataset.cardFileId = file.file_id;
   const isVideo = ["mp4", "mov", "mkv", "webm"].includes(file.extension);
   const hasPreview = Boolean(file.assets?.length);
   const image = document.createElement(hasPreview ? (isVideo ? "video" : "img") : "button"); image.className = hasPreview ? "thumb" : "thumb thumb-placeholder"; image.dataset.openFile = file.file_id;
@@ -1197,6 +1204,81 @@ function makeCard(file) {
   return article;
 }
 
+function selectionSource() { return state.activeTab === "hidden" ? state.hiddenFiles : state.files; }
+function updateSelectionUi() {
+  const count = state.selectedFileIds.size;
+  const toggle = $("#selectToggle");
+  $("#grid").classList.toggle("select-mode", state.selectMode);
+  toggle.textContent = state.selectMode ? "Done" : "Select";
+  toggle.setAttribute("aria-pressed", String(state.selectMode));
+  $("#selectionCount").textContent = `${count.toLocaleString()} selected`;
+  $("#selectionCount").classList.toggle("hidden", !state.selectMode && count === 0);
+  for (const [id, card] of state.cards) card.classList.toggle("selected", state.selectedFileIds.has(id));
+}
+function toggleSelected(fileId) {
+  if (state.selectedFileIds.has(fileId)) state.selectedFileIds.delete(fileId);
+  else state.selectedFileIds.add(fileId);
+  updateSelectionUi();
+}
+function closeSelectionMenu() { $("#selectionContextMenu").classList.add("hidden"); }
+function showSelectionMenu(x, y) {
+  const menu = $("#selectionContextMenu");
+  const count = state.selectedFileIds.size;
+  const hidden = state.activeTab === "hidden";
+  const files = selectionSource().filter((file) => state.selectedFileIds.has(file.file_id));
+  const options = hidden
+    ? [["restore", "Restore to gallery"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]]
+    : [["hide", "Hide"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]];
+  if (count === 1) options.push(["rename", "Rename"], ["replace", "Replace"]);
+  menu.replaceChildren();
+  const heading = document.createElement("strong"); heading.textContent = `${count} selected`; menu.append(heading);
+  for (const [action, label] of options) {
+    const button = document.createElement("button"); button.type = "button"; button.dataset.selectionAction = action; button.textContent = label; button.setAttribute("role", "menuitem"); menu.append(button);
+  }
+  menu.classList.remove("hidden");
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(x, innerWidth - rect.width - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, innerHeight - rect.height - 8))}px`;
+  menu._files = files;
+}
+async function setFilesLiked(files) {
+  const allLiked = files.every((file) => state.likedFileIds.has(file.file_id));
+  const liked = !allLiked;
+  const records = await getMeta("likeRecords") || {};
+  const pending = await getMeta("pendingLikeEvents") || [];
+  for (const file of files) {
+    if (liked) state.likedFileIds.add(file.file_id); else state.likedFileIds.delete(file.file_id);
+    const item = { file_id: file.file_id, liked, updated_at: Math.max(Date.now(), Number(records[file.file_id]?.updated_at || 0) + 1) };
+    records[file.file_id] = item; pending.push(item);
+  }
+  await Promise.all([setMeta("likedFileIds", [...state.likedFileIds]), setMeta("likeRecords", records), setMeta("pendingLikeEvents", pending)]);
+  render(true); updateSelectionUi();
+  syncLikes().catch((error) => console.warn("Could not sync bulk likes", error));
+}
+async function runSelectionAction(action, files) {
+  if (!files.length) return;
+  closeSelectionMenu();
+  if (action === "delete" && !window.confirm(`Delete ${files.length} selected file(s) and their Telegram media from the shared backup? This cannot be undone.`)) return;
+  if (action === "hide") {
+    showActionToast(`Hiding ${files.length} selected file(s)…`, "working");
+    for (const file of files) await hideMedia(file);
+  } else if (action === "restore") {
+    if (!window.confirm(`Restore ${files.length} selected file(s) from Hidden?`)) return;
+    for (const file of files) await restoreHiddenMedia(file, { confirmed: true, preserveTab: true });
+  } else if (action === "delete") {
+    showActionToast(`Deleting ${files.length} selected file(s)…`, "working");
+    for (const file of files) await deleteMedia(file, { confirmed: true });
+  } else if (action === "like") await setFilesLiked(files);
+  else if (action === "download") {
+    showActionToast(`Preparing ${files.length} download(s)…`, "working");
+    for (const file of files) await downloadFullHd(file, document.createElement("button"));
+  } else if (files.length === 1 && action === "rename") await renameMedia(files[0]);
+  else if (files.length === 1 && action === "replace") {
+    const input = $("#replaceFileInput"); input.dataset.fileId = files[0].file_id; input.value = ""; input.click();
+  }
+  state.selectedFileIds.clear(); state.selectMode = false; updateSelectionUi(); render(true);
+}
+
 function render(reset = false, preserveCount = false, quiet = false) {
   if (reset) state.rendered = 0;
   if (!quiet || !cachedMatches) cachedMatches = filteredFiles();
@@ -1225,6 +1307,7 @@ function render(reset = false, preserveCount = false, quiet = false) {
     date.textContent = file.uploaded_at ? `Uploaded ${date.dateTime}` : date.dateTime;
     const like = card.querySelector(".like-toggle");
     const liked = state.likedFileIds.has(file.file_id);
+    card.classList.toggle("selected", state.selectedFileIds.has(file.file_id));
     like.setAttribute("aria-pressed", String(liked));
     like.setAttribute("aria-label", liked ? "Remove from likes" : "Add to likes");
     like.textContent = liked ? "♥" : "♡";
@@ -1277,6 +1360,7 @@ function render(reset = false, preserveCount = false, quiet = false) {
   $("#likesTab").setAttribute("aria-selected", String(state.activeTab === "likes"));
   $("#likesCount").textContent = String(state.files.filter((file) => state.likedFileIds.has(file.file_id)).length);
   $("#settingsHiddenCount").textContent = String(state.hiddenFiles.length);
+  updateSelectionUi();
   if (!quiet && !state.working) say(state.activeTab === "likes"
     ? `${matches.length.toLocaleString()} liked files · saved in this browser.`
     : state.activeTab === "hidden" ? `${matches.length.toLocaleString()} hidden files · saved in your Telegram Hidden channel.`
@@ -1565,10 +1649,16 @@ $("#refresh").addEventListener("click", () => {
   loadLocalFiles().catch((error) => say(error.message));
 });
 $("#query").addEventListener("input", () => { persistSearchQuery($("#query").value); render(true); });
-$("#galleryTab").addEventListener("click", () => { state.activeTab = "gallery"; render(true); });
-$("#likesTab").addEventListener("click", () => { state.activeTab = "likes"; render(true); });
+$("#galleryTab").addEventListener("click", () => { state.activeTab = "gallery"; state.selectedFileIds.clear(); updateSelectionUi(); render(true); });
+$("#likesTab").addEventListener("click", () => { state.activeTab = "likes"; state.selectedFileIds.clear(); updateSelectionUi(); render(true); });
+$("#selectToggle").addEventListener("click", () => {
+  state.selectMode = !state.selectMode;
+  if (!state.selectMode) state.selectedFileIds.clear();
+  closeSelectionMenu(); updateSelectionUi();
+});
 $("#openHidden").addEventListener("click", () => {
   closeSettingsMenu();
+  state.selectedFileIds.clear(); updateSelectionUi();
   state.activeTab = "hidden";
   render(true);
 });
@@ -1668,6 +1758,11 @@ $("#logout").addEventListener("click", async () => {
   await refreshPwaControls();
 });
 $("#grid").addEventListener("click", async (event) => {
+  const card = event.target.closest("[data-card-file-id]");
+  if (suppressSelectionClick) { suppressSelectionClick = false; event.preventDefault(); return; }
+  if (state.selectMode && card && !event.target.closest("button,a,input,[data-media-action],[data-media-menu],[data-like-file],[data-download-file]")) {
+    toggleSelected(card.dataset.cardFileId); return;
+  }
   const menuToggle = event.target.closest("[data-media-menu]");
   if (menuToggle) {
     const menu = menuToggle.parentElement.querySelector(".media-menu");
@@ -1738,6 +1833,44 @@ $("#grid").addEventListener("click", async (event) => {
   const file = (state.activeTab === "hidden" ? state.hiddenFiles : state.files).find((item) => item.file_id === id);
   if (downloadButton) await downloadFullHd(file, downloadButton);
   else await openOriginal(file);
+});
+$("#grid").addEventListener("contextmenu", (event) => {
+  const card = event.target.closest("[data-card-file-id]");
+  if (!card) return;
+  event.preventDefault();
+  const id = card.dataset.cardFileId;
+  if (!state.selectedFileIds.has(id)) { state.selectedFileIds.clear(); state.selectedFileIds.add(id); }
+  state.selectMode = true; updateSelectionUi(); showSelectionMenu(event.clientX, event.clientY);
+});
+$("#selectionContextMenu").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-selection-action]");
+  if (button) runSelectionAction(button.dataset.selectionAction, $("#selectionContextMenu")._files || []);
+});
+document.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0 || !state.selectMode || event.target.closest("button,a,input,[data-media-action],[data-media-menu],[data-like-file],[data-download-file]")) return;
+  const grid = $("#grid");
+  if (!grid.contains(event.target)) return;
+  const box = $("#selectionMarquee");
+  const origin = { x: event.clientX, y: event.clientY };
+  let dragging = false;
+  const update = (moveEvent) => {
+    const x1 = Math.min(origin.x, moveEvent.clientX), y1 = Math.min(origin.y, moveEvent.clientY);
+    const x2 = Math.max(origin.x, moveEvent.clientX), y2 = Math.max(origin.y, moveEvent.clientY);
+    if (!dragging && Math.hypot(moveEvent.clientX - origin.x, moveEvent.clientY - origin.y) < 6) return;
+    dragging = true;
+    box.style.left = `${x1}px`; box.style.top = `${y1}px`; box.style.width = `${x2 - x1}px`; box.style.height = `${y2 - y1}px`; box.classList.remove("hidden");
+    state.selectedFileIds.clear();
+    for (const card of grid.querySelectorAll("[data-card-file-id]")) {
+      const rect = card.getBoundingClientRect();
+      if (rect.left <= x2 && rect.right >= x1 && rect.top <= y2 && rect.bottom >= y1) state.selectedFileIds.add(card.dataset.cardFileId);
+    }
+    updateSelectionUi();
+  };
+  const finish = () => { document.removeEventListener("pointermove", update); document.removeEventListener("pointerup", finish); document.removeEventListener("pointercancel", finish); box.classList.add("hidden"); if (dragging) { suppressSelectionClick = true; setTimeout(() => { suppressSelectionClick = false; }, 300); } };
+  document.addEventListener("pointermove", update); document.addEventListener("pointerup", finish, { once: true }); document.addEventListener("pointercancel", finish, { once: true });
+});
+document.addEventListener("click", (event) => {
+  if (!event.target.closest("#selectionContextMenu")) closeSelectionMenu();
 });
 $("#replaceFileInput").addEventListener("change", async (event) => {
   const input = event.currentTarget;
