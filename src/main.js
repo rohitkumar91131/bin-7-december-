@@ -1267,6 +1267,43 @@ $("#showChanges").addEventListener("click", () => {
   showChanges().catch((error) => say(`Could not load change history: ${error.message}`));
 });
 $("#closeChanges").addEventListener("click", () => $("#changesModal").classList.add("hidden"));
+function formatStorageSize(bytes) {
+  if (!Number.isFinite(bytes)) return "Unavailable";
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let size = bytes / 1024, unit = 0;
+  while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit++; }
+  return `${size.toFixed(size >= 100 ? 0 : size >= 10 ? 1 : 2)} ${units[unit]}`;
+}
+async function showStorage() {
+  closeSettingsMenu();
+  const modal = $("#storageModal");
+  modal.classList.remove("hidden");
+  $("#storageUsed").textContent = "Checking…";
+  $("#storageTotal").textContent = "Checking…";
+  $("#storagePercent").textContent = "";
+  $("#storageBar").style.width = "0%";
+  try {
+    if (!navigator.storage?.estimate) throw new Error("Storage details are not supported by this browser.");
+    const { usage, quota } = await navigator.storage.estimate();
+    if (!Number.isFinite(usage) || !Number.isFinite(quota)) throw new Error("Storage details are not available right now.");
+    const percent = quota > 0 ? Math.min(100, usage / quota * 100) : 0;
+    $("#storageUsed").textContent = formatStorageSize(usage);
+    $("#storageTotal").textContent = formatStorageSize(quota);
+    $("#storagePercent").textContent = `${percent.toFixed(1)}% of this website’s browser storage allowance used`;
+    $("#storageBar").style.width = `${percent}%`;
+    $(".storage-track").setAttribute("aria-valuenow", String(Math.round(percent)));
+  } catch (error) {
+    $("#storageUsed").textContent = "Unavailable";
+    $("#storageTotal").textContent = "Unavailable";
+    $("#storageNote").textContent = error.message;
+  }
+}
+$("#showStorage").addEventListener("click", showStorage);
+$("#closeStorage").addEventListener("click", () => $("#storageModal").classList.add("hidden"));
+$("#storageModal").addEventListener("click", (event) => {
+  if (event.target === $("#storageModal")) $("#storageModal").classList.add("hidden");
+});
 window.addEventListener("beforeinstallprompt", (event) => {
   event.preventDefault();
   deferredInstallPrompt = event;
