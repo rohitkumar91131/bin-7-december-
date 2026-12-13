@@ -17,8 +17,9 @@ const ORIGINAL_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
 const DB_NAME = "bin-gallery-local";
 const BACKGROUND_SYNC_TAG = "bean-gallery-telegram-sync";
 const BACKGROUND_SYNC_MIN_INTERVAL = 2.5 * 60 * 60 * 1000;
+const PARSER_VERSION = 4;
 const $ = (selector) => document.querySelector(selector);
-const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, files: [], rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false };
+const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, files: [], rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false };
 let pwaRegistration = null;
 let deferredInstallPrompt = null;
 let virtualWindowKey = "";
@@ -253,7 +254,19 @@ async function saveManifest(manifest, jsonMessage) {
     record.assets = merge(previous?.assets, record.assets, "asset_id");
     await dbRequest("files", "readwrite", "put", record);
   }
-  await dbRequest("processed", "readwrite", "put", { message_id: Number(jsonMessage.id), parser_version: 3, synced_at: Date.now() });
+  const operations = (manifest.gallery_operations || []).filter((operation) =>
+    ["rename", "replace"].includes(operation.type)
+    && typeof operation.old_file_id === "string"
+    && typeof operation.new_file_id === "string"
+    && typeof operation.operation_id === "string")
+    .map((operation) => ({ ...operation, manifest_message_id: Number(jsonMessage.id) }));
+  if (operations.length) {
+    const previousOperations = await getMeta("galleryOperations") || [];
+    const mergedOperations = [...new Map([...previousOperations, ...operations].map((operation) => [operation.operation_id, operation])).values()]
+      .sort((a, b) => Number(a.manifest_message_id || 0) - Number(b.manifest_message_id || 0));
+    await setMeta("galleryOperations", mergedOperations);
+  }
+  await dbRequest("processed", "readwrite", "put", { message_id: Number(jsonMessage.id), parser_version: PARSER_VERSION, synced_at: Date.now() });
   return true;
 }
 
@@ -261,15 +274,15 @@ async function processJsonMessage(message) {
   if (!message || !message.media || !messageName(message).toLowerCase().endsWith(".json")) return false;
   const id = Number(message.id);
   const processed = await dbRequest("processed", "readonly", "get", id);
-  if (processed?.parser_version >= 3) return false;
+  if (processed?.parser_version >= PARSER_VERSION) return false;
   const downloaded = await state.client.downloadMedia(message);
   if (!downloaded) return false;
   const text = await bytesToBlob(downloaded, "application/json").text();
   let manifest;
   try { manifest = JSON.parse(text.replace(/^\uFEFF/, "")); }
-  catch { await dbRequest("processed", "readwrite", "put", { message_id: id, parser_version: 3, skipped: "invalid JSON" }); return false; }
+  catch { await dbRequest("processed", "readwrite", "put", { message_id: id, parser_version: PARSER_VERSION, skipped: "invalid JSON" }); return false; }
   if (manifest?.schema !== "ubuntu-linked-backup-v1") {
-    await dbRequest("processed", "readwrite", "put", { message_id: id, parser_version: 3, skipped: "unsupported schema" });
+    await dbRequest("processed", "readwrite", "put", { message_id: id, parser_version: PARSER_VERSION, skipped: "unsupported schema" });
     return false;
   }
   await saveManifest(manifest, message);
@@ -406,10 +419,15 @@ async function activateTelegram(user) {
 
 async function loadLocalFiles() {
   const previouslyRendered = state.rendered;
-  const [files, likedFileIds] = await Promise.all([
-    dbRequest("files", "readonly", "getAll"), getMeta("likedFileIds"),
+  const [files, likedFileIds, galleryOperations] = await Promise.all([
+    dbRequest("files", "readonly", "getAll"), getMeta("likedFileIds"), getMeta("galleryOperations"),
   ]);
-  state.files = files;
+  const retiredFileIds = new Set();
+  for (const operation of galleryOperations || []) {
+    retiredFileIds.add(operation.old_file_id);
+    retiredFileIds.delete(operation.new_file_id);
+  }
+  state.files = files.filter((file) => !retiredFileIds.has(file.file_id));
   const validLikedIds = [...new Set(likedFileIds || [])];
   state.likedFileIds = new Set(validLikedIds);
   for (const file of state.files) {
@@ -542,6 +560,172 @@ function filteredFiles() {
 }
 function releaseUrls() { for (const url of state.urls) URL.revokeObjectURL(url); state.urls.clear(); }
 function createUrl(blob) { const url = URL.createObjectURL(blob); state.urls.add(url); return url; }
+function latestFileBatch(file) {
+  const batches = new Map();
+  for (const part of file.parts || []) {
+    const batch = batches.get(part.batch_id) || { manifestId: 0, parts: [] };
+    batch.manifestId = Math.max(batch.manifestId, Number(part.manifest_message_id || 0));
+    batch.parts.push(part);
+    batches.set(part.batch_id, batch);
+  }
+  return [...batches.values()].sort((a, b) => b.manifestId - a.manifestId)[0];
+}
+async function postGalleryManifest(manifest, actionLabel, onPosted = () => {}) {
+  const jsonFile = new File([JSON.stringify(manifest)], `bean-gallery-${Date.now()}.json`, { type: "application/json" });
+  const message = await state.client.sendFile(state.jsonPeer, { file: jsonFile, caption: `Bean Gallery ${actionLabel}: ${manifest.parts[0]?.path || "file update"}` });
+  onPosted(message);
+  await saveManifest(manifest, message);
+  await loadLocalFiles();
+}
+async function moveLikeToReplacement(oldFileId, newFileId) {
+  if (!state.likedFileIds.has(oldFileId)) return;
+  state.likedFileIds.delete(oldFileId);
+  state.likedFileIds.add(newFileId);
+  const records = await getMeta("likeRecords") || {};
+  const updatedAt = Date.now();
+  const removed = { file_id: oldFileId, liked: false, updated_at: Math.max(updatedAt, Number(records[oldFileId]?.updated_at || 0) + 1) };
+  const added = { file_id: newFileId, liked: true, updated_at: updatedAt + 1 };
+  records[oldFileId] = removed;
+  records[newFileId] = added;
+  const pending = await getMeta("pendingLikeEvents") || [];
+  pending.push(removed, added);
+  await Promise.all([
+    setMeta("likedFileIds", [...state.likedFileIds]),
+    setMeta("likeRecords", records),
+    setMeta("pendingLikeEvents", pending),
+  ]);
+  render(true);
+}
+async function renameMedia(file) {
+  const baseName = file.path.split("/").pop() || file.display_name;
+  const nextName = window.prompt("New file name (keep the same extension):", baseName)?.trim();
+  if (!nextName || nextName === baseName) return;
+  if (/[\\/\0]/.test(nextName) || extension(nextName) !== file.extension) {
+    say("Enter a file name without folders and keep its current extension.");
+    return;
+  }
+  const parentPath = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/") + 1) : "";
+  const nextPath = `${parentPath}${nextName}`;
+  if (state.files.some((item) => item.path === nextPath && item.file_id !== file.file_id)) {
+    say("A file with that path already exists in the gallery.");
+    return;
+  }
+  const batch = latestFileBatch(file);
+  if (!batch?.parts.length) { say("This file has no stored Telegram parts to rename."); return; }
+  if (state.backupActionInProgress) { say("Another backup update is already in progress."); return; }
+  state.backupActionInProgress = true;
+  try {
+    say(`Updating backup name for ${file.display_name}…`);
+    const nextFileId = await fileId(nextPath, file.original_size, file.mtime_ns);
+    const batchId = crypto.randomUUID();
+    const parts = batch.parts.slice().sort((a, b) => a.part_number - b.part_number).map((part) => ({
+      path: nextPath, original_size: file.original_size, mtime_ns: file.mtime_ns,
+      part_id: part.part_id, part_number: part.part_number, total_parts: part.total_parts,
+      size_bytes: part.size_bytes, sha256: part.sha256, telegram_message_id: part.telegram_message_id,
+    }));
+    const latestManifestId = Math.max(...batch.parts.map((part) => Number(part.manifest_message_id || 0)));
+    const assets = (file.assets || []).filter((asset) => Number(asset.manifest_message_id || 0) === latestManifestId).map((asset) => ({
+      path: nextPath, original_size: file.original_size, mtime_ns: file.mtime_ns,
+      asset_id: asset.asset_id, kind: asset.kind, size_bytes: asset.size_bytes,
+      sha256: asset.sha256, telegram_message_id: asset.telegram_message_id,
+    }));
+    const operation = { operation_id: crypto.randomUUID(), type: "rename", old_file_id: file.file_id, new_file_id: nextFileId, path: nextPath, updated_at: Date.now() };
+    await postGalleryManifest({ schema: "ubuntu-linked-backup-v1", batch_id: batchId, parts, assets, gallery_operations: [operation] }, "rename");
+    await moveLikeToReplacement(file.file_id, nextFileId);
+    say(`Backup renamed to ${nextName}.`);
+  } catch (error) { say(`Rename failed: ${error.message}`); }
+  finally { state.backupActionInProgress = false; }
+}
+async function replaceMedia(file, replacement) {
+  if (!replacement) return;
+  if (extension(replacement.name) !== file.extension) { say(`Choose a replacement .${file.extension} file.`); return; }
+  if (replacement.size > 450 * 1024 * 1024) { say("Replacement files must be 450 MiB or smaller."); return; }
+  if (state.backupActionInProgress) { say("Another backup update is already in progress."); return; }
+  if (!window.confirm(`Replace ${file.display_name} in its existing Telegram message(s)? If the new file needs fewer split messages, unused old parts will be deleted. Older manifests that reference edited messages will show the replacement too.`)) return;
+  state.backupActionInProgress = true;
+  let editedParts = [];
+  let manifestPosted = false;
+  try {
+    say(`Preparing to replace ${file.display_name} in its existing Telegram message(s)…`);
+    const batch = latestFileBatch(file);
+    if (!batch?.parts.length) throw new Error("This file has no stored Telegram parts to replace.");
+    const oldParts = batch.parts.slice().sort((a, b) => a.part_number - b.part_number);
+    if (oldParts.length !== Number(oldParts[0].total_parts)) throw new Error("Some original Telegram parts are missing, so this item cannot be replaced safely.");
+    if (!replacement.size) throw new Error("Choose a non-empty replacement file.");
+    await dbRequest("originals", "readwrite", "delete", file.file_id);
+    const oldContent = await fetchOriginal(file);
+    const oldTotalSize = oldParts.reduce((sum, part) => sum + Number(part.size_bytes || 0), 0);
+    if (oldTotalSize !== oldContent.size) throw new Error("Original part sizes did not match the saved file. No Telegram messages were changed.");
+    const oldMessages = [];
+    for (const part of oldParts) {
+      const result = await state.client.getMessages(state.binPeer, { ids: [Number(part.telegram_message_id)] });
+      const message = Array.from(result)[0];
+      if (!message) throw new Error(`Telegram message ${part.telegram_message_id} was not found.`);
+      oldMessages.push(message);
+    }
+    const previousMtimeNs = BigInt(file.mtime_ns || "0");
+    const requestedMtimeNs = BigInt(Math.trunc(replacement.lastModified || Date.now())) * 1_000_000n;
+    const mtimeNs = (requestedMtimeNs > previousMtimeNs ? requestedMtimeNs : previousMtimeNs + 1n).toString();
+    const nextFileId = await fileId(file.path, replacement.size, mtimeNs);
+    const batchId = crypto.randomUUID();
+    const operation = { operation_id: crypto.randomUUID(), type: "replace", old_file_id: file.file_id, new_file_id: nextFileId, path: file.path, updated_at: Date.now() };
+    const replacementParts = [];
+    const partCount = Math.min(oldParts.length, replacement.size);
+    let previousOffset = 0;
+    for (let index = 0; index < partCount; index++) {
+      const start = Math.floor(replacement.size * index / partCount);
+      const end = Math.floor(replacement.size * (index + 1) / partCount);
+      const sourcePart = replacement.slice(start, end, replacement.type || mimeFor(file.extension));
+      const originalMessage = oldMessages[index];
+      const oldSize = Number(oldParts[index].size_bytes || 0);
+      const oldPartBlob = oldContent.slice(previousOffset, previousOffset + oldSize, originalMessage.file?.mimeType || "application/octet-stream");
+      previousOffset += oldSize;
+      const originalName = originalMessage.file?.name || file.display_name;
+      const nextPartFile = new File([sourcePart], originalName, { type: sourcePart.type, lastModified: replacement.lastModified });
+      const rollbackFile = new File([oldPartBlob], originalName, { type: oldPartBlob.type, lastModified: originalMessage.date instanceof Date ? originalMessage.date.getTime() : Date.now() });
+      const part = { path: file.path, original_size: replacement.size, mtime_ns: mtimeNs, part_id: crypto.randomUUID(), part_number: index + 1, total_parts: partCount, size_bytes: sourcePart.size, sha256: await digest(sourcePart), telegram_message_id: Number(oldParts[index].telegram_message_id) };
+      replacementParts.push({ part, nextPartFile, rollbackFile, originalMessage });
+    }
+    editedParts = [];
+    for (const item of replacementParts) {
+      say(`Replacing Telegram message ${editedParts.length + 1} of ${replacementParts.length}…`);
+      const editedMessage = await state.client.editMessage(state.binPeer, {
+        message: Number(item.part.telegram_message_id), file: item.nextPartFile, forceDocument: true,
+        text: item.originalMessage.message || "", formattingEntities: item.originalMessage.entities || [],
+      });
+      editedParts.push(item);
+      if (Number(editedMessage.id) !== Number(item.part.telegram_message_id)) throw new Error("Telegram did not keep the original message ID.");
+    }
+    const manifest = {
+      schema: "ubuntu-linked-backup-v1", batch_id: batchId,
+      parts: replacementParts.map((item) => item.part),
+      assets: [], gallery_operations: [operation],
+    };
+    await postGalleryManifest(manifest, "replace", () => { manifestPosted = true; });
+    const usedMessageIds = new Set(replacementParts.map((item) => Number(item.part.telegram_message_id)));
+    const unusedPartIds = oldParts.map((part) => Number(part.telegram_message_id)).filter((id) => !usedMessageIds.has(id));
+    if (unusedPartIds.length) await state.client.deleteMessages(state.binPeer, unusedPartIds, { revoke: true });
+    for (const asset of file.assets || []) await dbRequest("thumbs", "readwrite", "delete", asset.asset_id);
+    await moveLikeToReplacement(file.file_id, nextFileId);
+    say(`Backup replaced for ${file.display_name}.`);
+  } catch (error) {
+    if (editedParts.length && !manifestPosted) {
+      const rollbackFailures = [];
+      for (const item of editedParts.slice().reverse()) {
+        try {
+          await state.client.editMessage(state.binPeer, {
+            message: Number(item.part.telegram_message_id), file: item.rollbackFile, forceDocument: true,
+            text: item.originalMessage.message || "", formattingEntities: item.originalMessage.entities || [],
+          });
+        } catch (rollbackError) { rollbackFailures.push(rollbackError.message); }
+      }
+      say(rollbackFailures.length
+        ? `Replace failed and some Telegram messages could not be restored: ${rollbackFailures.join("; ")}`
+        : `Replace failed; the original Telegram media was restored. ${error.message}`);
+    } else if (manifestPosted) say(`Telegram media was replaced and the manifest was posted, but a follow-up cleanup or local refresh failed: ${error.message}`);
+    else say(`Replace failed: ${error.message}`);
+  } finally { state.backupActionInProgress = false; }
+}
 function setModalUrl(blob) {
   if (state.modalUrl) URL.revokeObjectURL(state.modalUrl);
   state.modalUrl = URL.createObjectURL(blob);
@@ -600,10 +784,10 @@ async function showPdfViewer(blob) {
   const pages = $("#pdfPages");
   viewer.classList.remove("hidden");
   const loadingTask = pdfjsLib.getDocument({ data: await blob.arrayBuffer() });
-  const document = await loadingTask.promise;
-  if (generation !== state.pdfGeneration) { await document.destroy(); return 0; }
-  state.pdfDocument = document;
-  for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
+  const pdfDocument = await loadingTask.promise;
+  if (generation !== state.pdfGeneration) { await pdfDocument.destroy(); return 0; }
+  state.pdfDocument = pdfDocument;
+  for (let pageNumber = 1; pageNumber <= pdfDocument.numPages; pageNumber++) {
     const pageBox = document.createElement("div");
     pageBox.className = "pdf-page";
     pageBox.dataset.pageNumber = String(pageNumber);
@@ -622,7 +806,7 @@ async function showPdfViewer(blob) {
     }
   }, { root: viewer, rootMargin: "900px 0px" });
   for (const pageBox of pages.children) state.pdfObserver.observe(pageBox);
-  return document.numPages;
+  return pdfDocument.numPages;
 }
 
 async function fetchTelegramMedia(chat, messageId, progressCallback) {
@@ -689,11 +873,12 @@ async function showPreview(media, file) {
 function makeCard(file) {
   const article = document.createElement("article"); article.className = "card";
   const isVideo = ["mp4", "mov", "mkv", "webm"].includes(file.extension);
-  const image = document.createElement(isVideo ? "video" : "img"); image.className = "thumb"; image.dataset.openFile = file.file_id;
-  if (isVideo) { image.muted = true; image.loop = true; image.autoplay = true; image.playsInline = true; image.preload = "none"; image.poster = "/waiting.gif"; image.setAttribute("aria-label", "Video preview"); }
-  else { image.loading = "lazy"; image.alt = "Thumbnail"; image.src = "/waiting.gif"; }
-  image.onerror = () => { image.removeAttribute("src"); image.classList.add("thumb-missing"); };
-  if (!file.assets?.length) image.classList.add("thumb-missing");
+  const hasPreview = Boolean(file.assets?.length);
+  const image = document.createElement(hasPreview ? (isVideo ? "video" : "img") : "button"); image.className = hasPreview ? "thumb" : "thumb thumb-placeholder"; image.dataset.openFile = file.file_id;
+  if (hasPreview && isVideo) { image.muted = true; image.loop = true; image.autoplay = true; image.playsInline = true; image.preload = "none"; image.poster = "/waiting.gif"; image.setAttribute("aria-label", "Video preview"); }
+  else if (hasPreview) { image.loading = "lazy"; image.alt = "Thumbnail"; image.src = "/waiting.gif"; }
+  else { image.type = "button"; image.textContent = `Open ${file.extension.toUpperCase() || "FILE"}`; image.setAttribute("aria-label", `Open ${file.display_name}`); }
+  if (image instanceof HTMLImageElement) image.onerror = () => { image.removeAttribute("src"); image.classList.add("thumb-missing"); };
   const media = document.createElement("div"); media.className = "media";
   const date = document.createElement("time"); date.className = "date";
   date.dateTime = uploadedDate(file.uploaded_at, file.file_date);
@@ -702,7 +887,15 @@ function makeCard(file) {
   like.setAttribute("aria-pressed", String(state.likedFileIds.has(file.file_id)));
   like.setAttribute("aria-label", state.likedFileIds.has(file.file_id) ? "Remove from likes" : "Add to likes");
   like.textContent = state.likedFileIds.has(file.file_id) ? "♥" : "♡";
-  media.append(image, date, like); article.append(media);
+  const actions = document.createElement("div"); actions.className = "media-actions";
+  const menuToggle = document.createElement("button"); menuToggle.className = "media-menu-toggle"; menuToggle.dataset.mediaMenu = file.file_id;
+  menuToggle.type = "button"; menuToggle.textContent = "⋮"; menuToggle.setAttribute("aria-label", `Actions for ${file.display_name}`); menuToggle.setAttribute("aria-expanded", "false");
+  const menu = document.createElement("div"); menu.className = "media-menu hidden"; menu.setAttribute("role", "menu");
+  for (const [action, label] of [["rename", "Rename"], ["replace", "Replace"]]) {
+    const option = document.createElement("button"); option.type = "button"; option.dataset.mediaAction = action; option.dataset.fileId = file.file_id; option.setAttribute("role", "menuitem"); option.textContent = label; menu.append(option);
+  }
+  actions.append(menuToggle, menu);
+  media.append(image, date, like, actions); article.append(media);
   const info = document.createElement("div"); info.className = "info";
   const name = document.createElement("div"); name.className = "name"; name.textContent = file.display_name; name.title = file.display_name;
   const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = formatSize(file.original_size);
@@ -1082,6 +1275,12 @@ document.addEventListener("click", (event) => {
   if (!event.target.closest("#accountActions")) {
     closeSettingsMenu();
   }
+  if (!event.target.closest(".media-actions")) {
+    for (const toggle of $("#grid").querySelectorAll("[data-media-menu]")) {
+      toggle.parentElement.querySelector(".media-menu").classList.add("hidden");
+      toggle.setAttribute("aria-expanded", "false");
+    }
+  }
 });
 const scrollObserver = new IntersectionObserver((entries) => {
   if (entries.some((entry) => entry.isIntersecting) && !state.working && !$("#sentinel").classList.contains("hidden")) render(false);
@@ -1099,7 +1298,7 @@ $("#clear").addEventListener("click", async () => {
   if (pwaRegistration?.periodicSync) await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG).catch(() => {});
   releaseUrls(); state.cards.clear();
   await Promise.all(["files", "thumbs", "originals", "processed"].map((name) => dbRequest(name, "readwrite", "clear")));
-  await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "changeLog", "likedFileIds", "likeRecords", "pendingLikeEvents", "likesCursor"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
+  await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "changeLog", "likedFileIds", "likeRecords", "pendingLikeEvents", "likesCursor", "galleryOperations"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
   closeSettingsMenu();
   await loadLocalFiles();
   await refreshPwaControls();
@@ -1115,6 +1314,35 @@ $("#logout").addEventListener("click", async () => {
   await refreshPwaControls();
 });
 $("#grid").addEventListener("click", async (event) => {
+  const menuToggle = event.target.closest("[data-media-menu]");
+  if (menuToggle) {
+    const menu = menuToggle.parentElement.querySelector(".media-menu");
+    const open = menu.classList.contains("hidden");
+    for (const toggle of $("#grid").querySelectorAll("[data-media-menu]")) {
+      toggle.parentElement.querySelector(".media-menu").classList.add("hidden");
+      toggle.setAttribute("aria-expanded", "false");
+    }
+    menu.classList.toggle("hidden", !open);
+    menuToggle.setAttribute("aria-expanded", String(open));
+    return;
+  }
+  const mediaAction = event.target.closest("[data-media-action]");
+  if (mediaAction) {
+    for (const toggle of $("#grid").querySelectorAll("[data-media-menu]")) {
+      toggle.parentElement.querySelector(".media-menu").classList.add("hidden");
+      toggle.setAttribute("aria-expanded", "false");
+    }
+    const file = state.files.find((item) => item.file_id === mediaAction.dataset.fileId);
+    if (!file) return;
+    if (mediaAction.dataset.mediaAction === "rename") await renameMedia(file);
+    else {
+      const input = $("#replaceFileInput");
+      input.dataset.fileId = file.file_id;
+      input.value = "";
+      input.click();
+    }
+    return;
+  }
   const likeButton = event.target.closest("[data-like-file]");
   if (likeButton) {
     const fileId = likeButton.dataset.likeFile;
@@ -1152,6 +1380,13 @@ $("#grid").addEventListener("click", async (event) => {
   const file = state.files.find((item) => item.file_id === id);
   if (downloadButton) await downloadFullHd(file, downloadButton);
   else await openOriginal(file);
+});
+$("#replaceFileInput").addEventListener("change", async (event) => {
+  const input = event.currentTarget;
+  const file = state.files.find((item) => item.file_id === input.dataset.fileId);
+  const replacement = input.files?.[0];
+  if (file && replacement) await replaceMedia(file, replacement);
+  input.value = "";
 });
 $("#closeModal").addEventListener("click", () => { $("#modal").classList.add("hidden"); $("#fullImage").src = ""; $("#fullVideo").pause(); $("#fullVideo").src = ""; $("#fullPdf").classList.add("hidden"); resetPdfViewer(); if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
 $("#modal").addEventListener("click", (event) => { if (event.target.id === "modal") $("#closeModal").click(); });
