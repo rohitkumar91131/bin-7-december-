@@ -513,7 +513,8 @@ function renderFolders() {
     const count = Object.values(state.folderAssignments).filter((id) => id === folder.id).length;
     const icon = document.createElement("img"); icon.src = folder.iconData || "/folder-icon.png"; icon.alt = "";
     button.title = folder.name; button.setAttribute("aria-label", "Open folder " + folder.name);
-    const label = document.createElement("span"); label.textContent = `${folder.name} · ${count} items${nested ? ` · ${nested} folders` : ""}`;
+    const label = document.createElement("span"); label.className = "folder-label"; label.textContent = `${folder.name} · ${count} items${nested ? ` · ${nested} folders` : ""}`;
+    label.dataset.shortName = folder.name.trim().split(/\s+/).slice(0, 4).join(" ");
     const arrow = document.createElement("span"); arrow.className = "folder-chevron"; arrow.textContent = "›";
     button.append(icon, label, arrow);
     card.append(button); list.append(card);
