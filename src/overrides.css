@@ -13,6 +13,7 @@ header{position:relative;z-index:6;top:auto}#toolbar{top:0}
 .storage-menu-summary{display:flex;align-items:center;gap:9px;min-height:42px;padding:8px 13px;border:1px solid var(--line);border-radius:10px;background:#14171e;color:#d8d2ff;font-weight:700;font-size:14px}.storage-icon{width:28px;height:28px;object-fit:contain;flex:none}
 .hidden-folder-icon{width:25px;height:25px;object-fit:contain;vertical-align:middle;margin-right:5px}#openHidden{display:flex;align-items:center;gap:5px}#openHidden .hidden-folder-icon{flex:none}
 #showChanges{display:flex;align-items:center;gap:7px}#showChanges .changes-icon{width:25px;height:25px;object-fit:contain;flex:none}
+.clear-index-icon{width:25px;height:25px;object-fit:contain;flex:none}#clear,#confirmClear{display:flex;align-items:center;gap:8px}
 .clear-confirm-box{width:min(440px,100%)}.clear-confirm-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}.clear-confirm-actions button{min-width:110px}
 .icon-action{display:grid;place-items:center;width:64px;height:44px;padding:0}.icon-action img{width:60px;height:38px;object-fit:contain;border-radius:8px}.icon-action:disabled{opacity:1}
 .virtual-spacer{grid-column:1/-1;pointer-events:none}
