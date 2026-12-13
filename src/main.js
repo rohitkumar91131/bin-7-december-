@@ -52,7 +52,8 @@ const thumbObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     if (!entry.isIntersecting) continue;
     thumbObserver.unobserve(entry.target);
-    const file = state.files.find((item) => item.file_id === entry.target.dataset.openFile);
+    const file = state.files.find((item) => item.file_id === entry.target.dataset.openFile)
+      || state.hiddenFiles.find((item) => item.file_id === entry.target.dataset.openFile);
     if (file) showPreview(entry.target, file);
   }
 }, { rootMargin: "250px 0px" });
@@ -503,7 +504,7 @@ async function loadLocalFiles() {
       hiddenById.delete(operation.old_file_id);
     }
   }
-  state.hiddenFiles = [...hiddenById.values()].map((file) => ({ ...file, _peer: state.binPeer }));
+  state.hiddenFiles = [...hiddenById.values()].map((file) => ({ ...file, _peer: file.hidden_storage === "json" || file.hidden_message_id ? state.binPeer : state.hiddenPeer }));
   const currentFiles = files.filter((file) => !retiredFileIds.has(file.file_id));
   state.backedUpFiles = [...currentFiles, ...state.hiddenFiles];
   state.files = currentFiles.filter((file) => !APP_UI_ASSET_NAMES.has((file.display_name || file.path.split("/").pop() || "").toLowerCase()));
@@ -684,6 +685,16 @@ async function deleteInBatches(peer, messageIds) {
     await state.client.deleteMessages(peer, messageIds.slice(index, index + 100), { revoke: true });
   }
 }
+async function forwardInBatches(toPeer, fromPeer, messageIds) {
+  const forwarded = [];
+  for (let index = 0; index < messageIds.length; index += 100) {
+    const messages = await state.client.forwardMessages(toPeer, {
+      messages: messageIds.slice(index, index + 100), fromPeer, dropAuthor: true,
+    });
+    forwarded.push(...messages);
+  }
+  return forwarded;
+}
 async function hideMedia(file) {
   if (state.backupActionInProgress) { showActionToast("Another backup update is in progress.", "error"); return; }
   const signature = fileSignature(file);
@@ -709,7 +720,7 @@ async function hideMedia(file) {
     const hiddenFile = {
       file_id: file.file_id, path: file.path, display_name: file.display_name, original_size: file.original_size,
       mtime_ns: file.mtime_ns, file_date: file.file_date, extension: file.extension, uploaded_at: file.uploaded_at,
-      parts, assets,
+      parts, assets, hidden_storage: "json",
     };
     const hiddenJson = new File([JSON.stringify({ schema: "bean-gallery-hidden-media-v1", hidden_file: hiddenFile }, null, 2)], `hidden-${file.file_id.slice(0, 12)}.json`, { type: "application/json" });
     const hiddenMessage = await state.client.sendFile(hiddenPeer, { file: hiddenJson, caption: `Hidden media record: ${file.path}` });
@@ -738,17 +749,38 @@ async function restoreHiddenMedia(file) {
   let manifestPosted = false;
   try {
     showActionToast(`Restoring ${file.display_name}…`, "working");
-    if (!Number.isSafeInteger(Number(file.hidden_message_id))) throw new Error("This hidden record has no Telegram message ID to remove.");
+    let hiddenMessageIds = [];
+    let restoredManifest = { batch_id: crypto.randomUUID(), parts: [], assets: [] };
+    if (file.hidden_storage === "json" || file.hidden_message_id) {
+      if (!Number.isSafeInteger(Number(file.hidden_message_id))) throw new Error("This hidden JSON record has no Telegram message ID to remove.");
+      hiddenMessageIds = [Number(file.hidden_message_id)];
+    } else {
+      const assets = file.assets || [];
+      hiddenMessageIds = [...parts.map((part) => Number(part.telegram_message_id)), ...assets.map((asset) => Number(asset.telegram_message_id))];
+      const forwarded = await forwardInBatches(state.binPeer, state.hiddenPeer, hiddenMessageIds);
+      if (forwarded.length !== hiddenMessageIds.length || forwarded.some((message) => !message?.id)) throw new Error("Telegram did not restore every legacy hidden media part.");
+      const movedId = new Map(hiddenMessageIds.map((id, index) => [id, Number(forwarded[index].id)]));
+      const batchId = crypto.randomUUID();
+      restoredManifest = {
+        batch_id: batchId,
+        parts: parts.map((part) => ({ path: file.path, original_size: file.original_size, mtime_ns: file.mtime_ns,
+          part_id: part.part_id, part_number: part.part_number, total_parts: part.total_parts,
+          size_bytes: part.size_bytes, sha256: part.sha256, telegram_message_id: movedId.get(Number(part.telegram_message_id)) })),
+        assets: assets.map((asset) => ({ path: file.path, original_size: file.original_size, mtime_ns: file.mtime_ns,
+          asset_id: asset.asset_id, kind: asset.kind, size_bytes: asset.size_bytes,
+          sha256: asset.sha256, telegram_message_id: movedId.get(Number(asset.telegram_message_id)) })),
+      };
+    }
     const operation = { operation_id: crypto.randomUUID(), type: "restore", old_file_id: file.file_id, new_file_id: file.file_id, path: file.path, updated_at: Date.now() };
-    await postGalleryManifest({ schema: "ubuntu-linked-backup-v1", batch_id: crypto.randomUUID(), parts: [], assets: [], gallery_operations: [operation] }, "restore", () => { manifestPosted = true; });
-    await deleteInBatches(state.hiddenPeer, [Number(file.hidden_message_id)]);
+    await postGalleryManifest({ schema: "ubuntu-linked-backup-v1", ...restoredManifest, gallery_operations: [operation] }, "restore", () => { manifestPosted = true; });
+    await deleteInBatches(state.hiddenPeer, hiddenMessageIds);
     state.activeTab = "gallery";
     render(true);
     say(`${file.display_name} restored to the gallery.`);
     showActionToast("Media restored to the gallery.");
   } catch (error) {
-    say(manifestPosted ? `Restore manifest posted, but the local gallery did not refresh: ${error.message}` : `Could not restore ${file.display_name}: ${error.message}`);
-    showActionToast(manifestPosted ? "Unhidden, but its JSON record could not be removed from Telegram Hidden." : `Could not restore media: ${error.message}`, "error");
+    say(manifestPosted ? `Restore manifest posted, but Hidden cleanup failed: ${error.message}` : `Could not restore ${file.display_name}: ${error.message}`);
+    showActionToast(manifestPosted ? "Unhidden, but cleanup in Telegram Hidden failed." : `Could not restore media: ${error.message}`, "error");
   } finally { state.backupActionInProgress = false; }
 }
 async function moveLikeToReplacement(oldFileId, newFileId) {
