@@ -63,7 +63,8 @@ const thumbObserver = new IntersectionObserver((entries) => {
     if (!entry.isIntersecting) continue;
     thumbObserver.unobserve(entry.target);
     const file = state.files.find((item) => item.file_id === entry.target.dataset.openFile)
-      || state.hiddenFiles.find((item) => item.file_id === entry.target.dataset.openFile);
+      || state.hiddenFiles.find((item) => item.file_id === entry.target.dataset.openFile)
+      || state.recycleFiles.find((item) => item.file_id === entry.target.dataset.openFile);
     if (file) showPreview(entry.target, file);
   }
 }, { rootMargin: matchMedia("(max-width: 760px)").matches ? "48px 0px" : "250px 0px" });
