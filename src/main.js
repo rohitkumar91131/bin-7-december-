@@ -409,6 +409,8 @@ function folderPath(id) {
 }
 function setCurrentFolder(folderId) {
   state.currentFolderId = folderId || null;
+  cachedMatches = null;
+  virtualWindowKey = "";
   try {
     if (state.currentFolderId) localStorage.setItem(CURRENT_FOLDER_STORAGE_KEY, state.currentFolderId);
     else localStorage.removeItem(CURRENT_FOLDER_STORAGE_KEY);
@@ -1653,7 +1655,7 @@ function render(reset = false, preserveCount = false, quiet = false) {
   const visibleRows = Math.ceil(window.innerHeight / rowHeight) + overscanRows * 2;
   const start = Math.min(matches.length, firstVisibleRow * columns);
   const end = Math.min(matches.length, start + visibleRows * columns);
-  const windowKey = `${state.activeTab}:${$("#query").value}:${start}:${end}:${matches.length}`;
+  const windowKey = `${state.activeTab}:${state.currentFolderId || "home"}:${$("#query").value}:${start}:${end}:${matches.length}`;
   if (quiet && virtualWindowKey === windowKey) return;
   virtualWindowKey = windowKey;
   const desired = matches.slice(start, end).map((file) => {
