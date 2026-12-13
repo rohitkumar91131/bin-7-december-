@@ -493,14 +493,20 @@ function renderFolders() {
   list.replaceChildren();
   const children = state.folders.filter((folder) => (folder.parentId || null) === (current?.id || null));
   for (const folder of children) {
+    const card = document.createElement("div"); card.className = "folder-card";
     const button = document.createElement("button"); button.type = "button"; button.className = "folder-item"; button.dataset.folderId = folder.id;
     const nested = state.folders.filter((child) => child.parentId === folder.id).length;
     const count = Object.values(state.folderAssignments).filter((id) => id === folder.id).length;
-    const icon = document.createElement("img"); icon.src = "/folder-icon.png"; icon.alt = "";
+    const icon = document.createElement("img"); icon.src = folder.iconData || "/folder-icon.png"; icon.alt = "";
+    button.title = folder.name; button.setAttribute("aria-label", "Open folder " + folder.name);
     const label = document.createElement("span"); label.textContent = `${folder.name} · ${count} items${nested ? ` · ${nested} folders` : ""}`;
     const arrow = document.createElement("span"); arrow.className = "folder-chevron"; arrow.textContent = "›";
     button.append(icon, label, arrow);
-    list.append(button);
+    const actions = document.createElement("div"); actions.className = "folder-icon-actions";
+    const change = document.createElement("button"); change.type = "button"; change.className = "folder-icon-edit"; change.dataset.folderIcon = folder.id; change.textContent = folder.iconData ? "Change icon" : "Set icon";
+    actions.append(change);
+    if (folder.iconData) { const reset = document.createElement("button"); reset.type = "button"; reset.className = "folder-icon-reset"; reset.dataset.folderIconReset = folder.id; reset.textContent = "Reset"; actions.append(reset); }
+    card.append(button, actions); list.append(card);
   }
   if (!children.length) { const empty = document.createElement("span"); empty.className = "sub"; empty.textContent = current ? "No subfolders yet." : "Create a folder to organize files."; list.append(empty); }
 }
@@ -2131,12 +2137,44 @@ $("#selectionActions").addEventListener("click", (event) => {
   showSelectionMenu(rect.left, rect.bottom + 6);
 });
 $("#folderList").addEventListener("click", (event) => {
+  const changeIcon = event.target.closest("[data-folder-icon]");
+  if (changeIcon) {
+    const input = $("#folderIconInput"); input.dataset.folderId = changeIcon.dataset.folderIcon; input.value = ""; input.click(); return;
+  }
+  const resetIcon = event.target.closest("[data-folder-icon-reset]");
+  if (resetIcon) {
+    const folder = state.folders.find((item) => item.id === resetIcon.dataset.folderIconReset);
+    if (!folder) return;
+    delete folder.iconData;
+    persistFolderState().then(() => showActionToast("Folder icon reset.")).catch((error) => showActionToast("Could not save folder icon: " + error.message, "error"));
+    return;
+  }
   const button = event.target.closest("[data-folder-id]");
   if (!button) return;
   state.currentFolderId = button.dataset.folderId;
   state.selectedFileIds.clear(); updateSelectionUi(); renderFolders(); render(true);
 });
+$("#folderIconInput").addEventListener("change", async (event) => {
+  const input = event.currentTarget, imageFile = input.files?.[0], folderId = input.dataset.folderId;
+  input.value = "";
+  if (!imageFile || !folderId) return;
+  if (!imageFile.type.startsWith("image/")) { showActionToast("Choose an image file.", "error"); return; }
+  try {
+    const bitmap = await createImageBitmap(imageFile);
+    const scale = Math.min(1, 128 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale)); canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d");
+    context.clearRect(0, 0, canvas.width, canvas.height); context.drawImage(bitmap, 0, 0, canvas.width, canvas.height); bitmap.close();
+    const folder = state.folders.find((item) => item.id === folderId);
+    if (!folder) return;
+    folder.iconData = canvas.toDataURL("image/png");
+    await persistFolderState();
+    showActionToast("Custom folder icon saved and synced.");
+  } catch (error) { showActionToast("Could not use this image: " + error.message, "error"); }
+});
 $("#newFolder").addEventListener("click", async () => {
+  closeSettingsMenu();
   const name = window.prompt("Folder name:");
   if (!name?.trim()) return;
   if (state.folders.some((folder) => folder.parentId === (state.currentFolderId || null) && folder.name.toLowerCase() === name.trim().toLowerCase())) { showActionToast("A folder with that name already exists here.", "error"); return; }
