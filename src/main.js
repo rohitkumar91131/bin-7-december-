@@ -519,6 +519,15 @@ async function ensureDeleteChannel() {
   await setMeta("deleteChatId", id);
   return peer;
 }
+async function recycleFilesFromRecords(records, peer) {
+  const files = [];
+  for (const record of records.values()) {
+    if (!record.parts.size) continue;
+    files.push({ ...record, file_id: await fileId(record.path, record.original_size, record.mtime_ns), parts: [...record.parts.values()], assets: [...record.assets.values()], _peer: state.binPeer || peer });
+  }
+  files.sort((a, b) => b.latest_message_id - a.latest_message_id);
+  return files;
+}
 async function loadRecycleBin() {
   state.activeTab = "recycleBin";
   state.recycleFiles = [];
@@ -551,9 +560,10 @@ async function loadRecycleBin() {
             const key = `${path}\u0000${originalSize}\u0000${mtimeNs}`;
             const record = records.get(key) || {
               path, display_name: path.split("/").pop() || path, original_size: originalSize, mtime_ns: mtimeNs,
-              extension: extension(path), parts: new Map(), assets: new Map(), latest_message_id: 0,
+              extension: extension(path), parts: new Map(), assets: new Map(), latest_message_id: 0, uploaded_at: manifestTimestamp(message), file_date: localDate(mtimeNs),
             };
             record.latest_message_id = Math.max(record.latest_message_id, jsonId);
+            record.uploaded_at = Math.max(record.uploaded_at || 0, manifestTimestamp(message));
             const common = { batch_id: String(manifest.batch_id), manifest_message_id: jsonId, manifest_chat_id: peerId(peer) };
             if (kind === "part") {
               const row = { ...common, part_id: String(entry.part_id), part_number: Number(entry.part_number || 1), total_parts: Number(entry.total_parts || 1), size_bytes: Number(entry.size_bytes || 0), sha256: entry.sha256 || "", telegram_message_id: Number(entry.telegram_message_id) };
@@ -571,19 +581,17 @@ async function loadRecycleBin() {
         } catch (error) { console.warn(`Could not read Recycle bin JSON ${message.id}`, error); }
       }
       const nextOffset = Math.min(...messages.map((message) => Number(message.id) || Infinity));
+      state.recycleFiles = await recycleFilesFromRecords(records, peer);
+      cachedMatches = null;
+      render(true);
+      say(`Recycle bin · ${state.recycleFiles.length.toLocaleString()} deleted files loaded · ${scanned} messages scanned`);
       if (messages.length < 100 || !Number.isFinite(nextOffset) || nextOffset === offsetId) break;
       offsetId = nextOffset;
     }
-    const files = [];
-    for (const record of records.values()) {
-      if (!record.parts.size) continue;
-      files.push({ ...record, file_id: await fileId(record.path, record.original_size, record.mtime_ns), parts: [...record.parts.values()], assets: [...record.assets.values()], _peer: state.binPeer });
-    }
-    files.sort((a, b) => b.latest_message_id - a.latest_message_id);
-    state.recycleFiles = files;
+    state.recycleFiles = await recycleFilesFromRecords(records, peer);
     cachedMatches = null;
     render(true);
-    say(files.length ? `${files.length.toLocaleString()} deleted files · saved in your Telegram Delete channel.` : "Recycle bin is empty.");
+    say(state.recycleFiles.length ? `${state.recycleFiles.length.toLocaleString()} deleted files · saved in your Telegram Delete channel.` : "Recycle bin is empty.");
   } catch (error) {
     state.recycleFiles = [];
     cachedMatches = null;
