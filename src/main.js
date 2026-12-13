@@ -5,6 +5,7 @@ import "./overrides.css";
 
 const BIN_CHAT_ID = "-1005959711219";
 const JSON_CHAT_ID = "-1005818508537";
+const LIKES_CHANNEL_TITLE = "Likes Private Channel";
 const HISTORY_PAGE = 24;
 const VIRTUAL_OVERSCAN_ROWS = 3;
 const THUMB_CACHE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -13,7 +14,7 @@ const DB_NAME = "bin-gallery-local";
 const BACKGROUND_SYNC_TAG = "bean-gallery-telegram-sync";
 const BACKGROUND_SYNC_MIN_INTERVAL = 2.5 * 60 * 60 * 1000;
 const $ = (selector) => document.querySelector(selector);
-const state = { client: null, binPeer: null, jsonPeer: null, files: [], rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, liveTimer: null, working: false };
+const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, files: [], rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, liveTimer: null, likesTimer: null, working: false, likesSyncing: false };
 let pwaRegistration = null;
 let deferredInstallPrompt = null;
 let virtualWindowKey = "";
@@ -295,7 +296,22 @@ async function findPeers(client) {
       await setMeta("backupFolderIds", { bin: idOf(bin), json: idOf(json) });
     }
   }
-  return { binPeer: bin.entity, jsonPeer: json.entity };
+  const likesId = await getMeta("likesChatId");
+  let likesDialog = likesId ? dialogs.find((dialog) => matchingDialog(dialog, likesId)) : null;
+  if (!likesDialog) {
+    const matches = dialogs.filter((dialog) => String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === LIKES_CHANNEL_TITLE.toLowerCase());
+    if (matches.length) likesDialog = matches[0];
+  }
+  let likesPeer;
+  if (likesDialog) {
+    likesPeer = likesDialog.entity;
+  } else {
+    const channel = await client.createChannel({ title: LIKES_CHANNEL_TITLE, about: "Bean Gallery likes sync", megagroup: false });
+    likesPeer = channel;
+  }
+  const likesPeerId = String(likesDialog?.id ?? likesDialog?.entity?.id ?? likesPeer?.id ?? likesPeer?.channelId);
+  if (likesPeerId && likesPeerId !== "undefined") await setMeta("likesChatId", likesPeerId);
+  return { binPeer: bin.entity, jsonPeer: json.entity, likesPeer };
 }
 
 function chooseBackupFolders(dialogs, binMatches = [], jsonMatches = []) {
@@ -358,6 +374,7 @@ async function connectTelegram(apiIdValue, apiHashValue, phoneValue, restore = f
     state.client = client;
     state.binPeer = peers.binPeer;
     state.jsonPeer = peers.jsonPeer;
+    state.likesPeer = peers.likesPeer;
     return client.getMe();
   } catch (error) {
     await client.disconnect().catch(() => {});
@@ -371,11 +388,14 @@ async function activateTelegram(user) {
   $("#accountActions").classList.remove("hidden");
   await pruneExpiredCaches();
   $("#apiHash").value = ""; $("#phone").value = "";
+  await syncLikes();
   await loadLocalFiles();
   say(`Connected as ${user.firstName || user.username || "Telegram user"}. New JSON check runs every 5 minutes.`);
   await pollNewJson();
   if (state.liveTimer) clearInterval(state.liveTimer);
   state.liveTimer = setInterval(pollNewJson, 5 * 60 * 1000);
+  if (state.likesTimer) clearInterval(state.likesTimer);
+  state.likesTimer = setInterval(syncLikes, 5 * 60 * 1000);
   const historyCursor = await getMeta("historyCursor"), historyComplete = await getMeta("historyComplete");
   if (historyCursor !== undefined && !historyComplete) setTimeout(syncHistory, 1000);
 }
@@ -386,9 +406,7 @@ async function loadLocalFiles() {
     dbRequest("files", "readonly", "getAll"), getMeta("likedFileIds"),
   ]);
   state.files = files;
-  const availableIds = new Set(files.map((file) => file.file_id));
-  const validLikedIds = [...new Set(likedFileIds || [])].filter((id) => availableIds.has(id));
-  if (validLikedIds.length !== (likedFileIds || []).length) await setMeta("likedFileIds", validLikedIds);
+  const validLikedIds = [...new Set(likedFileIds || [])];
   state.likedFileIds = new Set(validLikedIds);
   for (const file of state.files) {
     file._latestManifestId = Math.max(0, ...(file.parts || []).map((part) => Number(part.manifest_message_id || 0)));
@@ -405,6 +423,96 @@ async function loadLocalFiles() {
   $("#accountActions").classList.remove("hidden");
   $("#login").classList.add("hidden");
   render(previouslyRendered === 0, previouslyRendered > 0);
+}
+
+function readLikeEvent(message) {
+  const body = String(message?.message || "");
+  if (!body.startsWith("BEAN_GALLERY_LIKE_V1 ")) return null;
+  try {
+    const event = JSON.parse(body.slice("BEAN_GALLERY_LIKE_V1 ".length));
+    if (typeof event.file_id !== "string" || typeof event.liked !== "boolean") return null;
+    return { file_id: event.file_id, liked: event.liked, updated_at: Number(event.updated_at) || 0 };
+  } catch { return null; }
+}
+
+async function syncLikes() {
+  if (!state.client || !state.likesPeer || state.likesSyncing) return;
+  state.likesSyncing = true;
+  try {
+    let records = await getMeta("likeRecords") || {};
+    let pending = await getMeta("pendingLikeEvents") || [];
+    if (!Object.keys(records).length && !pending.length) {
+      const legacyIds = await getMeta("likedFileIds") || [];
+      const migratedAt = 0;
+      pending = legacyIds.map((file_id, index) => ({ file_id, liked: true, updated_at: migratedAt + index }));
+      for (const event of pending) records[event.file_id] = event;
+      if (pending.length) {
+        await setMeta("likeRecords", records);
+        await setMeta("pendingLikeEvents", pending);
+      }
+    }
+
+    let cursor = Number(await getMeta("likesCursor") || 0);
+    let newestId = cursor;
+    let changed = false;
+    if (!cursor) {
+      let offsetId = 0;
+      while (true) {
+        const messages = Array.from(await state.client.getMessages(state.likesPeer, { limit: 100, offsetId }));
+        if (!messages.length) break;
+        for (const message of messages) {
+          newestId = Math.max(newestId, Number(message.id) || 0);
+          const event = readLikeEvent(message);
+          if (event && (!records[event.file_id] || event.updated_at > Number(records[event.file_id].updated_at || 0))) {
+            records[event.file_id] = event;
+            changed = true;
+          }
+        }
+        offsetId = Math.min(...messages.map((message) => Number(message.id)));
+        if (messages.length < 100) break;
+      }
+    } else {
+      let afterId = cursor;
+      while (true) {
+        const messages = Array.from(await state.client.getMessages(state.likesPeer, { limit: 100, minId: afterId, reverse: true }));
+        if (!messages.length) break;
+        for (const message of messages) {
+          newestId = Math.max(newestId, Number(message.id) || 0);
+          const event = readLikeEvent(message);
+          if (event && (!records[event.file_id] || event.updated_at > Number(records[event.file_id].updated_at || 0))) {
+            records[event.file_id] = event;
+            changed = true;
+          }
+        }
+        if (messages.length < 100) break;
+        const batchNewest = Math.max(...messages.map((message) => Number(message.id)));
+        if (batchNewest <= afterId) break;
+        afterId = batchNewest;
+      }
+    }
+
+    if (changed) await setMeta("likeRecords", records);
+    if (newestId > cursor) await setMeta("likesCursor", newestId);
+    const likedIds = Object.values(records).filter((event) => event.liked).map((event) => event.file_id);
+    const previousIds = await getMeta("likedFileIds") || [];
+    if (JSON.stringify([...likedIds].sort()) !== JSON.stringify([...previousIds].sort())) {
+      await setMeta("likedFileIds", likedIds);
+      await loadLocalFiles();
+    }
+
+    pending = await getMeta("pendingLikeEvents") || [];
+    for (const event of [...pending]) {
+      await state.client.sendMessage(state.likesPeer, { message: `BEAN_GALLERY_LIKE_V1 ${JSON.stringify(event)}` });
+      pending = await getMeta("pendingLikeEvents") || [];
+      pending = pending.filter((item) => item.file_id !== event.file_id || item.updated_at !== event.updated_at);
+      await setMeta("pendingLikeEvents", pending);
+    }
+  } catch (error) {
+    console.warn("Likes channel sync failed", error);
+    if (state.client) say(`Likes channel sync issue: ${error.message}`);
+  } finally {
+    state.likesSyncing = false;
+  }
 }
 
 function filteredFiles() {
@@ -905,15 +1013,16 @@ $("#clear").addEventListener("click", async () => {
   if (pwaRegistration?.periodicSync) await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG).catch(() => {});
   releaseUrls(); state.cards.clear();
   await Promise.all(["files", "thumbs", "originals", "processed"].map((name) => dbRequest(name, "readwrite", "clear")));
-  await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "changeLog", "likedFileIds"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
+  await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "changeLog", "likedFileIds", "likeRecords", "pendingLikeEvents", "likesCursor"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
   closeSettingsMenu();
   await loadLocalFiles();
   await refreshPwaControls();
 });
 $("#logout").addEventListener("click", async () => {
   if (state.liveTimer) clearInterval(state.liveTimer);
+  if (state.likesTimer) clearInterval(state.likesTimer);
   if (pwaRegistration?.periodicSync) await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG).catch(() => {});
-  await state.client?.disconnect(); state.client = null; state.binPeer = null; state.jsonPeer = null;
+  await state.client?.disconnect(); state.client = null; state.binPeer = null; state.jsonPeer = null; state.likesPeer = null;
   await Promise.all(["telegramSession", "telegramApi"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
   $("#login").classList.remove("hidden"); $("#toolbar").classList.add("hidden"); $("#accountActions").classList.add("hidden"); closeSettingsMenu();
   say("Telegram disconnected. The saved local gallery index remains in this browser.");
@@ -926,7 +1035,16 @@ $("#grid").addEventListener("click", async (event) => {
     const liked = !state.likedFileIds.has(fileId);
     if (liked) state.likedFileIds.add(fileId); else state.likedFileIds.delete(fileId);
     try {
-      await setMeta("likedFileIds", [...state.likedFileIds]);
+      const records = await getMeta("likeRecords") || {};
+      const event = { file_id: fileId, liked, updated_at: Math.max(Date.now(), Number(records[fileId]?.updated_at || 0) + 1) };
+      records[fileId] = event;
+      const pending = await getMeta("pendingLikeEvents") || [];
+      pending.push(event);
+      await Promise.all([
+        setMeta("likedFileIds", [...state.likedFileIds]),
+        setMeta("likeRecords", records),
+        setMeta("pendingLikeEvents", pending),
+      ]);
       if (state.activeTab === "likes" && !liked) render(true);
       else {
         likeButton.textContent = liked ? "♥" : "♡";
