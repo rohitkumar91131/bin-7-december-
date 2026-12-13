@@ -17,14 +17,14 @@ const ORIGINAL_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
 const DB_NAME = "bin-gallery-local";
 const BACKGROUND_SYNC_TAG = "bean-gallery-telegram-sync";
 const BACKGROUND_SYNC_MIN_INTERVAL = 2.5 * 60 * 60 * 1000;
-const PARSER_VERSION = 4;
+const PARSER_VERSION = 5;
 const $ = (selector) => document.querySelector(selector);
 const SEARCH_STORAGE_KEY = "bean-gallery-last-search";
 const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
-const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false };
+const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false };
 let pwaRegistration = null;
 let deferredInstallPrompt = null;
 let virtualWindowKey = "";
@@ -39,13 +39,14 @@ function updateStorageSummary() {
   };
   try { localStorage.setItem(STORAGE_SUMMARY_KEY, JSON.stringify(summary)); }
   catch (error) { console.warn("Could not cache the JSON storage total", error); }
+  setMeta("storageSummary", summary).catch((error) => console.warn("Could not save the JSON storage total", error));
   renderStorageSummary(summary);
 }
 function renderStorageSummary(summary) {
   $("#storageSummaryText").textContent = `Storage · ${formatSize(summary.bytes)} used`;
 }
 setInterval(() => {
-  if (state.backedUpFiles.length) updateStorageSummary();
+  if (state.historyComplete) updateStorageSummary();
 }, STORAGE_REFRESH_INTERVAL);
 const thumbObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
@@ -169,7 +170,8 @@ async function setupPwa() {
     await navigator.serviceWorker.ready;
     navigator.serviceWorker.addEventListener("message", async (event) => {
       if (event.data?.type !== "gallery-background-sync") return;
-      if (event.data.imported) await loadLocalFiles();
+      state.historyComplete = Boolean(await getMeta("historyComplete"));
+      if (event.data.imported || state.historyComplete) await loadLocalFiles();
       await refreshPwaControls();
     });
     await refreshPwaControls();
@@ -465,6 +467,9 @@ async function activateTelegram(user) {
   await pruneExpiredCaches();
   $("#apiHash").value = ""; $("#phone").value = "";
   await syncLikes();
+  const historyComplete = Boolean(await getMeta("historyComplete"));
+  state.historyComplete = historyComplete;
+  if (!historyComplete) $("#storageSummaryText").textContent = "Storage · parsing JSON…";
   await loadLocalFiles();
   say(`Connected as ${user.firstName || user.username || "Telegram user"}. New JSON check runs every 5 minutes.`);
   await pollNewJson();
@@ -472,8 +477,7 @@ async function activateTelegram(user) {
   state.liveTimer = setInterval(pollNewJson, 5 * 60 * 1000);
   if (state.likesTimer) clearInterval(state.likesTimer);
   state.likesTimer = setInterval(syncLikes, 5 * 60 * 1000);
-  const historyCursor = await getMeta("historyCursor"), historyComplete = await getMeta("historyComplete");
-  if (historyCursor !== undefined && !historyComplete) setTimeout(syncHistory, 1000);
+  if (!historyComplete) setTimeout(syncHistory, 1000);
 }
 
 async function loadLocalFiles() {
@@ -503,7 +507,7 @@ async function loadLocalFiles() {
   const currentFiles = files.filter((file) => !retiredFileIds.has(file.file_id));
   state.backedUpFiles = [...currentFiles, ...state.hiddenFiles];
   state.files = currentFiles.filter((file) => !APP_UI_ASSET_NAMES.has((file.display_name || file.path.split("/").pop() || "").toLowerCase()));
-  updateStorageSummary();
+  if (state.historyComplete) updateStorageSummary();
   const validLikedIds = [...new Set(likedFileIds || [])];
   state.likedFileIds = new Set(validLikedIds);
   for (const file of state.files) {
@@ -523,14 +527,27 @@ async function loadLocalFiles() {
   render(previouslyRendered === 0, previouslyRendered > 0);
 }
 
-function readLikeEvent(message) {
+function normalizeLikeEvent(event) {
+  if (!event || typeof event.file_id !== "string" || typeof event.liked !== "boolean") return null;
+  return { file_id: event.file_id, liked: event.liked, updated_at: Number(event.updated_at) || 0 };
+}
+async function readLikeEvent(message) {
   const body = String(message?.message || "");
-  if (!body.startsWith("BEAN_GALLERY_LIKE_V1 ")) return null;
+  if (body.startsWith("BEAN_GALLERY_LIKE_V1 ")) {
+    try { return normalizeLikeEvent(JSON.parse(body.slice("BEAN_GALLERY_LIKE_V1 ".length))); }
+    catch { return null; }
+  }
+  if (!message?.media || !messageName(message).toLowerCase().endsWith(".json")) return null;
   try {
-    const event = JSON.parse(body.slice("BEAN_GALLERY_LIKE_V1 ".length));
-    if (typeof event.file_id !== "string" || typeof event.liked !== "boolean") return null;
-    return { file_id: event.file_id, liked: event.liked, updated_at: Number(event.updated_at) || 0 };
-  } catch { return null; }
+    const downloaded = await state.client.downloadMedia(message);
+    if (!downloaded) return null;
+    const payload = JSON.parse((await bytesToBlob(downloaded, "application/json").text()).replace(/^\uFEFF/, ""));
+    if (payload?.schema !== "bean-gallery-like-v1") return null;
+    return normalizeLikeEvent(payload.event);
+  } catch (error) {
+    console.warn(`Could not parse Likes JSON message ${message.id}`, error);
+    return null;
+  }
 }
 
 async function syncLikes() {
@@ -560,7 +577,7 @@ async function syncLikes() {
         if (!messages.length) break;
         for (const message of messages) {
           newestId = Math.max(newestId, Number(message.id) || 0);
-          const event = readLikeEvent(message);
+          const event = await readLikeEvent(message);
           if (event && (!records[event.file_id] || event.updated_at > Number(records[event.file_id].updated_at || 0))) {
             records[event.file_id] = event;
             changed = true;
@@ -576,7 +593,7 @@ async function syncLikes() {
         if (!messages.length) break;
         for (const message of messages) {
           newestId = Math.max(newestId, Number(message.id) || 0);
-          const event = readLikeEvent(message);
+          const event = await readLikeEvent(message);
           if (event && (!records[event.file_id] || event.updated_at > Number(records[event.file_id].updated_at || 0))) {
             records[event.file_id] = event;
             changed = true;
@@ -600,7 +617,8 @@ async function syncLikes() {
 
     pending = await getMeta("pendingLikeEvents") || [];
     for (const event of [...pending]) {
-      await state.client.sendMessage(state.likesPeer, { message: `BEAN_GALLERY_LIKE_V1 ${JSON.stringify(event)}` });
+      const jsonFile = new File([JSON.stringify({ schema: "bean-gallery-like-v1", event }, null, 2)], `like-${event.file_id.slice(0, 12)}-${event.updated_at}.json`, { type: "application/json" });
+      await state.client.sendFile(state.likesPeer, { file: jsonFile, caption: "Bean Gallery like update" });
       pending = await getMeta("pendingLikeEvents") || [];
       pending = pending.filter((item) => item.file_id !== event.file_id || item.updated_at !== event.updated_at);
       await setMeta("pendingLikeEvents", pending);
@@ -1266,6 +1284,7 @@ async function syncHistory() {
       if (messages.length < HISTORY_PAGE) { await setMeta("historyComplete", true); break; }
       await new Promise((resolve) => setTimeout(resolve, 180));
     }
+    state.historyComplete = Boolean(await getMeta("historyComplete"));
     await loadLocalFiles();
     say(`Sync complete · ${latestImported.toLocaleString()} recent manifests updated · ${scanned.toLocaleString()} history messages scanned · ${imported.toLocaleString()} older manifests parsed · saved in this browser.`);
   } catch (error) { await loadLocalFiles(); say(`Sync paused: ${error.message}\nClick Sync latest + history to resume.`); }
@@ -1600,6 +1619,8 @@ $("#clear").addEventListener("click", async () => {
   releaseUrls(); state.cards.clear();
   await Promise.all(["files", "thumbs", "originals", "processed"].map((name) => dbRequest(name, "readwrite", "clear")));
   await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "changeLog", "likedFileIds", "likeRecords", "pendingLikeEvents", "likesCursor", "galleryOperations"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
+  state.historyComplete = false;
+  $("#storageSummaryText").textContent = "Storage · not calculated";
   closeSettingsMenu();
   await loadLocalFiles();
   await refreshPwaControls();

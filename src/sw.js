@@ -5,7 +5,8 @@ const DB_NAME = "bin-gallery-local";
 const BIN_CHAT_ID = "-1005959711219";
 const JSON_CHAT_ID = "-1005818508537";
 const SYNC_TAG = "bean-gallery-telegram-sync";
-const PARSER_VERSION = 3;
+const PARSER_VERSION = 5;
+const HISTORY_PAGE = 24;
 
 const dbReady = new Promise((resolve, reject) => {
   const request = indexedDB.open(DB_NAME, 2);
@@ -157,8 +158,50 @@ async function parseMessage(client, message) {
     record.assets = merge(previous?.assets, record.assets, "asset_id");
     await dbRequest("files", "put", record);
   }
+  const operations = (manifest.gallery_operations || []).filter((operation) =>
+    ["rename", "replace", "delete", "hide", "restore"].includes(operation.type)
+    && typeof operation.old_file_id === "string"
+    && (["delete", "hide"].includes(operation.type) || typeof operation.new_file_id === "string")
+    && typeof operation.operation_id === "string")
+    .map((operation) => ({ ...operation, manifest_message_id: messageId }));
+  if (operations.length) {
+    const previousOperations = await getMeta("galleryOperations") || [];
+    const mergedOperations = [...new Map([...previousOperations, ...operations].map((operation) => [operation.operation_id, operation])).values()]
+      .sort((a, b) => Number(a.manifest_message_id || 0) - Number(b.manifest_message_id || 0));
+    await setMeta("galleryOperations", mergedOperations);
+  }
   await dbRequest("processed", "put", { message_id: messageId, parser_version: PARSER_VERSION, synced_at: Date.now() });
   return true;
+}
+
+async function updateStorageSummary() {
+  if (!await getMeta("historyComplete")) return null;
+  const [files, operations] = await Promise.all([dbRequest("files", "getAll"), getMeta("galleryOperations")]);
+  const retired = new Set(), hidden = new Map();
+  for (const operation of operations || []) {
+    if (["rename", "replace"].includes(operation.type)) {
+      retired.add(operation.old_file_id);
+      retired.delete(operation.new_file_id);
+      hidden.delete(operation.old_file_id);
+    } else if (operation.type === "delete") {
+      retired.add(operation.old_file_id);
+      hidden.delete(operation.old_file_id);
+    } else if (operation.type === "hide") {
+      retired.add(operation.old_file_id);
+      if (operation.hidden_file) hidden.set(operation.old_file_id, operation.hidden_file);
+    } else if (operation.type === "restore") {
+      retired.delete(operation.old_file_id);
+      hidden.delete(operation.old_file_id);
+    }
+  }
+  const backedUpFiles = [...files.filter((file) => !retired.has(file.file_id)), ...hidden.values()];
+  const summary = {
+    bytes: backedUpFiles.reduce((sum, file) => sum + Math.max(0, Number(file.original_size) || 0), 0),
+    fileCount: backedUpFiles.length,
+    updatedAt: Date.now(),
+  };
+  await setMeta("storageSummary", summary);
+  return summary;
 }
 
 async function syncTelegram() {
@@ -186,10 +229,41 @@ async function syncTelegram() {
       cursor = Math.max(0, ...recent.map((message) => Number(message.id)));
     }
     if (cursor) await setMeta("liveCursor", cursor);
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    let historyComplete = Boolean(await getMeta("historyComplete"));
+    let historyScanned = Number(await getMeta("historyScanned") || 0);
+    let historyImported = Number(await getMeta("historyImported") || 0);
+    if (!historyComplete && windows.length === 0) {
+      let historyCursor = Number(await getMeta("historyCursor") || 0);
+      while (!historyComplete) {
+        const messages = Array.from(await client.getMessages(json.entity, { limit: HISTORY_PAGE, offsetId: historyCursor }));
+        if (!messages.length) {
+          historyComplete = true;
+          await setMeta("historyComplete", true);
+          break;
+        }
+        const nextCursor = Math.min(...messages.map((message) => Number(message.id)));
+        for (const message of messages) {
+          historyScanned++;
+          if (messageName(message).toLowerCase().endsWith(".json") && await parseMessage(client, message)) historyImported++;
+        }
+        historyCursor = nextCursor;
+        await Promise.all([
+          setMeta("historyCursor", historyCursor),
+          setMeta("historyScanned", historyScanned),
+          setMeta("historyImported", historyImported),
+        ]);
+        imported = true;
+        if (messages.length < HISTORY_PAGE) {
+          historyComplete = true;
+          await setMeta("historyComplete", true);
+        } else await new Promise((resolve) => setTimeout(resolve, 180));
+      }
+    }
+    const storageSummary = historyComplete ? await updateStorageSummary() : null;
     await setMeta("backgroundSyncAt", Date.now());
     await setMeta("backgroundSyncError", "");
-    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    for (const windowClient of windows) windowClient.postMessage({ type: "gallery-background-sync", imported });
+    for (const windowClient of windows) windowClient.postMessage({ type: "gallery-background-sync", imported, historyComplete, storageSummary });
   } catch (error) {
     await setMeta("backgroundSyncAt", Date.now());
     await setMeta("backgroundSyncError", error.message || String(error));
