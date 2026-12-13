@@ -5,7 +5,7 @@ const DB_NAME = "bin-gallery-local";
 const BIN_CHAT_ID = "-1005959711219";
 const JSON_CHAT_ID = "-1005818508537";
 const SYNC_TAG = "bean-gallery-telegram-sync";
-const PARSER_VERSION = 6;
+const PARSER_VERSION = 7;
 const HISTORY_PAGE = 24;
 
 const dbReady = new Promise((resolve, reject) => {
@@ -82,10 +82,12 @@ async function saveChange(change) {
   await setMeta("changeLog", [...changes.filter((item) => item.change_id !== change.change_id), change].slice(-500));
 }
 
-async function parseMessage(client, message) {
+async function parseMessage(client, message, source = "json", sourcePeer = null) {
   if (!message?.media || !messageName(message).toLowerCase().endsWith(".json")) return false;
   const messageId = Number(message.id);
-  const processed = await dbRequest("processed", "get", messageId);
+  const sourcePeerId = String(sourcePeer?.id ?? sourcePeer?.channelId ?? "");
+  const processedId = source === "json" ? messageId : `${source}:${sourcePeerId}:${messageId}`;
+  const processed = await dbRequest("processed", "get", processedId);
   if (processed?.parser_version >= PARSER_VERSION) return false;
   const downloaded = await client.downloadMedia(message);
   if (!downloaded) return false;
@@ -93,17 +95,21 @@ async function parseMessage(client, message) {
   let manifest;
   try { manifest = JSON.parse(new TextDecoder().decode(bytes).replace(/^\uFEFF/, "")); }
   catch {
-    await dbRequest("processed", "put", { message_id: messageId, parser_version: PARSER_VERSION, skipped: "invalid JSON" });
+    await dbRequest("processed", "put", { message_id: processedId, parser_version: PARSER_VERSION, skipped: "invalid JSON" });
     return false;
   }
-  if (manifest?.schema === "bean-gallery-folders-v1") {
+  if (manifest?.schema === "bean-gallery-folders-v1" && source === "metadata") {
     const current = await getMeta("folderState");
-    if (!current || Number(manifest.revision || 0) > Number(current.revision || 0)) await setMeta("folderState", manifest);
-    await dbRequest("processed", "put", { message_id: messageId, parser_version: PARSER_VERSION, synced_at: Date.now() });
+    if (!current || Number(messageId) > Number(current.telegram_message_id || 0)) await setMeta("folderState", { ...manifest, telegram_message_id: Number(messageId) });
+    await dbRequest("processed", "put", { message_id: processedId, parser_version: PARSER_VERSION, synced_at: Date.now() });
     return true;
   }
+  if (manifest?.schema === "bean-gallery-folders-v1") {
+    await dbRequest("processed", "put", { message_id: processedId, parser_version: PARSER_VERSION, skipped: "folder state belongs in Folders channel" });
+    return false;
+  }
   if (manifest?.schema !== "ubuntu-linked-backup-v1") {
-    await dbRequest("processed", "put", { message_id: messageId, parser_version: PARSER_VERSION, skipped: "unsupported schema" });
+    await dbRequest("processed", "put", { message_id: processedId, parser_version: PARSER_VERSION, skipped: "unsupported schema" });
     return false;
   }
 
@@ -126,7 +132,7 @@ async function parseMessage(client, message) {
     record.parts.push({
       part_id: String(part.part_id), batch_id: String(manifest.batch_id), manifest_message_id: messageId,
       part_number: Number(part.part_number || 1), total_parts: Number(part.total_parts || 1),
-      size_bytes: Number(part.size_bytes || 0), sha256: part.sha256 || "", telegram_message_id: Number(part.telegram_message_id),
+      size_bytes: Number(part.size_bytes || 0), sha256: part.sha256 || "", telegram_message_id: Number(part.telegram_message_id), manifest_chat_id: sourcePeerId,
     });
   }
   for (const asset of manifest.assets || []) {
@@ -134,7 +140,7 @@ async function parseMessage(client, message) {
     record.assets.push({
       asset_id: String(asset.asset_id), kind: String(asset.kind || "thumbnail"), batch_id: String(manifest.batch_id),
       manifest_message_id: messageId, size_bytes: Number(asset.size_bytes || 0), sha256: asset.sha256 || "",
-      telegram_message_id: Number(asset.telegram_message_id),
+      telegram_message_id: Number(asset.telegram_message_id), manifest_chat_id: sourcePeerId,
     });
   }
 
@@ -176,7 +182,7 @@ async function parseMessage(client, message) {
       .sort((a, b) => Number(a.manifest_message_id || 0) - Number(b.manifest_message_id || 0));
     await setMeta("galleryOperations", mergedOperations);
   }
-  await dbRequest("processed", "put", { message_id: messageId, parser_version: PARSER_VERSION, synced_at: Date.now() });
+  await dbRequest("processed", "put", { message_id: processedId, parser_version: PARSER_VERSION, synced_at: Date.now() });
   return true;
 }
 
@@ -223,13 +229,50 @@ async function syncTelegram() {
     const json = dialogs.find((dialog) => dialogMatches(dialog, folderIds.json));
     if (!bin || !json) throw new Error("Required Telegram backup chats are unavailable.");
 
-    const recent = Array.from(await client.getMessages(json.entity, { limit: 60 }));
+    const foldersId = await getMeta("foldersChatId");
+    let folders = foldersId ? dialogs.find((dialog) => dialogMatches(dialog, foldersId)) : null;
+    if (!folders) folders = dialogs.find((dialog) => String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === "folders");
     let imported = false;
-    for (const message of recent.reverse()) if (await parseMessage(client, message)) imported = true;
+    if (folders) {
+      const folderMessages = Array.from(await client.getMessages(folders.entity, { limit: 100 }));
+      for (const message of folderMessages.reverse()) if (messageName(message).toLowerCase() === "folders.json" && await parseMessage(client, message, "metadata", folders.entity)) imported = true;
+      const folderState = await getMeta("folderState");
+      const rootHistoryCursors = await getMeta("rootHistoryCursors") || {};
+      const rootLiveCursors = await getMeta("rootLiveCursors") || {};
+      for (const [rootFolderId, channelId] of Object.entries(folderState?.root_channel_ids || {})) {
+        const rootDialog = dialogs.find((dialog) => dialogMatches(dialog, channelId));
+        if (!rootDialog) continue;
+        const rootMessages = Array.from(await client.getMessages(rootDialog.entity, { limit: 100 }));
+        for (const message of rootMessages.reverse()) if (messageName(message).toLowerCase().endsWith(".json") && await parseMessage(client, message, "folder", rootDialog.entity)) imported = true;
+        let live = Number(rootLiveCursors[rootFolderId] || 0);
+        if (!live) live = Math.max(0, ...rootMessages.map((message) => Number(message.id)));
+        else {
+          const newMessages = Array.from(await client.getMessages(rootDialog.entity, { minId: live, limit: 100, reverse: true }));
+          for (const message of newMessages) if (messageName(message).toLowerCase().endsWith(".json") && await parseMessage(client, message, "folder", rootDialog.entity)) imported = true;
+          if (newMessages.length) live = Math.max(live, ...newMessages.map((message) => Number(message.id)));
+        }
+        rootLiveCursors[rootFolderId] = live;
+        let historyCursor = Number(rootHistoryCursors[rootFolderId] || 0);
+        while (true) {
+          const batch = Array.from(await client.getMessages(rootDialog.entity, { limit: HISTORY_PAGE, offsetId: historyCursor }));
+          if (!batch.length) break;
+          for (const message of batch) if (messageName(message).toLowerCase().endsWith(".json") && await parseMessage(client, message, "folder", rootDialog.entity)) imported = true;
+          historyCursor = Math.min(...batch.map((message) => Number(message.id)));
+          rootHistoryCursors[rootFolderId] = historyCursor;
+          await setMeta("rootHistoryCursors", rootHistoryCursors);
+          if (batch.length < HISTORY_PAGE) break;
+          await new Promise((resolve) => setTimeout(resolve, 180));
+        }
+      }
+      await setMeta("rootLiveCursors", rootLiveCursors);
+    }
+
+    const recent = Array.from(await client.getMessages(json.entity, { limit: 60 }));
+    for (const message of recent.reverse()) if (await parseMessage(client, message, "json", json.entity)) imported = true;
     let cursor = Number(await getMeta("liveCursor") || 0);
     if (cursor) {
       const messages = Array.from(await client.getMessages(json.entity, { minId: cursor, limit: 60, reverse: true }));
-      for (const message of messages) if (await parseMessage(client, message)) imported = true;
+      for (const message of messages) if (await parseMessage(client, message, "json", json.entity)) imported = true;
       if (messages.length) cursor = Math.max(cursor, ...messages.map((message) => Number(message.id)));
     } else {
       cursor = Math.max(0, ...recent.map((message) => Number(message.id)));
@@ -251,7 +294,7 @@ async function syncTelegram() {
         const nextCursor = Math.min(...messages.map((message) => Number(message.id)));
         for (const message of messages) {
           historyScanned++;
-          if (messageName(message).toLowerCase().endsWith(".json") && await parseMessage(client, message)) historyImported++;
+          if (messageName(message).toLowerCase().endsWith(".json") && await parseMessage(client, message, "json", json.entity)) historyImported++;
         }
         historyCursor = nextCursor;
         await Promise.all([
