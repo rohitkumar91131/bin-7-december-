@@ -25,7 +25,7 @@ const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
 const state = { client: null, binPeer: null, jsonPeer: null, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false };
-let suppressSelectionClick = false;
+  let suppressSelectionClick = false;
 let pwaRegistration = null;
 let deferredInstallPrompt = null;
 let virtualWindowKey = "";
@@ -1175,6 +1175,9 @@ function makeCard(file) {
   like.setAttribute("aria-pressed", String(state.likedFileIds.has(file.file_id)));
   like.setAttribute("aria-label", state.likedFileIds.has(file.file_id) ? "Remove from likes" : "Add to likes");
   like.textContent = state.likedFileIds.has(file.file_id) ? "♥" : "♡";
+  const selectHandle = document.createElement("button"); selectHandle.className = "card-select-handle"; selectHandle.type = "button";
+  selectHandle.dataset.selectionHandle = file.file_id; selectHandle.setAttribute("aria-label", `Select ${file.display_name}`); selectHandle.title = "Drag to select files";
+  selectHandle.innerHTML = '<span aria-hidden="true"></span>';
   const actions = document.createElement("div"); actions.className = "media-actions";
   const menuToggle = document.createElement("button"); menuToggle.className = "media-menu-toggle"; menuToggle.dataset.mediaMenu = file.file_id;
   menuToggle.type = "button"; menuToggle.textContent = "⋮"; menuToggle.setAttribute("aria-label", `Actions for ${file.display_name}`); menuToggle.setAttribute("aria-expanded", "false");
@@ -1186,7 +1189,7 @@ function makeCard(file) {
     const option = document.createElement("button"); option.type = "button"; option.dataset.mediaAction = action; option.dataset.fileId = file.file_id; option.setAttribute("role", "menuitem"); option.textContent = label; menu.append(option);
   }
   actions.append(menuToggle, menu);
-  media.append(image, date, like, actions); article.append(media);
+  media.append(image, date, like, selectHandle, actions); article.append(media);
   const info = document.createElement("div"); info.className = "info";
   const name = document.createElement("div"); name.className = "name"; name.textContent = file.display_name; name.title = file.display_name;
   const titleRow = document.createElement("div"); titleRow.className = "card-title-row";
@@ -1213,6 +1216,7 @@ function updateSelectionUi() {
   toggle.setAttribute("aria-pressed", String(state.selectMode));
   $("#selectionCount").textContent = `${count.toLocaleString()} selected`;
   $("#selectionCount").classList.toggle("hidden", !state.selectMode && count === 0);
+  $("#selectionActions").classList.toggle("hidden", count === 0);
   for (const [id, card] of state.cards) card.classList.toggle("selected", state.selectedFileIds.has(id));
 }
 function toggleSelected(fileId) {
@@ -1835,6 +1839,7 @@ $("#grid").addEventListener("click", async (event) => {
   else await openOriginal(file);
 });
 $("#grid").addEventListener("contextmenu", (event) => {
+  if (event.button !== 2) return;
   const card = event.target.closest("[data-card-file-id]");
   if (!card) return;
   event.preventDefault();
@@ -1846,29 +1851,110 @@ $("#selectionContextMenu").addEventListener("click", (event) => {
   const button = event.target.closest("[data-selection-action]");
   if (button) runSelectionAction(button.dataset.selectionAction, $("#selectionContextMenu")._files || []);
 });
+$("#selectionActions").addEventListener("click", (event) => {
+  const rect = event.currentTarget.getBoundingClientRect();
+  showSelectionMenu(rect.left, rect.bottom + 6);
+});
 document.addEventListener("pointerdown", (event) => {
-  if (event.button !== 0 || !state.selectMode || event.target.closest("button,a,input,[data-media-action],[data-media-menu],[data-like-file],[data-download-file]")) return;
+  if (event.button !== 0 || event.pointerType === "touch") return;
   const grid = $("#grid");
   if (!grid.contains(event.target)) return;
+  const handle = event.target.closest("[data-selection-handle]");
+  if (handle) {
+    event.preventDefault();
+    state.selectMode = true;
+    const id = handle.dataset.selectionHandle;
+    if (state.selectedFileIds.has(id)) state.selectedFileIds.delete(id);
+    else state.selectedFileIds.add(id);
+    updateSelectionUi();
+    beginSelectionSweep(event, state.selectedFileIds.has(id) ? id : null);
+    return;
+  }
+  const interactive = event.target.closest("button,a,input,[data-media-action],[data-media-menu],[data-like-file],[data-download-file]");
+  if (!state.selectMode || interactive) return;
+  beginSelectionSweep(event);
+});
+function beginSelectionSweep(pointerEvent, seedId = null) {
+  const grid = $("#grid");
   const box = $("#selectionMarquee");
-  const origin = { x: event.clientX, y: event.clientY };
+  const origin = { x: pointerEvent.clientX, y: pointerEvent.clientY };
   let dragging = false;
   const update = (moveEvent) => {
-    const x1 = Math.min(origin.x, moveEvent.clientX), y1 = Math.min(origin.y, moveEvent.clientY);
-    const x2 = Math.max(origin.x, moveEvent.clientX), y2 = Math.max(origin.y, moveEvent.clientY);
     if (!dragging && Math.hypot(moveEvent.clientX - origin.x, moveEvent.clientY - origin.y) < 6) return;
     dragging = true;
-    box.style.left = `${x1}px`; box.style.top = `${y1}px`; box.style.width = `${x2 - x1}px`; box.style.height = `${y2 - y1}px`; box.classList.remove("hidden");
+    const x1 = Math.min(origin.x, moveEvent.clientX), y1 = Math.min(origin.y, moveEvent.clientY);
+    const x2 = Math.max(origin.x, moveEvent.clientX), y2 = Math.max(origin.y, moveEvent.clientY);
+    box.style.left = `${x1}px`; box.style.top = `${y1}px`; box.style.width = `${Math.max(4, x2 - x1)}px`; box.style.height = `${Math.max(4, y2 - y1)}px`; box.classList.remove("hidden");
     state.selectedFileIds.clear();
-    for (const card of grid.querySelectorAll("[data-card-file-id]")) {
-      const rect = card.getBoundingClientRect();
-      if (rect.left <= x2 && rect.right >= x1 && rect.top <= y2 && rect.bottom >= y1) state.selectedFileIds.add(card.dataset.cardFileId);
+    if (seedId) state.selectedFileIds.add(seedId);
+    for (const item of grid.querySelectorAll("[data-card-file-id]")) {
+      const rect = item.getBoundingClientRect();
+      if (rect.left <= x2 && rect.right >= x1 && rect.top <= y2 && rect.bottom >= y1) state.selectedFileIds.add(item.dataset.cardFileId);
     }
     updateSelectionUi();
   };
-  const finish = () => { document.removeEventListener("pointermove", update); document.removeEventListener("pointerup", finish); document.removeEventListener("pointercancel", finish); box.classList.add("hidden"); if (dragging) { suppressSelectionClick = true; setTimeout(() => { suppressSelectionClick = false; }, 300); } };
-  document.addEventListener("pointermove", update); document.addEventListener("pointerup", finish, { once: true }); document.addEventListener("pointercancel", finish, { once: true });
-});
+  const finish = () => {
+    document.removeEventListener("pointermove", update);
+    document.removeEventListener("pointerup", finish);
+    document.removeEventListener("pointercancel", finish);
+    box.classList.add("hidden");
+    if (dragging) { suppressSelectionClick = true; setTimeout(() => { suppressSelectionClick = false; }, 300); }
+  };
+  document.addEventListener("pointermove", update);
+  document.addEventListener("pointerup", finish, { once: true });
+  document.addEventListener("pointercancel", finish, { once: true });
+}
+
+let touchSelection = null;
+$("#grid").addEventListener("touchstart", (event) => {
+  const touch = event.touches[0];
+  const card = event.target.closest("[data-card-file-id]");
+  if (!touch || !card || event.target.closest("button,a,input,[data-media-action],[data-media-menu],[data-like-file],[data-download-file]")) return;
+  const session = { id: card.dataset.cardFileId, x: touch.clientX, y: touch.clientY, active: false, timer: null };
+  session.timer = setTimeout(() => {
+    session.active = true;
+    state.selectMode = true;
+    state.selectedFileIds.add(session.id);
+    updateSelectionUi();
+    const box = $("#selectionMarquee");
+    box.style.left = `${session.x}px`; box.style.top = `${session.y}px`; box.style.width = "4px"; box.style.height = "4px"; box.classList.remove("hidden");
+    touchSelection = session;
+  }, 450);
+  touchSelection = session;
+}, { passive: true });
+document.addEventListener("touchmove", (event) => {
+  const session = touchSelection;
+  if (!session) return;
+  const touch = event.touches[0];
+  if (!touch) return;
+  if (!session.active && Math.hypot(touch.clientX - session.x, touch.clientY - session.y) > 10) {
+    clearTimeout(session.timer); touchSelection = null; return;
+  }
+  if (!session.active) return;
+  event.preventDefault();
+  const x1 = Math.min(session.x, touch.clientX), y1 = Math.min(session.y, touch.clientY);
+  const x2 = Math.max(session.x, touch.clientX), y2 = Math.max(session.y, touch.clientY);
+  const box = $("#selectionMarquee");
+  box.style.left = `${x1}px`; box.style.top = `${y1}px`; box.style.width = `${Math.max(4, x2 - x1)}px`; box.style.height = `${Math.max(4, y2 - y1)}px`;
+  state.selectedFileIds.clear(); state.selectedFileIds.add(session.id);
+  for (const card of $("#grid").querySelectorAll("[data-card-file-id]")) {
+    const rect = card.getBoundingClientRect();
+    if (rect.left <= x2 && rect.right >= x1 && rect.top <= y2 && rect.bottom >= y1) state.selectedFileIds.add(card.dataset.cardFileId);
+  }
+  updateSelectionUi();
+}, { passive: false });
+const finishTouchSelection = () => {
+  if (!touchSelection) return;
+  clearTimeout(touchSelection.timer);
+  if (touchSelection.active) {
+    $("#selectionMarquee").classList.add("hidden");
+    suppressSelectionClick = true;
+    setTimeout(() => { suppressSelectionClick = false; }, 400);
+  }
+  touchSelection = null;
+};
+document.addEventListener("touchend", finishTouchSelection, { passive: true });
+document.addEventListener("touchcancel", finishTouchSelection, { passive: true });
 document.addEventListener("click", (event) => {
   if (!event.target.closest("#selectionContextMenu")) closeSelectionMenu();
 });
