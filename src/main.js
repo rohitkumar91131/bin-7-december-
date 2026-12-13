@@ -636,9 +636,11 @@ async function findPeers(client) {
   const hiddenId = await getMeta("hiddenChatId");
   let hiddenDialog = hiddenId ? dialogs.find((dialog) => matchingDialog(dialog, hiddenId)) : null;
   if (!hiddenDialog) hiddenDialog = dialogs.find((dialog) => String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === "hidden");
-  const hiddenPeer = hiddenDialog?.entity || null;
+  let hiddenPeer = hiddenDialog?.entity || null;
+  if (!hiddenPeer) hiddenPeer = await client.createChannel({ title: "Hidden", about: "Private hidden JSON records for Bean Gallery; original media stays in Bin", megagroup: false });
   const hiddenPeerId = String(hiddenDialog?.id ?? hiddenDialog?.entity?.id ?? hiddenDialog?.entity?.channelId ?? "");
-  if (hiddenPeer && hiddenPeerId) await setMeta("hiddenChatId", hiddenPeerId);
+  const resolvedHiddenPeerId = hiddenPeerId || String(hiddenPeer?.id ?? hiddenPeer?.channelId ?? hiddenPeer?.chatId ?? "");
+  if (resolvedHiddenPeerId && resolvedHiddenPeerId !== "undefined") await setMeta("hiddenChatId", resolvedHiddenPeerId);
   return { binPeer: bin.entity, jsonPeer: json.entity, foldersPeer, likesPeer, hiddenPeer };
 }
 
@@ -1610,7 +1612,7 @@ async function runSelectionAction(action, files) {
           if (destination) destinationPeer = await ensureRootChannel(rootFolderFor(destination));
           for (const file of files) {
             state.folderAssignments[file.file_id] = destination;
-            if (action === "move_hide" && !fromFolder) state.hiddenFromHome.add(file.file_id);
+            if (action === "move_hide" && (!fromFolder || destination)) state.hiddenFromHome.add(file.file_id);
             else state.hiddenFromHome.delete(file.file_id);
           }
           await persistFolderState();
