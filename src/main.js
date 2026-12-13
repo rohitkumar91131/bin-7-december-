@@ -666,30 +666,6 @@ async function deleteInBatches(peer, messageIds) {
     await state.client.deleteMessages(peer, messageIds.slice(index, index + 100), { revoke: true });
   }
 }
-function askHidePermission(fileName) {
-  const modal = $("#hideConfirmModal");
-  $("#hideConfirmText").textContent = `Send ${fileName}’s JSON record to the private Telegram Hidden channel? The original media stays in Bin and will disappear from Gallery until you unhide it.`;
-  modal.classList.remove("hidden");
-  return new Promise((resolve) => {
-    const finish = (approved) => {
-      modal.classList.add("hidden");
-      $("#confirmHide").removeEventListener("click", onApprove);
-      $("#cancelHide").removeEventListener("click", onCancel);
-      modal.removeEventListener("click", onBackdrop);
-      document.removeEventListener("keydown", onKeydown);
-      resolve(approved);
-    };
-    const onApprove = () => finish(true);
-    const onCancel = () => finish(false);
-    const onBackdrop = (event) => { if (event.target === modal) onCancel(); };
-    const onKeydown = (event) => { if (event.key === "Escape") onCancel(); };
-    $("#confirmHide").addEventListener("click", onApprove);
-    $("#cancelHide").addEventListener("click", onCancel);
-    modal.addEventListener("click", onBackdrop);
-    document.addEventListener("keydown", onKeydown);
-    $("#cancelHide").focus();
-  });
-}
 async function hideMedia(file) {
   if (state.backupActionInProgress) { showActionToast("Another backup update is in progress.", "error"); return; }
   const signature = fileSignature(file);
@@ -704,7 +680,6 @@ async function hideMedia(file) {
   const latestManifestId = batch.manifestId;
   const parts = batch.parts.slice().sort((a, b) => a.part_number - b.part_number);
   const assets = (file.assets || []).filter((asset) => asset.batch_id === parts[0].batch_id && Number(asset.manifest_message_id) === latestManifestId);
-  if (!await askHidePermission(file.display_name)) return;
   state.backupActionInProgress = true;
   state.files = state.files.filter((item) => item.file_id !== file.file_id);
   cachedMatches = null;
