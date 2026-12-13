@@ -23,7 +23,7 @@ const SEARCH_STORAGE_KEY = "bean-gallery-last-search";
 const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const CURRENT_FOLDER_STORAGE_KEY = "bean-gallery-current-folder";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
-const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
+const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
 const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "" };
 try { state.currentFolderId = localStorage.getItem(CURRENT_FOLDER_STORAGE_KEY) || null; } catch {}
@@ -1995,10 +1995,6 @@ $("#changesList").addEventListener("click", async (event) => {
   const oldData = { path: change.path, ...change.old_version };
   const newData = { path: change.path, ...change.new_version };
   await copyText(JSON.stringify(button.dataset.copySide === "old" ? oldData : newData, null, 2), `Copied ${button.dataset.copySide} version data.`);
-});
-$("#refresh").addEventListener("click", () => {
-  closeSettingsMenu();
-  loadLocalFiles().catch((error) => say(error.message));
 });
 $("#query").addEventListener("input", () => { persistSearchQuery($("#query").value); render(true); });
 $("#galleryTab").addEventListener("click", () => { state.activeTab = "gallery"; state.selectedFileIds.clear(); updateSelectionUi(); render(true); });
