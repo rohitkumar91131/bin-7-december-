@@ -27,6 +27,7 @@ let deferredInstallPrompt = null;
 let virtualWindowKey = "";
 let cachedMatches = null;
 let actionToastTimer = null;
+const originalDownloads = new Map();
 const thumbObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     if (!entry.isIntersecting) continue;
@@ -1115,7 +1116,18 @@ async function pollNewJson() {
   } catch (error) { console.warn("Live JSON check failed", error); }
 }
 
-async function fetchOriginal(file) {
+function fetchOriginal(file) {
+  const activeDownload = originalDownloads.get(file.file_id);
+  if (activeDownload) return activeDownload;
+
+  const download = fetchOriginalOnce(file).finally(() => {
+    if (originalDownloads.get(file.file_id) === download) originalDownloads.delete(file.file_id);
+  });
+  originalDownloads.set(file.file_id, download);
+  return download;
+}
+
+async function fetchOriginalOnce(file) {
   const cached = await dbRequest("originals", "readonly", "get", file.file_id);
   if (cached?.expires_at > Date.now()) {
     cached.expires_at = Date.now() + ORIGINAL_CACHE_MS;
@@ -1186,6 +1198,10 @@ async function openOriginal(file) {
 }
 
 async function downloadFullHd(file, button) {
+  if (originalDownloads.has(file.file_id)) {
+    say(`${file.display_name} is already downloading.`);
+    return;
+  }
   button.disabled = true;
   try {
     const blob = await fetchOriginal(file);
