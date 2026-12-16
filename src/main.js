@@ -42,7 +42,6 @@ let actionToastTimer = null;
 const originalDownloads = new Map();
 const previewQueue = [];
 let previewsInFlight = 0;
-let htmlPreviewInFlight = false;
 function updateStorageSummary() {
   const summary = {
     bytes: state.backedUpFiles.reduce((sum, file) => sum + Math.max(0, Number(file.original_size) || 0), 0),
@@ -1583,18 +1582,12 @@ function pumpPreviewQueue() {
     return;
   }
   const limit = matchMedia("(max-width: 760px)").matches ? 1 : 4;
-  while (previewsInFlight < limit && previewQueue.length && !htmlPreviewInFlight) {
-    const normalJobIndex = previewQueue.findIndex((job) => !["html", "htm"].includes(job.file.extension));
-    const htmlJobIndex = previewQueue.findIndex((job) => ["html", "htm"].includes(job.file.extension));
-    const jobIndex = previewsInFlight === 0 ? 0 : htmlJobIndex === 0 ? -1 : normalJobIndex;
-    if (jobIndex < 0) break;
-    const [job] = previewQueue.splice(jobIndex, 1);
+  while (previewsInFlight < limit && previewQueue.length) {
+    const job = previewQueue.shift();
     if (!job.media.isConnected || job.media.dataset.previewReady === "true") { job.resolve(); continue; }
-    const isHtml = ["html", "htm"].includes(job.file.extension);
-    if (isHtml) htmlPreviewInFlight = true;
     previewsInFlight++;
     loadPreview(job.media, job.file).finally(() => {
-      previewsInFlight--; if (isHtml) htmlPreviewInFlight = false; job.resolve(); pumpPreviewQueue();
+      previewsInFlight--; job.resolve(); pumpPreviewQueue();
     });
   }
 }
@@ -1602,7 +1595,7 @@ async function loadPreview(media, file) {
   const mobile = matchMedia("(max-width: 760px)").matches;
   const isVideo = ["mp4", "mov", "mkv", "webm"].includes(file.extension);
   const isHtml = ["html", "htm"].includes(file.extension);
-  const preferredKinds = isHtml ? ["thumbnail", "preview", "html_thumbnail"]
+  const preferredKinds = isHtml ? ["html_thumbnail", "thumbnail", "preview"]
     : isVideo ? (mobile ? ["thumbnail"] : ["preview", "thumbnail"])
     : file.extension === "pdf" ? ["pdf_thumbnail", "thumbnail", "preview"]
       : ["thumbnail", "preview"];
@@ -1610,7 +1603,7 @@ async function loadPreview(media, file) {
     .filter((row) => row.kind === kind)
     .sort((a, b) => b.telegram_message_id - a.telegram_message_id)[0])
     .find(Boolean);
-  if (!asset && !isHtml) {
+  if (!asset) {
     media.classList.add("thumb-missing");
     return;
   }
@@ -1632,29 +1625,6 @@ async function loadPreview(media, file) {
         blob = item.blob;
         if (asset.sha256 && await digest(blob) !== asset.sha256.toLowerCase()) throw new Error("Preview checksum mismatch.");
         await dbRequest("thumbs", "readwrite", "put", { asset_id: asset.asset_id, blob, expires_at: Date.now() + THUMB_CACHE_MS });
-      }
-    } else {
-      const cacheId = `html-preview:${file.file_id}`;
-      showActionToast(`Preparing HTML thumbnail for ${file.display_name}…`, "working");
-      const cached = await dbRequest("thumbs", "readonly", "get", cacheId);
-      blob = cached?.expires_at > Date.now() ? cached.blob : null;
-      if (!blob) {
-        if (cached) await dbRequest("thumbs", "readwrite", "delete", cacheId);
-        showActionToast(`Downloading ${file.display_name}…`, "working");
-        const original = await fetchOriginal(file);
-        showActionToast(`Rendering thumbnail for ${file.display_name}…`, "working");
-        blob = await createHtmlThumbnail(original);
-        showActionToast(`Saving thumbnail for ${file.display_name}…`, "working");
-        await dbRequest("thumbs", "readwrite", "put", { asset_id: cacheId, blob, expires_at: Date.now() + THUMB_CACHE_MS });
-      } else {
-        cached.expires_at = Date.now() + THUMB_CACHE_MS;
-        await dbRequest("thumbs", "readwrite", "put", cached);
-      }
-      try {
-        await saveHtmlThumbnailToTelegram(file, blob);
-      } catch (error) {
-        console.warn("Could not save the generated HTML thumbnail to Telegram", error);
-        showActionToast(`HTML thumbnail saved in this browser, but Telegram sync failed: ${error.message}`, "error");
       }
     }
     if (mobile && isVideo && blob.type.startsWith("image/")) {
@@ -1685,7 +1655,7 @@ async function loadPreview(media, file) {
     if (previewUrl) { URL.revokeObjectURL(previewUrl); state.urls.delete(previewUrl); }
     media.title = error.message;
     if (isHtml && media.isConnected) {
-      showActionToast(`HTML thumbnail could not be made: ${error.message}`, "error");
+      showActionToast(`HTML thumbnail unavailable for ${file.display_name}: ${error.message}`, "error");
       const fallback = document.createElement("button");
       fallback.type = "button";
       fallback.className = "thumb thumb-placeholder";
@@ -1700,111 +1670,15 @@ async function loadPreview(media, file) {
   }
 }
 
-async function createHtmlThumbnail(htmlBlob) {
-  if (htmlBlob.size > 3 * 1024 * 1024) throw new Error("HTML file is over 3 MiB; automatic thumbnail skipped.");
-  const parsed = new DOMParser().parseFromString(await htmlBlob.text(), "text/html");
-  if (parsed.querySelectorAll("*").length > 2500) throw new Error("HTML page is too complex for an automatic thumbnail.");
-  parsed.querySelectorAll("script, iframe, frame, object, embed, base").forEach((element) => element.remove());
-  parsed.querySelectorAll('meta[http-equiv="refresh"]').forEach((element) => element.remove());
-  for (const element of parsed.querySelectorAll("*")) {
-    for (const attribute of [...element.attributes]) {
-      if (attribute.name.toLowerCase().startsWith("on")) element.removeAttribute(attribute.name);
-      else if (["src", "href", "poster"].includes(attribute.name.toLowerCase())
-        && attribute.value && !/^(data:|#)/i.test(attribute.value.trim())) element.removeAttribute(attribute.name);
-    }
-  }
-  const policy = document.createElement("meta");
-  policy.httpEquiv = "Content-Security-Policy";
-  policy.content = "default-src 'none'; img-src data:; style-src 'unsafe-inline' data:; font-src data:; script-src 'none';";
-  parsed.head.prepend(policy);
-
-  const frame = document.createElement("iframe");
-  frame.setAttribute("sandbox", "allow-same-origin");
-  frame.setAttribute("aria-hidden", "true");
-  Object.assign(frame.style, { position: "fixed", left: "-10000px", top: "0", width: "320px", height: "320px", border: "0", opacity: "0", pointerEvents: "none" });
-  const loaded = new Promise((resolve) => { frame.onload = resolve; });
-  frame.srcdoc = `<!doctype html>${parsed.documentElement.outerHTML}`;
-  document.body.append(frame);
-  try {
-    await Promise.race([loaded, new Promise((resolve) => setTimeout(resolve, 1200))]);
-    await Promise.race([frame.contentDocument?.fonts?.ready || Promise.resolve(), new Promise((resolve) => setTimeout(resolve, 500))]);
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const snapshot = frame.contentDocument.documentElement.cloneNode(true);
-    snapshot.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
-    const markup = new XMLSerializer().serializeToString(snapshot);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"><foreignObject width="320" height="320">${markup}</foreignObject></svg>`;
-    const svgBlob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
-    const svgUrl = URL.createObjectURL(svgBlob);
-    try {
-      const image = new Image();
-      image.src = svgUrl;
-      await Promise.race([image.decode(), new Promise((_, reject) => setTimeout(() => reject(new Error("HTML thumbnail rendering timed out.")), 3000))]);
-      const canvas = document.createElement("canvas");
-      canvas.width = 320;
-      canvas.height = 320;
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("Could not create the HTML thumbnail canvas.");
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      try {
-        const png = await new Promise((resolve, reject) => {
-          try { canvas.toBlob((blob) => resolve(blob), "image/png"); }
-          catch (error) { reject(error); }
-        });
-        return png || svgBlob;
-      } catch (error) {
-        if (error?.name === "SecurityError") return svgBlob;
-        throw error;
-      }
-    } finally {
-      URL.revokeObjectURL(svgUrl);
-    }
-  } finally {
-    frame.remove();
-  }
-}
-
-async function saveHtmlThumbnailToTelegram(file, thumbnail) {
-  if (!state.client || !state.binPeer || !state.jsonPeer) throw new Error("Connect to Telegram, then try generating the HTML preview again.");
-  const currentFile = await dbRequest("files", "readonly", "get", file.file_id) || file;
-  const existingAsset = (currentFile.assets || []).find((asset) => asset.kind === "html_thumbnail");
-  if (existingAsset) {
-    showActionToast(`HTML thumbnail for ${file.display_name} is already saved to Telegram.`, "success");
-    return;
-  }
-
-  const assetId = crypto.randomUUID();
-  const imageType = thumbnail.type.startsWith("image/svg+xml") ? "image/svg+xml" : thumbnail.type || "image/png";
-  const imageExtension = imageType === "image/svg+xml" ? "svg" : "png";
-  const previewFile = new File([thumbnail], `bean-gallery-html-${file.file_id.slice(0, 12)}.${imageExtension}`, { type: imageType });
-  showActionToast(`Uploading thumbnail for ${file.display_name} to Telegram…`, "working");
-  const uploaded = await state.client.sendFile(state.binPeer, { file: previewFile, caption: `Bean Gallery HTML thumbnail: ${file.path}` });
-  if (!uploaded?.id) throw new Error("Telegram did not return the thumbnail message ID.");
-  try {
-    const manifest = manifestForFile(currentFile);
-    manifest.assets.push({
-      path: currentFile.path, original_size: currentFile.original_size, mtime_ns: currentFile.mtime_ns,
-      asset_id: assetId, kind: "html_thumbnail", size_bytes: thumbnail.size,
-      sha256: await digest(thumbnail), telegram_message_id: Number(uploaded.id),
-    });
-    showActionToast(`Updating Telegram index for ${file.display_name}…`, "working");
-    await postGalleryManifest(manifest, "HTML thumbnail");
-    showActionToast(`HTML thumbnail for ${file.display_name} saved to Telegram.`, "success");
-  } catch (error) {
-    await deleteInBatches(state.binPeer, [Number(uploaded.id)]).catch((cleanupError) => console.warn("Could not remove an unindexed HTML thumbnail from Bin", cleanupError));
-    throw error;
-  }
-}
-
 function makeCard(file) {
   const article = document.createElement("article"); article.className = "card";
   article.dataset.cardFileId = file.file_id;
   const isVideo = ["mp4", "mov", "mkv", "webm"].includes(file.extension);
-  const isHtml = ["html", "htm"].includes(file.extension);
   const hasPreview = Boolean(file.assets?.length);
   const mobile = matchMedia("(max-width: 760px)").matches;
-  const image = document.createElement(hasPreview ? (isVideo && !mobile ? "video" : "img") : isHtml ? "img" : "button"); image.className = hasPreview || isHtml ? "thumb" : "thumb thumb-placeholder"; image.dataset.openFile = file.file_id;
+  const image = document.createElement(hasPreview ? (isVideo && !mobile ? "video" : "img") : "button"); image.className = hasPreview ? "thumb" : "thumb thumb-placeholder"; image.dataset.openFile = file.file_id;
   if (hasPreview && isVideo && !mobile) { image.muted = true; image.loop = true; image.autoplay = true; image.playsInline = true; image.preload = "none"; image.poster = "/waiting.gif"; image.setAttribute("aria-label", "Video preview"); }
-  else if (hasPreview || isHtml) { image.loading = "lazy"; image.alt = isHtml ? "HTML page thumbnail" : "Thumbnail"; image.src = "/waiting.gif"; }
+  else if (hasPreview) { image.loading = "lazy"; image.alt = "Thumbnail"; image.src = "/waiting.gif"; }
   else { image.type = "button"; image.textContent = `Open ${file.extension.toUpperCase() || "FILE"}`; image.setAttribute("aria-label", `Open ${file.display_name}`); }
   if (image instanceof HTMLImageElement) image.onerror = () => { image.removeAttribute("src"); image.classList.add("thumb-missing"); };
   const media = document.createElement("div"); media.className = "media";
@@ -2023,7 +1897,7 @@ function render(reset = false, preserveCount = false, quiet = false) {
     like.setAttribute("aria-label", liked ? "Remove from likes" : "Add to likes");
     like.textContent = liked ? "♥" : "♡";
     const preview = card.querySelector(".thumb");
-    if (state.previewsVisible && preview.dataset.previewReady !== "true" && preview.dataset.previewDisabled !== "true" && !preview.classList.contains("thumb-missing") && (file.assets?.length || ["html", "htm"].includes(file.extension)) && preview.dataset.previewLoading !== "true") thumbObserver.observe(preview);
+    if (state.previewsVisible && preview.dataset.previewReady !== "true" && preview.dataset.previewDisabled !== "true" && !preview.classList.contains("thumb-missing") && file.assets?.length && preview.dataset.previewLoading !== "true") thumbObserver.observe(preview);
     return card;
   });
   const topSpacer = document.createElement("div");
