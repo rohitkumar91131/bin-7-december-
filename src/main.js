@@ -1587,7 +1587,8 @@ async function loadPreview(media, file) {
   const mobile = matchMedia("(max-width: 760px)").matches;
   const isVideo = ["mp4", "mov", "mkv", "webm"].includes(file.extension);
   const isHtml = ["html", "htm"].includes(file.extension);
-  const preferredKinds = isVideo ? (mobile ? ["thumbnail"] : ["preview", "thumbnail"])
+  const preferredKinds = isHtml ? ["thumbnail", "preview", "html_thumbnail"]
+    : isVideo ? (mobile ? ["thumbnail"] : ["preview", "thumbnail"])
     : file.extension === "pdf" ? ["pdf_thumbnail", "thumbnail", "preview"]
       : ["thumbnail", "preview"];
   const asset = preferredKinds.map((kind) => file.assets
@@ -1628,6 +1629,12 @@ async function loadPreview(media, file) {
       } else {
         cached.expires_at = Date.now() + THUMB_CACHE_MS;
         await dbRequest("thumbs", "readwrite", "put", cached);
+      }
+      try {
+        await saveHtmlThumbnailToTelegram(file, blob);
+      } catch (error) {
+        console.warn("Could not save the generated HTML thumbnail to Telegram", error);
+        showActionToast(`HTML thumbnail saved in this browser, but Telegram sync failed: ${error.message}`, "error");
       }
     }
     if (mobile && isVideo && blob.type.startsWith("image/")) {
@@ -1711,6 +1718,30 @@ async function createHtmlThumbnail(htmlBlob) {
     }
   } finally {
     frame.remove();
+  }
+}
+
+async function saveHtmlThumbnailToTelegram(file, thumbnail) {
+  if (!state.client || !state.binPeer || !state.jsonPeer) throw new Error("Connect to Telegram, then try generating the HTML preview again.");
+  const currentFile = await dbRequest("files", "readonly", "get", file.file_id) || file;
+  const existingAsset = (currentFile.assets || []).find((asset) => asset.kind === "html_thumbnail");
+  if (existingAsset) return;
+
+  const assetId = crypto.randomUUID();
+  const previewFile = new File([thumbnail], `bean-gallery-html-${file.file_id.slice(0, 12)}.png`, { type: "image/png" });
+  const uploaded = await state.client.sendFile(state.binPeer, { file: previewFile, caption: `Bean Gallery HTML thumbnail: ${file.path}` });
+  if (!uploaded?.id) throw new Error("Telegram did not return the thumbnail message ID.");
+  try {
+    const manifest = manifestForFile(currentFile);
+    manifest.assets.push({
+      path: currentFile.path, original_size: currentFile.original_size, mtime_ns: currentFile.mtime_ns,
+      asset_id: assetId, kind: "html_thumbnail", size_bytes: thumbnail.size,
+      sha256: await digest(thumbnail), telegram_message_id: Number(uploaded.id),
+    });
+    await postGalleryManifest(manifest, "HTML thumbnail");
+  } catch (error) {
+    await deleteInBatches(state.binPeer, [Number(uploaded.id)]).catch((cleanupError) => console.warn("Could not remove an unindexed HTML thumbnail from Bin", cleanupError));
+    throw error;
   }
 }
 
