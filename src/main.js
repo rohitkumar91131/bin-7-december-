@@ -1073,13 +1073,13 @@ function filteredFiles() {
   const tokens = query.split(/\s+/).filter(Boolean);
   const aliases = new Map([
     ["photo", "photo"], ["photos", "photo"], ["image", "photo"], ["images", "photo"], ["picture", "photo"], ["pictures", "photo"], ["pic", "photo"], ["pics", "photo"],
-    ["video", "video"], ["videos", "video"], ["pdf", "pdf"],
+    ["video", "video"], ["videos", "video"], ["pdf", "pdf"], ["html", "html"], ["htmls", "html"], [".html", "html"], [".htm", "html"], ["webpage", "html"], ["webpages", "html"],
   ]);
   const requestedTypes = new Set(tokens.map((token) => aliases.get(token)).filter(Boolean));
   const textQuery = tokens.filter((token) => !aliases.has(token)).join(" ");
   const photoExtensions = new Set(["jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "heic", "heif", "tif", "tiff"]);
   const videoExtensions = new Set(["mp4", "mov", "mkv", "webm", "avi", "m4v", "3gp", "mpeg", "mpg"]);
-  const typeOf = (item) => photoExtensions.has(item.extension) ? "photo" : videoExtensions.has(item.extension) ? "video" : item.extension === "pdf" ? "pdf" : "other";
+  const typeOf = (item) => photoExtensions.has(item.extension) ? "photo" : videoExtensions.has(item.extension) ? "video" : item.extension === "pdf" ? "pdf" : ["html", "htm"].includes(item.extension) ? "html" : "other";
   const source = state.activeTab === "hidden" ? state.hiddenFiles
     : state.activeTab === "recycleBin" ? state.recycleFiles
       : state.activeTab === "likes" ? state.files.filter((item) => state.likedFileIds.has(item.file_id)) : state.files;
@@ -1088,8 +1088,8 @@ function filteredFiles() {
     if (state.activeTab === "gallery" && state.currentFolderId && state.folderAssignments[item.file_id] !== state.currentFolderId) return false;
     const type = typeOf(item);
     const allowedTypes = requestedTypes.size ? requestedTypes
-      : state.activeTab !== "gallery" ? new Set(["photo", "video", "pdf", "other"])
-        : new Set(["photo", "video"]);
+      : state.activeTab !== "gallery" ? new Set(["photo", "video", "pdf", "html", "other"])
+      : new Set(["photo", "video", "html"]);
     return allowedTypes.has(type) && (!textQuery || `${item.display_name} ${item.path}`.toLowerCase().includes(textQuery));
   });
 }
@@ -2146,7 +2146,7 @@ async function openOriginal(file) {
   $("#modalTitle").textContent = file.display_name;
   $("#modalStatus").textContent = "Fetching original from Telegram…";
   $("#modalWaiting").classList.remove("hidden");
-  $("#fullImage").classList.add("hidden"); video.classList.add("hidden"); $("#fullPdf").classList.add("hidden"); $("#downloadOriginal").classList.add("hidden"); $("#modal").classList.remove("hidden");
+  $("#fullImage").classList.add("hidden"); video.classList.add("hidden"); $("#fullPdf").classList.add("hidden"); $("#fullHtml").classList.add("hidden"); $("#fullHtml").srcdoc = ""; $("#downloadOriginal").classList.add("hidden"); $("#modal").classList.remove("hidden");
   try {
     const blob = await fetchOriginal(file), url = setModalUrl(blob);
     $("#modalWaiting").classList.add("hidden");
@@ -2156,6 +2156,17 @@ async function openOriginal(file) {
     else if (file.extension === "pdf" || blob.type === "application/pdf") {
       const pageCount = await showPdfViewer(blob);
       $("#modalStatus").textContent = `${file.path} · ${formatSize(blob.size)} · ${pageCount} pages · cached for 7 days`;
+    }
+    else if (["html", "htm"].includes(file.extension) || blob.type === "text/html") {
+      const parsed = new DOMParser().parseFromString(await blob.text(), "text/html");
+      const policy = document.createElement("meta");
+      policy.httpEquiv = "Content-Security-Policy";
+      policy.content = "default-src 'none'; img-src data: blob:; media-src data: blob:; style-src 'unsafe-inline' data:; font-src data:;";
+      parsed.head.prepend(policy);
+      const viewer = $("#fullHtml");
+      viewer.srcdoc = `<!doctype html>${parsed.documentElement.outerHTML}`;
+      viewer.classList.remove("hidden");
+      $("#modalStatus").textContent = `${file.path} · ${formatSize(blob.size)} · scripts and external requests blocked`;
     }
     const link = $("#downloadOriginal"); link.href = url; link.download = file.display_name; link.classList.remove("hidden");
   } catch (error) { $("#modalWaiting").classList.add("hidden"); $("#modalStatus").textContent = error.message; }
@@ -2806,7 +2817,7 @@ $("#fullVideo").addEventListener("error", () => {
       : "The video could not be loaded. Use Full HD download to try again.";
   $("#modalStatus").textContent = message;
 });
-$("#closeModal").addEventListener("click", () => { $("#modal").classList.add("hidden"); $("#fullImage").src = ""; const video = $("#fullVideo"); video.pause(); video.removeAttribute("src"); video.load(); $("#fullPdf").classList.add("hidden"); resetPdfViewer(); if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
+$("#closeModal").addEventListener("click", () => { $("#modal").classList.add("hidden"); $("#fullImage").src = ""; const video = $("#fullVideo"); video.pause(); video.removeAttribute("src"); video.load(); $("#fullPdf").classList.add("hidden"); $("#fullHtml").classList.add("hidden"); $("#fullHtml").srcdoc = ""; resetPdfViewer(); if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
 $("#modal").addEventListener("click", (event) => { if (event.target.id === "modal") $("#closeModal").click(); });
 
 cacheWaitingGif().catch((error) => console.warn("Waiting GIF could not be saved in IndexedDB", error));
