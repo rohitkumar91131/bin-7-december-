@@ -1586,6 +1586,7 @@ function pumpPreviewQueue() {
 async function loadPreview(media, file) {
   const mobile = matchMedia("(max-width: 760px)").matches;
   const isVideo = ["mp4", "mov", "mkv", "webm"].includes(file.extension);
+  const isHtml = ["html", "htm"].includes(file.extension);
   const preferredKinds = isVideo ? (mobile ? ["thumbnail"] : ["preview", "thumbnail"])
     : file.extension === "pdf" ? ["pdf_thumbnail", "thumbnail", "preview"]
       : ["thumbnail", "preview"];
@@ -1593,7 +1594,7 @@ async function loadPreview(media, file) {
     .filter((row) => row.kind === kind)
     .sort((a, b) => b.telegram_message_id - a.telegram_message_id)[0])
     .find(Boolean);
-  if (!asset) {
+  if (!asset && !isHtml) {
     media.classList.add("thumb-missing");
     return;
   }
@@ -1601,17 +1602,33 @@ async function loadPreview(media, file) {
   media.dataset.previewLoading = "true";
   let previewUrl = null;
   try {
-    const cached = await dbRequest("thumbs", "readonly", "get", asset.asset_id);
-    let blob = cached?.expires_at > Date.now() ? cached.blob : null;
-    if (blob) {
-      cached.expires_at = Date.now() + THUMB_CACHE_MS;
-      await dbRequest("thumbs", "readwrite", "put", cached);
-    } else if (cached) await dbRequest("thumbs", "readwrite", "delete", asset.asset_id);
-    if (!blob) {
-      const item = await fetchTelegramMedia(file._peer || state.binPeer, asset.telegram_message_id);
-      blob = item.blob;
-      if (asset.sha256 && await digest(blob) !== asset.sha256.toLowerCase()) throw new Error("Preview checksum mismatch.");
-      await dbRequest("thumbs", "readwrite", "put", { asset_id: asset.asset_id, blob, expires_at: Date.now() + THUMB_CACHE_MS });
+    let blob;
+    if (asset) {
+      const cached = await dbRequest("thumbs", "readonly", "get", asset.asset_id);
+      blob = cached?.expires_at > Date.now() ? cached.blob : null;
+      if (blob) {
+        cached.expires_at = Date.now() + THUMB_CACHE_MS;
+        await dbRequest("thumbs", "readwrite", "put", cached);
+      } else if (cached) await dbRequest("thumbs", "readwrite", "delete", asset.asset_id);
+      if (!blob) {
+        const item = await fetchTelegramMedia(file._peer || state.binPeer, asset.telegram_message_id);
+        blob = item.blob;
+        if (asset.sha256 && await digest(blob) !== asset.sha256.toLowerCase()) throw new Error("Preview checksum mismatch.");
+        await dbRequest("thumbs", "readwrite", "put", { asset_id: asset.asset_id, blob, expires_at: Date.now() + THUMB_CACHE_MS });
+      }
+    } else {
+      const cacheId = `html-preview:${file.file_id}`;
+      const cached = await dbRequest("thumbs", "readonly", "get", cacheId);
+      blob = cached?.expires_at > Date.now() ? cached.blob : null;
+      if (!blob) {
+        if (cached) await dbRequest("thumbs", "readwrite", "delete", cacheId);
+        const original = await fetchOriginal(file);
+        blob = await createHtmlThumbnail(original);
+        await dbRequest("thumbs", "readwrite", "put", { asset_id: cacheId, blob, expires_at: Date.now() + THUMB_CACHE_MS });
+      } else {
+        cached.expires_at = Date.now() + THUMB_CACHE_MS;
+        await dbRequest("thumbs", "readwrite", "put", cached);
+      }
     }
     if (mobile && isVideo && blob.type.startsWith("image/")) {
       const bitmap = await createImageBitmap(blob);
@@ -1646,15 +1663,67 @@ async function loadPreview(media, file) {
   }
 }
 
+async function createHtmlThumbnail(htmlBlob) {
+  const parsed = new DOMParser().parseFromString(await htmlBlob.text(), "text/html");
+  parsed.querySelectorAll("script, iframe, frame, object, embed, base").forEach((element) => element.remove());
+  parsed.querySelectorAll('meta[http-equiv="refresh"]').forEach((element) => element.remove());
+  for (const element of parsed.querySelectorAll("*")) {
+    for (const attribute of [...element.attributes]) {
+      if (attribute.name.toLowerCase().startsWith("on")) element.removeAttribute(attribute.name);
+      else if (["src", "href", "poster"].includes(attribute.name.toLowerCase())
+        && attribute.value && !/^(data:|#)/i.test(attribute.value.trim())) element.removeAttribute(attribute.name);
+    }
+  }
+  const policy = document.createElement("meta");
+  policy.httpEquiv = "Content-Security-Policy";
+  policy.content = "default-src 'none'; img-src data:; style-src 'unsafe-inline' data:; font-src data:; script-src 'none';";
+  parsed.head.prepend(policy);
+
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-same-origin");
+  frame.setAttribute("aria-hidden", "true");
+  Object.assign(frame.style, { position: "fixed", left: "-10000px", top: "0", width: "480px", height: "480px", border: "0", opacity: "0", pointerEvents: "none" });
+  const loaded = new Promise((resolve) => { frame.onload = resolve; });
+  frame.srcdoc = `<!doctype html>${parsed.documentElement.outerHTML}`;
+  document.body.append(frame);
+  try {
+    await Promise.race([loaded, new Promise((resolve) => setTimeout(resolve, 2500))]);
+    await Promise.race([frame.contentDocument?.fonts?.ready || Promise.resolve(), new Promise((resolve) => setTimeout(resolve, 1000))]);
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const snapshot = frame.contentDocument.documentElement.cloneNode(true);
+    snapshot.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
+    const markup = new XMLSerializer().serializeToString(snapshot);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480"><foreignObject width="480" height="480">${markup}</foreignObject></svg>`;
+    const svgUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+    try {
+      const image = new Image();
+      image.src = svgUrl;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = 480;
+      canvas.height = 480;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Could not create the HTML thumbnail canvas.");
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      return await new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Could not save the HTML thumbnail image.")), "image/png"));
+    } finally {
+      URL.revokeObjectURL(svgUrl);
+    }
+  } finally {
+    frame.remove();
+  }
+}
+
 function makeCard(file) {
   const article = document.createElement("article"); article.className = "card";
   article.dataset.cardFileId = file.file_id;
   const isVideo = ["mp4", "mov", "mkv", "webm"].includes(file.extension);
+  const isHtml = ["html", "htm"].includes(file.extension);
   const hasPreview = Boolean(file.assets?.length);
   const mobile = matchMedia("(max-width: 760px)").matches;
-  const image = document.createElement(hasPreview ? (isVideo && !mobile ? "video" : "img") : "button"); image.className = hasPreview ? "thumb" : "thumb thumb-placeholder"; image.dataset.openFile = file.file_id;
+  const image = document.createElement(hasPreview ? (isVideo && !mobile ? "video" : "img") : isHtml ? "img" : "button"); image.className = hasPreview || isHtml ? "thumb" : "thumb thumb-placeholder"; image.dataset.openFile = file.file_id;
   if (hasPreview && isVideo && !mobile) { image.muted = true; image.loop = true; image.autoplay = true; image.playsInline = true; image.preload = "none"; image.poster = "/waiting.gif"; image.setAttribute("aria-label", "Video preview"); }
-  else if (hasPreview) { image.loading = "lazy"; image.alt = "Thumbnail"; image.src = "/waiting.gif"; }
+  else if (hasPreview || isHtml) { image.loading = "lazy"; image.alt = isHtml ? "HTML page thumbnail" : "Thumbnail"; image.src = "/waiting.gif"; }
   else { image.type = "button"; image.textContent = `Open ${file.extension.toUpperCase() || "FILE"}`; image.setAttribute("aria-label", `Open ${file.display_name}`); }
   if (image instanceof HTMLImageElement) image.onerror = () => { image.removeAttribute("src"); image.classList.add("thumb-missing"); };
   const media = document.createElement("div"); media.className = "media";
@@ -1873,7 +1942,7 @@ function render(reset = false, preserveCount = false, quiet = false) {
     like.setAttribute("aria-label", liked ? "Remove from likes" : "Add to likes");
     like.textContent = liked ? "♥" : "♡";
     const preview = card.querySelector(".thumb");
-    if (state.previewsVisible && preview.dataset.previewReady !== "true" && !preview.classList.contains("thumb-missing") && file.assets?.length && preview.dataset.previewLoading !== "true") thumbObserver.observe(preview);
+    if (state.previewsVisible && preview.dataset.previewReady !== "true" && !preview.classList.contains("thumb-missing") && (file.assets?.length || ["html", "htm"].includes(file.extension)) && preview.dataset.previewLoading !== "true") thumbObserver.observe(preview);
     return card;
   });
   const topSpacer = document.createElement("div");
