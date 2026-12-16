@@ -42,6 +42,7 @@ let actionToastTimer = null;
 const originalDownloads = new Map();
 const previewQueue = [];
 let previewsInFlight = 0;
+let htmlPreviewInFlight = false;
 function updateStorageSummary() {
   const summary = {
     bytes: state.backedUpFiles.reduce((sum, file) => sum + Math.max(0, Number(file.original_size) || 0), 0),
@@ -1574,12 +1575,18 @@ function pumpPreviewQueue() {
     return;
   }
   const limit = matchMedia("(max-width: 760px)").matches ? 1 : 4;
-  while (previewsInFlight < limit && previewQueue.length) {
-    const job = previewQueue.shift();
+  while (previewsInFlight < limit && previewQueue.length && !htmlPreviewInFlight) {
+    const normalJobIndex = previewQueue.findIndex((job) => !["html", "htm"].includes(job.file.extension));
+    const htmlJobIndex = previewQueue.findIndex((job) => ["html", "htm"].includes(job.file.extension));
+    const jobIndex = normalJobIndex >= 0 ? normalJobIndex : previewsInFlight === 0 ? htmlJobIndex : -1;
+    if (jobIndex < 0) break;
+    const [job] = previewQueue.splice(jobIndex, 1);
     if (!job.media.isConnected || job.media.dataset.previewReady === "true") { job.resolve(); continue; }
+    const isHtml = ["html", "htm"].includes(job.file.extension);
+    if (isHtml) htmlPreviewInFlight = true;
     previewsInFlight++;
     loadPreview(job.media, job.file).finally(() => {
-      previewsInFlight--; job.resolve(); pumpPreviewQueue();
+      previewsInFlight--; if (isHtml) htmlPreviewInFlight = false; job.resolve(); pumpPreviewQueue();
     });
   }
 }
@@ -1664,14 +1671,25 @@ async function loadPreview(media, file) {
   } catch (error) {
     if (previewUrl) { URL.revokeObjectURL(previewUrl); state.urls.delete(previewUrl); }
     media.title = error.message;
-    media.classList.add("thumb-missing");
+    if (isHtml && media.isConnected) {
+      const fallback = document.createElement("button");
+      fallback.type = "button";
+      fallback.className = "thumb thumb-placeholder";
+      fallback.dataset.openFile = file.file_id;
+      fallback.dataset.previewDisabled = "true";
+      fallback.textContent = "Open HTML";
+      fallback.title = `Thumbnail unavailable: ${error.message}`;
+      media.replaceWith(fallback);
+    } else media.classList.add("thumb-missing");
   } finally {
     delete media.dataset.previewLoading;
   }
 }
 
 async function createHtmlThumbnail(htmlBlob) {
+  if (htmlBlob.size > 3 * 1024 * 1024) throw new Error("HTML file is over 3 MiB; automatic thumbnail skipped.");
   const parsed = new DOMParser().parseFromString(await htmlBlob.text(), "text/html");
+  if (parsed.querySelectorAll("*").length > 2500) throw new Error("HTML page is too complex for an automatic thumbnail.");
   parsed.querySelectorAll("script, iframe, frame, object, embed, base").forEach((element) => element.remove());
   parsed.querySelectorAll('meta[http-equiv="refresh"]').forEach((element) => element.remove());
   for (const element of parsed.querySelectorAll("*")) {
@@ -1689,26 +1707,26 @@ async function createHtmlThumbnail(htmlBlob) {
   const frame = document.createElement("iframe");
   frame.setAttribute("sandbox", "allow-same-origin");
   frame.setAttribute("aria-hidden", "true");
-  Object.assign(frame.style, { position: "fixed", left: "-10000px", top: "0", width: "480px", height: "480px", border: "0", opacity: "0", pointerEvents: "none" });
+  Object.assign(frame.style, { position: "fixed", left: "-10000px", top: "0", width: "320px", height: "320px", border: "0", opacity: "0", pointerEvents: "none" });
   const loaded = new Promise((resolve) => { frame.onload = resolve; });
   frame.srcdoc = `<!doctype html>${parsed.documentElement.outerHTML}`;
   document.body.append(frame);
   try {
-    await Promise.race([loaded, new Promise((resolve) => setTimeout(resolve, 2500))]);
-    await Promise.race([frame.contentDocument?.fonts?.ready || Promise.resolve(), new Promise((resolve) => setTimeout(resolve, 1000))]);
+    await Promise.race([loaded, new Promise((resolve) => setTimeout(resolve, 1200))]);
+    await Promise.race([frame.contentDocument?.fonts?.ready || Promise.resolve(), new Promise((resolve) => setTimeout(resolve, 500))]);
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const snapshot = frame.contentDocument.documentElement.cloneNode(true);
     snapshot.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
     const markup = new XMLSerializer().serializeToString(snapshot);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480"><foreignObject width="480" height="480">${markup}</foreignObject></svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"><foreignObject width="320" height="320">${markup}</foreignObject></svg>`;
     const svgUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
     try {
       const image = new Image();
       image.src = svgUrl;
-      await image.decode();
+      await Promise.race([image.decode(), new Promise((_, reject) => setTimeout(() => reject(new Error("HTML thumbnail rendering timed out.")), 3000))]);
       const canvas = document.createElement("canvas");
-      canvas.width = 480;
-      canvas.height = 480;
+      canvas.width = 320;
+      canvas.height = 320;
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Could not create the HTML thumbnail canvas.");
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
@@ -1973,7 +1991,7 @@ function render(reset = false, preserveCount = false, quiet = false) {
     like.setAttribute("aria-label", liked ? "Remove from likes" : "Add to likes");
     like.textContent = liked ? "♥" : "♡";
     const preview = card.querySelector(".thumb");
-    if (state.previewsVisible && preview.dataset.previewReady !== "true" && !preview.classList.contains("thumb-missing") && (file.assets?.length || ["html", "htm"].includes(file.extension)) && preview.dataset.previewLoading !== "true") thumbObserver.observe(preview);
+    if (state.previewsVisible && preview.dataset.previewReady !== "true" && preview.dataset.previewDisabled !== "true" && !preview.classList.contains("thumb-missing") && (file.assets?.length || ["html", "htm"].includes(file.extension)) && preview.dataset.previewLoading !== "true") thumbObserver.observe(preview);
     return card;
   });
   const topSpacer = document.createElement("div");
