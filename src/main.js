@@ -1566,6 +1566,14 @@ async function fetchTelegramMedia(chat, messageId, progressCallback) {
 function showPreview(media, file) {
   return new Promise((resolve) => {
     previewQueue.push({ media, file, resolve });
+    previewQueue.sort((a, b) => {
+      const uploadedDifference = Number(b.file.uploaded_at || 0) - Number(a.file.uploaded_at || 0);
+      if (uploadedDifference) return uploadedDifference;
+      const manifestDifference = Number(b.file._latestManifestId || 0) - Number(a.file._latestManifestId || 0);
+      if (manifestDifference) return manifestDifference;
+      return BigInt(b.file.mtime_ns || "0") > BigInt(a.file.mtime_ns || "0") ? 1
+        : BigInt(b.file.mtime_ns || "0") < BigInt(a.file.mtime_ns || "0") ? -1 : 0;
+    });
     pumpPreviewQueue();
   });
 }
@@ -1578,7 +1586,7 @@ function pumpPreviewQueue() {
   while (previewsInFlight < limit && previewQueue.length && !htmlPreviewInFlight) {
     const normalJobIndex = previewQueue.findIndex((job) => !["html", "htm"].includes(job.file.extension));
     const htmlJobIndex = previewQueue.findIndex((job) => ["html", "htm"].includes(job.file.extension));
-    const jobIndex = normalJobIndex >= 0 ? normalJobIndex : previewsInFlight === 0 ? htmlJobIndex : -1;
+    const jobIndex = previewsInFlight === 0 ? 0 : htmlJobIndex === 0 ? -1 : normalJobIndex;
     if (jobIndex < 0) break;
     const [job] = previewQueue.splice(jobIndex, 1);
     if (!job.media.isConnected || job.media.dataset.previewReady === "true") { job.resolve(); continue; }
