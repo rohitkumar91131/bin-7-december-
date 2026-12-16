@@ -1612,6 +1612,7 @@ async function loadPreview(media, file) {
   try {
     let blob;
     if (asset) {
+      if (isHtml) showActionToast(`Loading HTML thumbnail for ${file.display_name}…`, "working");
       const cached = await dbRequest("thumbs", "readonly", "get", asset.asset_id);
       blob = cached?.expires_at > Date.now() ? cached.blob : null;
       if (blob) {
@@ -1626,12 +1627,16 @@ async function loadPreview(media, file) {
       }
     } else {
       const cacheId = `html-preview:${file.file_id}`;
+      showActionToast(`Preparing HTML thumbnail for ${file.display_name}…`, "working");
       const cached = await dbRequest("thumbs", "readonly", "get", cacheId);
       blob = cached?.expires_at > Date.now() ? cached.blob : null;
       if (!blob) {
         if (cached) await dbRequest("thumbs", "readwrite", "delete", cacheId);
+        showActionToast(`Downloading ${file.display_name}…`, "working");
         const original = await fetchOriginal(file);
+        showActionToast(`Rendering thumbnail for ${file.display_name}…`, "working");
         blob = await createHtmlThumbnail(original);
+        showActionToast(`Saving thumbnail for ${file.display_name}…`, "working");
         await dbRequest("thumbs", "readwrite", "put", { asset_id: cacheId, blob, expires_at: Date.now() + THUMB_CACHE_MS });
       } else {
         cached.expires_at = Date.now() + THUMB_CACHE_MS;
@@ -1672,6 +1677,7 @@ async function loadPreview(media, file) {
     if (previewUrl) { URL.revokeObjectURL(previewUrl); state.urls.delete(previewUrl); }
     media.title = error.message;
     if (isHtml && media.isConnected) {
+      showActionToast(`HTML thumbnail could not be made: ${error.message}`, "error");
       const fallback = document.createElement("button");
       fallback.type = "button";
       fallback.className = "thumb thumb-placeholder";
@@ -1743,10 +1749,14 @@ async function saveHtmlThumbnailToTelegram(file, thumbnail) {
   if (!state.client || !state.binPeer || !state.jsonPeer) throw new Error("Connect to Telegram, then try generating the HTML preview again.");
   const currentFile = await dbRequest("files", "readonly", "get", file.file_id) || file;
   const existingAsset = (currentFile.assets || []).find((asset) => asset.kind === "html_thumbnail");
-  if (existingAsset) return;
+  if (existingAsset) {
+    showActionToast(`HTML thumbnail for ${file.display_name} is already saved to Telegram.`, "success");
+    return;
+  }
 
   const assetId = crypto.randomUUID();
   const previewFile = new File([thumbnail], `bean-gallery-html-${file.file_id.slice(0, 12)}.png`, { type: "image/png" });
+  showActionToast(`Uploading thumbnail for ${file.display_name} to Telegram…`, "working");
   const uploaded = await state.client.sendFile(state.binPeer, { file: previewFile, caption: `Bean Gallery HTML thumbnail: ${file.path}` });
   if (!uploaded?.id) throw new Error("Telegram did not return the thumbnail message ID.");
   try {
@@ -1756,7 +1766,9 @@ async function saveHtmlThumbnailToTelegram(file, thumbnail) {
       asset_id: assetId, kind: "html_thumbnail", size_bytes: thumbnail.size,
       sha256: await digest(thumbnail), telegram_message_id: Number(uploaded.id),
     });
+    showActionToast(`Updating Telegram index for ${file.display_name}…`, "working");
     await postGalleryManifest(manifest, "HTML thumbnail");
+    showActionToast(`HTML thumbnail for ${file.display_name} saved to Telegram.`, "success");
   } catch (error) {
     await deleteInBatches(state.binPeer, [Number(uploaded.id)]).catch((cleanupError) => console.warn("Could not remove an unindexed HTML thumbnail from Bin", cleanupError));
     throw error;
