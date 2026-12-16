@@ -1733,7 +1733,8 @@ async function createHtmlThumbnail(htmlBlob) {
     snapshot.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
     const markup = new XMLSerializer().serializeToString(snapshot);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320"><foreignObject width="320" height="320">${markup}</foreignObject></svg>`;
-    const svgUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+    const svgBlob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const svgUrl = URL.createObjectURL(svgBlob);
     try {
       const image = new Image();
       image.src = svgUrl;
@@ -1744,7 +1745,16 @@ async function createHtmlThumbnail(htmlBlob) {
       const context = canvas.getContext("2d");
       if (!context) throw new Error("Could not create the HTML thumbnail canvas.");
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      return await new Promise((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("Could not save the HTML thumbnail image.")), "image/png"));
+      try {
+        const png = await new Promise((resolve, reject) => {
+          try { canvas.toBlob((blob) => resolve(blob), "image/png"); }
+          catch (error) { reject(error); }
+        });
+        return png || svgBlob;
+      } catch (error) {
+        if (error?.name === "SecurityError") return svgBlob;
+        throw error;
+      }
     } finally {
       URL.revokeObjectURL(svgUrl);
     }
@@ -1763,7 +1773,9 @@ async function saveHtmlThumbnailToTelegram(file, thumbnail) {
   }
 
   const assetId = crypto.randomUUID();
-  const previewFile = new File([thumbnail], `bean-gallery-html-${file.file_id.slice(0, 12)}.png`, { type: "image/png" });
+  const imageType = thumbnail.type.startsWith("image/svg+xml") ? "image/svg+xml" : thumbnail.type || "image/png";
+  const imageExtension = imageType === "image/svg+xml" ? "svg" : "png";
+  const previewFile = new File([thumbnail], `bean-gallery-html-${file.file_id.slice(0, 12)}.${imageExtension}`, { type: imageType });
   showActionToast(`Uploading thumbnail for ${file.display_name} to Telegram…`, "working");
   const uploaded = await state.client.sendFile(state.binPeer, { file: previewFile, caption: `Bean Gallery HTML thumbnail: ${file.path}` });
   if (!uploaded?.id) throw new Error("Telegram did not return the thumbnail message ID.");
