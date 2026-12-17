@@ -42,3 +42,6 @@ the old files table (status done) is read only. The continuous database's comple
 checked by relative path, size and exact mtime_ns and updated after JSON confirmation.
 Existing partial chunks are checked against the original hash, Telegram caption and size.
 V5 progress, configuration and session remain in ~/.bean-uploader. No old login is imported.
+
+V7 supports --credentials to re-enter your API ID and API hash and continue the scan.
+Use the same application at https://my.telegram.org/apps. Hash input is hidden.

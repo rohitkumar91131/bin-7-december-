@@ -12,7 +12,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "public/bean-uploader.zip"
@@ -357,6 +357,33 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         kind, ext, image = backup.previews.generate(pdf)[0]
         self.assertEqual(kind, "pdf_thumbnail")
         self.assertTrue(image.startswith(b"\x89PNG"))
+
+    async def test_rejected_pair_prompts_again_without_losing_history(self):
+        self.db.execute("CREATE TABLE settings(id TEXT PRIMARY KEY,value TEXT)")
+        self.db.executemany("INSERT INTO settings VALUES (?,?)",
+                            [("folders", "saved"), ("api_id", "1"), ("api_hash", "a" * 32)])
+        self.db.execute("INSERT INTO finished VALUES ('uploaded', 5)")
+        rejected, accepted = AsyncMock(), AsyncMock()
+        rejected.start.side_effect = backup.errors.ApiIdInvalidError(request=None)
+        accepted.get_me.return_value = SimpleNamespace(id=9)
+        save = Mock()
+        with patch.object(backup, "TelegramClient", side_effect=[rejected, accepted]), \
+                patch("builtins.input", return_value="2"), \
+                patch.object(backup.getpass, "getpass", return_value="b" * 32):
+            result = await backup.sign_in(self.path.parent, self.db, {"api_id": 1, "api_hash": "a"*32}, save)
+        rejected.disconnect.assert_awaited_once()
+        self.assertEqual(result, (accepted, 9))
+        save.assert_called_once_with(api_id=2, api_hash="b"*32)
+        self.assertEqual(self.db.execute("SELECT * FROM settings").fetchall(), [("folders", "saved")])
+        self.assertTrue(backup.finished(self.db, "uploaded"))
+
+    async def test_bad_input_never_sent_or_saved(self):
+        save = Mock()
+        with patch.object(backup, "TelegramClient") as client, patch("builtins.input", return_value="1"), \
+                patch.object(backup.getpass, "getpass", return_value=""), self.assertRaises(SystemExit):
+            await backup.sign_in(self.path.parent, self.db, {"api_id": 2, "api_hash": "a"*32}, save, True)
+        client.assert_not_called()
+        save.assert_not_called()
 
     async def test_shared_channel_rejected(self):
         class Client:

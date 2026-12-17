@@ -144,7 +144,7 @@ async def run(site, current, args):
     from backup import upload
     watcher = asyncio.create_task(midnight(site, current))
     try:
-        await upload(ROOT, args.folders, watcher.done)
+        await upload(ROOT, args.folders, watcher.done, args.credentials)
         if watcher.done():
             return watcher.result()
         if not args.once:
@@ -157,6 +157,7 @@ async def run(site, current, args):
 def main():
     parser = argparse.ArgumentParser(description="Bean Gallery uploader")
     parser.add_argument("--install", metavar="HTTPS_ORIGIN")
+    parser.add_argument("--credentials", action="store_true", help="Enter API ID and hash again")
     parser.add_argument("--folders", action="store_true", help="Choose folders again")
     parser.add_argument("--once", action="store_true", help="Exit after one scan")
     parser.add_argument("--check", action="store_true", help="Only check for updates")
@@ -185,14 +186,14 @@ def main():
             data = check(site, current)
             if not data and not args.check:
                 data = asyncio.run(run(site, current, args))
-                args.folders = False
+                args.folders = args.credentials = False
             if not data:
                 return
             atomic_write(APP, data)
             print(f"Installed v{version(data)}.", flush=True)
             if args.check:
                 return
-    flags = [flag for flag in ("once", "folders") if getattr(args, flag)]
+    flags = [flag for flag in ("once", "folders", "credentials") if getattr(args, flag)]
     command = [sys.executable, "-I", str(APP), *("--" + f for f in flags)]
     if os.name == "nt":
         # execv on Windows can lose the terminal and mishandle spaces in paths.

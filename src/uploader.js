@@ -75,7 +75,7 @@ function render(os) {
   ].join("; ");
   command("#install", "Install and start", prefix + python + ' -I -c "' + bootstrap + '"');
   command("#manual", "Install local ZIP", prefix + python + " -I bean-uploader.zip --install " + site);
-  for (const [label, flag] of [["Start or resume", ""], ["Scan once and exit", " --once"], ["Change folders", " --folders"], ["Check and install updates", " --check"]]) {
+  for (const [label, flag] of [["Start or resume", ""], ["Scan once and exit", " --once"], ["Change folders", " --folders"], ["Re-enter Telegram API credentials", " --credentials"], ["Check and install updates", " --check"]]) {
     command("#commands", label, run + flag);
   }
 }

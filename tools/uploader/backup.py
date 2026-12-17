@@ -414,7 +414,46 @@ async def upload_file(client, db, media, manifests, path, updating, initial=None
         print(f"JSON confirmed: {path.name} (message {mid})", flush=True)
 
 
-async def upload(root, reselect, updating):
+def valid_pair(api_id, api_hash):
+    return (type(api_id) is int and 0 < api_id < 2**31 and isinstance(api_hash, str)
+            and len(api_hash) == 32 and all(c in "0123456789abcdefABCDEF" for c in api_hash))
+
+
+async def sign_in(root, db, config, save, replace=False):
+    api_id, api_hash = config.get("api_id"), config.get("api_hash")
+    if replace:
+        api_id = None
+    for _ in range(3):
+        if not valid_pair(api_id, api_hash):
+            print("Use the API ID and hash from the same app at https://my.telegram.org/apps")
+            raw = input("Telegram API ID: ").strip()
+            api_id = int(raw) if raw.isdecimal() and len(raw) <= 10 else None
+            api_hash = getpass.getpass("API hash (hidden): ").strip()
+            if not valid_pair(api_id, api_hash):
+                print("Expected a positive numeric API ID and a 32-character hexadecimal hash.")
+                continue
+        client = TelegramClient(str(root / "account"), api_id, api_hash)
+        try:
+            await client.start()
+            owner = (await client.get_me()).id
+            if config.get("owner", owner) != owner:
+                raise SystemExit("Account changed. Use the original Telegram account.")
+            save(api_id=api_id, api_hash=api_hash)
+            return client, owner
+        except errors.ApiIdInvalidError:
+            await client.disconnect()
+            if (api_id, api_hash) == (config.get("api_id"), config.get("api_hash")):
+                with db:
+                    db.execute("DELETE FROM settings WHERE id IN ('api_id','api_hash')")
+            print("Telegram rejected the API ID and hash. Recheck both values.")
+            api_id = None
+        except BaseException:
+            await client.disconnect()
+            raise
+    raise SystemExit("Sign-in stopped. Check your API credentials and run again. Backup history is intact.")
+
+
+async def upload(root, reselect, updating, credentials=False):
     with closing(sqlite3.connect(root / "progress.sqlite3", uri=True)) as db:
         db.executescript("""
             CREATE TABLE IF NOT EXISTS chunks(id TEXT PRIMARY KEY, message INTEGER NOT NULL);
@@ -432,14 +471,8 @@ async def upload(root, reselect, updating):
 
         if reselect or not config.get("folders"):
             save(folders=choose_folders(root))
-        if not config.get("api_id"):
-            save(api_id=int(input("Telegram API ID: ")), api_hash=getpass.getpass("API hash: ").strip())
-        client = TelegramClient(str(root / "account"), config["api_id"], config["api_hash"])
+        client, owner = await sign_in(root, db, config, save, credentials)
         try:
-            await client.start()
-            owner = (await client.get_me()).id
-            if config.get("owner", owner) != owner:
-                raise SystemExit("Account changed. Use the original Telegram account.")
             bin_id, json_id = config.get("bin_id"), config.get("json_id")
             if history.active:
                 if (bin_id, json_id) not in ((None, None), MOBILE_CHANNELS):
