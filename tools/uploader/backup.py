@@ -280,49 +280,84 @@ def amount(size):
     return f"{size} B"
 
 
-class UploadProgress:
-    """Track original bytes in this scan, excluding previews and metadata."""
-    def __init__(self, total_files, total_bytes):
-        self.total_files = total_files
-        self.total_bytes = total_bytes
-        self.completed = self.confirmed = self.deferred = 0
-        self.size = self.offset = 0
-        self.last = 0
+def totals(files, size, completed, done, deferred):
+    percent = 100 * done / size if size else 100
+    return [
+        f"Files: {completed}/{files} done | {files - completed} left",
+        f"Overall: {amount(done)} / {amount(size)} ({percent:.1f}%)",
+        f"Remaining: {amount(size - done)} | Deferred: {deferred}",
+    ]
+
+
+class Dashboard:
+    """Both workers render through one terminal cursor on the same event loop."""
+    def __init__(self):
+        self.lanes = []
+        self.last = self.live_rows = 0
+
+    def lines(self):
+        rows = totals(sum(p.total_files for p in self.lanes),
+                      sum(p.total_bytes for p in self.lanes),
+                      sum(p.completed for p in self.lanes),
+                      sum(p.confirmed + p.current for p in self.lanes),
+                      sum(p.deferred for p in self.lanes))
+        for lane in self.lanes:
+            rows.extend(lane.status())
+        return rows
+
+    def log(self, message):
         self.live_rows = 0
+        print(message, flush=True)
 
-    def lines(self, current=0):
-        done = self.confirmed + current
-        percent = 100 * done / self.total_bytes if self.total_bytes else 100
-        return [
-            f"Files: {self.completed}/{self.total_files} done | {self.total_files - self.completed} left",
-            f"Overall: {amount(done)} / {amount(self.total_bytes)} ({percent:.1f}%)",
-            f"Remaining: {amount(self.total_bytes - done)} | Deferred: {self.deferred}",
-        ]
-
-    def start(self, path, size):
-        self.size, self.offset = size, 0
-        print(f"\nCurrent file: {path.name} ({amount(size)})", flush=True)
-
-    def display(self, stage, current, force=False):
+    def render(self, force=False):
         now = time.monotonic()
         tty = sys.stdout.isatty() and os.name != "nt" and os.getenv("TERM") != "dumb"
         if not force and now - self.last < (0.5 if tty else 5):
             return
         self.last = now
-        rows = self.lines(current)
-        rows.append(f"{stage} | File: {100 * current / self.size:.1f}%")
-        rows.append(f"{amount(current)} / {amount(self.size)}")
-        width = shutil.get_terminal_size().columns
+        rows = self.lines()
+        width, height = shutil.get_terminal_size()
         if tty and width > 1:
             rows = [row[i:i + width - 1] for row in rows for i in range(0, len(row), width - 1)]
-        live = tty and width > 1 and len(rows) < shutil.get_terminal_size().lines
         if self.live_rows:
             print(f"\033[{self.live_rows}A\033[J", end="")
         print(*rows, sep="\n", flush=True)
-        self.live_rows = len(rows) if live else 0
+        self.live_rows = len(rows) if tty and width > 1 and len(rows) < height else 0
+
+
+class UploadProgress:
+    def __init__(self, total_files, total_bytes, label="Upload", dashboard=None):
+        self.total_files = total_files
+        self.total_bytes = total_bytes
+        self.completed = self.confirmed = self.deferred = 0
+        self.size = self.offset = self.current = 0
+        self.label = label
+        self.stage = "Waiting" if total_files else "Idle"
+        self.name = ""
+        self.dashboard = dashboard or Dashboard()
+        self.dashboard.lanes.append(self)
+
+    def lines(self, current=0):
+        return totals(self.total_files, self.total_bytes, self.completed,
+                      self.confirmed + current, self.deferred)
+
+    def status(self):
+        title = f"{self.label} [{self.completed}/{self.total_files}]"
+        if not self.size:
+            return [f"{title} {self.stage}"]
+        return [f"{title} {self.name}",
+                f"{self.stage} | {100 * self.current / self.size:.1f}% | {amount(self.current)}/{amount(self.size)}"]
+
+    def start(self, path, size):
+        self.size, self.offset = size, 0
+        self.name = "".join(c for c in path.name if c.isprintable())
+        self.display("Starting", 0, force=True)
+
+    def display(self, stage, current, force=False):
+        self.stage, self.current = stage, current
+        self.dashboard.render(force)
 
     def callback(self, stage, length):
-        # Telethon reports an absolute byte count per attempt, not a delta.
         base = self.offset
 
         def update(sent, total):
@@ -330,13 +365,14 @@ class UploadProgress:
         return update
 
     def finish(self, success):
-        self.live_rows = 0
         if success:
             self.completed += 1
             self.confirmed += self.size
         else:
             self.deferred += 1
-        print(*self.lines(), sep="\n", flush=True)
+        self.size = self.current = 0
+        self.stage = "Waiting" if self.completed + self.deferred < self.total_files else "Idle"
+        self.dashboard.render(force=True)
 
 
 async def retry(request, updating, guard, progress=None):
@@ -351,13 +387,14 @@ async def retry(request, updating, guard, progress=None):
             wait = delay
             delay = min(60, delay * 2)
         if progress:
-            progress.live_rows = 0
-        print(f"Telegram unavailable. Retrying in {wait}s.", flush=True)
+            progress.display(f"Retry in {wait}s", progress.offset, force=True)
+        else:
+            print(f"Telegram unavailable. Retrying in {wait}s.", flush=True)
         await asyncio.sleep(wait)
 
 
 async def send(client, peer, data, name, tag, updating, guard, progress=None, stage=""):
-    callback = progress.callback(stage, len(data)) if progress else None
+    callback = progress.callback(stage, len(data)) if progress and stage else None
 
     async def request():
         document = io.BytesIO(data)
@@ -371,12 +408,12 @@ async def send(client, peer, data, name, tag, updating, guard, progress=None, st
     return await retry(request, updating, guard, progress)
 
 
-async def verify_parts(client, media, parts, updating, guard, captions):
+async def verify_parts(client, media, parts, updating, guard, captions, progress):
     missing = []
     for start in range(0, len(parts), 100):
         batch = parts[start:start + 100]
         ids = [part["telegram_message_id"] for part in batch]
-        messages = await retry(lambda: client.get_messages(media, ids=ids), updating, guard)
+        messages = await retry(lambda: client.get_messages(media, ids=ids), updating, guard, progress)
         if messages is None:
             return None
         by_id = {msg.id: msg for msg in messages if msg}
@@ -442,8 +479,7 @@ async def upload_file(client, db, media, manifests, path, updating, initial=None
         # Recheck Telegram before publishing the index. Re-read only missing ranges.
         for attempt in range(4):
             progress.display("Checking parts", progress.offset, force=True)
-            progress.live_rows = 0
-            missing = await verify_parts(client, media, parts, updating, guard, captions)
+            missing = await verify_parts(client, media, parts, updating, guard, captions, progress)
             if missing is None:
                 return
             if not missing:
@@ -473,32 +509,71 @@ async def upload_file(client, db, media, manifests, path, updating, initial=None
     if updating():
         return
     guard()
-    print("Preparing previews…", flush=True)
+    progress.display("Preparing previews", size, force=True)
     try:
         generated = await asyncio.to_thread(previews.generate, path)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f"Preview unavailable for {path.name} ({type(error).__name__}). Keeping original.")
+        progress.dashboard.log(f"Preview unavailable for {path.name} ({type(error).__name__}). Keeping original.")
         generated = []
     assets = []
     for kind, extension, payload in generated:
         checksum = digest(payload)
         aid = digest(f"{key}:{kind}:{checksum}".encode())
-        message_id = await send(client, media, payload, f"{aid}.{extension}", aid, updating, guard)
+        message_id = await send(client, media, payload, f"{aid}.{extension}", aid, updating, guard, progress)
         if message_id is None:
             return
         assets.append(dict(path=path.as_posix(), original_size=size, mtime_ns=stamp,
                            asset_id=aid, kind=kind, size_bytes=len(payload), sha256=checksum,
                            telegram_message_id=message_id))
     manifest = dict(schema="ubuntu-linked-backup-v1", batch_id=key, parts=parts, assets=assets)
-    print("Saving JSON…", flush=True)
-    mid = await send(client, manifests, json.dumps(manifest).encode(), f"{key}.json", key, updating, guard)
+    progress.display("Saving JSON", size, force=True)
+    mid = await send(client, manifests, json.dumps(manifest).encode(), f"{key}.json", key, updating, guard, progress)
     if mid is not None:
         with db:
             db.execute("INSERT INTO finished VALUES (?,?)", (key, mid))
             if history:
                 history.record(path, size, stamp)
-        print(f"JSON confirmed: {path.name} (message {mid})", flush=True)
+        progress.dashboard.log(f"JSON confirmed: {path.name} (message {mid})")
         return True
+
+
+async def upload_queues(client, db, media, manifests, pending, updating, history):
+    # One worker per size class. All SQLite transactions are synchronous and
+    # contain no await, so neither worker can commit the other's changes.
+    small, large = [], []
+    for path, initial in pending.items():
+        queue = small if initial[2] <= CHUNK else large
+        queue.append((path, initial))
+    dashboard = Dashboard()
+
+    async def worker(queue, progress):
+        for path, initial in queue:
+            if updating():
+                break
+            try:
+                success = await upload_file(client, db, media, manifests, path, updating,
+                                            initial, history, progress)
+            except OSError as error:
+                success = False
+                dashboard.log(f"Skipped {path}: {error}. Retry on next launch.")
+            if not success and updating():
+                break
+            progress.finish(success)
+            await asyncio.sleep(0)
+
+    tasks = []
+    for label, queue in (("Small", small), ("Large", large)):
+        lane = UploadProgress(len(queue), sum(info[2] for _, info in queue), label, dashboard)
+        tasks.append(asyncio.create_task(worker(queue, lane)))
+    try:
+        dashboard.render(force=True)
+        await asyncio.gather(*tasks)
+    finally:
+        # Do not disconnect the shared client while another worker is active.
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    return dashboard
 
 
 def valid_pair(api_id, api_hash):
@@ -599,19 +674,6 @@ async def upload(root, reselect, updating, credentials=False):
             if pending:
                 print(f"Checking {len(pending)} files for changes over {STABLE_SECONDS}s.", flush=True)
                 await asyncio.sleep(STABLE_SECONDS)
-            progress = UploadProgress(len(pending), sum(info[2] for info in pending.values()))
-            print("Upload queue", *progress.lines(), sep="\n", flush=True)
-            for path, initial in pending.items():
-                if updating():
-                    break
-                try:
-                    success = await upload_file(client, db, media, manifests, path, updating,
-                                                initial, history, progress)
-                except OSError as error:
-                    success = False
-                    print(f"Skipped {path}: {error}. Retry on next launch.")
-                if not success and updating():
-                    break
-                progress.finish(success)
+            await upload_queues(client, db, media, manifests, pending, updating, history)
         finally:
             await client.disconnect()

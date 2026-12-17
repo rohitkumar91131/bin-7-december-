@@ -220,6 +220,52 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(self.sent[-1][1])["parts"][0]["telegram_message_id"], 99)
         self.assertTrue(history.done(self.path, 8, stamp))
 
+    async def test_small_files_finish_while_large_upload_is_blocked(self):
+        small = self.path.with_name("small.bin")
+        boundary = self.path.with_name("boundary.bin")
+        small.write_bytes(b"x")
+        boundary.write_bytes(b"ABCD")
+        pending = {p: backup.snapshot(p) for p in (self.path, small, boundary)}
+        started, release = asyncio.Event(), asyncio.Event()
+        original = self.send_file
+        completed = []
+
+        async def transfer(peer, document, **kwargs):
+            if document.getvalue() == b"1234":
+                started.set()
+                await release.wait()
+            if document.getvalue() == b"x":
+                await started.wait()
+            if peer == "JSON":
+                name = Path(json.loads(document.getvalue())["parts"][0]["path"]).name
+                completed.append(name)
+                if name == boundary.name:
+                    release.set()
+            return await original(peer, document, **kwargs)
+
+        with patch.object(self, "send_file", transfer):
+            dashboard = await asyncio.wait_for(backup.upload_queues(
+                self, self.db, "Bin", "JSON", pending, lambda: False, None), 5)
+        self.assertEqual(completed, [small.name, boundary.name, self.path.name])
+        self.assertEqual([lane.completed for lane in dashboard.lanes], [2, 1])
+        self.assertEqual(dashboard.lines()[1], "Overall: 14 B / 14 B (100.0%)")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM finished").fetchone()[0], 3)
+
+    async def test_combined_inflight_progress_and_empty_lane(self):
+        board = backup.Dashboard()
+        small = backup.UploadProgress(1, 4, "Small", board)
+        large = backup.UploadProgress(1, 12, "Large", board)
+        small.start(self.path, 4)
+        large.start(self.path, 12)
+        small.display("Sending", 2)
+        large.display("Sending", 6)
+        self.assertEqual(board.lines()[1], "Overall: 8 B / 16 B (50.0%)")
+        small.finish(True)
+        self.assertEqual(board.lines()[1], "Overall: 10 B / 16 B (62.5%)")
+        result = await backup.upload_queues(self, self.db, "Bin", "JSON",
+                                            {self.path: backup.snapshot(self.path)}, lambda: False, None)
+        self.assertEqual([lane.completed for lane in result.lanes], [0, 1])
+
     def test_live_totals_and_deferred(self):
         report = backup.UploadProgress(3, 5_000_000_000)
         report.start(self.path, 2_000_000_000)

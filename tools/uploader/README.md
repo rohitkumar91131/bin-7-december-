@@ -50,3 +50,7 @@ V8 shows current file and part progress plus counts and sizes for this scan's up
 Previously completed files, thumbnails and metadata are excluded. Sizes use decimal GB/MB.
 Resumed parts count once as processed. A file counts as done after JSON confirmation.
 Deferred files remain in the outstanding total until the next scan.
+
+V9 splits the scan into two concurrent queues. Small handles files up to and including 10 MiB.
+Large handles files above 10 MiB. Each queue works on one file at a time using the same account.
+The terminal shows both queues and combined totals. Both share bandwidth and Telegram limits.
