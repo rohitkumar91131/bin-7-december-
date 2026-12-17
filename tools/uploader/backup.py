@@ -7,12 +7,15 @@ import json
 import os
 import shutil
 import sqlite3
+import stat
+import threading
 import sys
 import time
 import subprocess
 
 import previews
 from contextlib import closing
+from itertools import islice
 from pathlib import Path
 
 from telethon import TelegramClient, errors, functions, utils
@@ -31,7 +34,10 @@ def temporary(path):
 
 
 def snapshot(path):
-    info = path.stat()
+    return stat_key(path.stat())
+
+
+def stat_key(info):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
@@ -70,7 +76,17 @@ class MobileHistory:
             return
         if self.old:
             db.execute("ATTACH DATABASE ? AS legacy", (old.resolve().as_uri() + "?mode=ro",))
-            db.execute("SELECT path, size, mtime_ns, status FROM legacy.files LIMIT 0")
+            self.lookup = "SELECT 1 FROM legacy.files WHERE path=? AND size=? AND mtime_ns=? AND status='done'"
+            plan = db.execute("EXPLAIN QUERY PLAN " + self.lookup, ("", 0, 0))
+            if any("SCAN " in row[3] for row in plan):
+                # Some legacy databases have no path index. Never change the original database.
+                print("Indexing legacy upload history for this run…", flush=True)
+                db.execute("""CREATE TEMP TABLE old_done(path TEXT, size INTEGER, mtime_ns INTEGER,
+                            PRIMARY KEY(path,size,mtime_ns)) WITHOUT ROWID""")
+                with db:
+                    db.execute("""INSERT OR IGNORE INTO temp.old_done
+                                  SELECT path,size,mtime_ns FROM legacy.files WHERE status='done'""")
+                self.lookup = "SELECT 1 FROM temp.old_done WHERE path=? AND size=? AND mtime_ns=?"
         db.execute("ATTACH DATABASE ? AS mobile", (str(current),))
         db.execute("""CREATE TABLE IF NOT EXISTS mobile.completed(
             path TEXT NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL,
@@ -93,9 +109,7 @@ class MobileHistory:
         if self.db.execute("SELECT 1 FROM mobile.completed WHERE path=? AND size=? AND mtime_ns=?",
                            args).fetchone():
             return True
-        return self.old and bool(self.db.execute(
-            "SELECT 1 FROM legacy.files WHERE path=? AND size=? AND mtime_ns=? AND status='done'",
-            args).fetchone())
+        return self.old and bool(self.db.execute(self.lookup, args).fetchone())
 
     def record(self, path, size, stamp):
         relative = self.relative(path)
@@ -246,47 +260,116 @@ def choose_folders(root):
     return [str(path) for path in folders]
 
 
-def files(folders, root, denied=None):
-    if denied is None:
-        denied = set()
-
-    def scan_error(error):
-        if isinstance(error, PermissionError):
-            if error.filename:
-                denied.add(str(error.filename))
-        else:
+def scan_entries(folders, root, denied, status, cancelled):
+    """Read each directory once, reusing the stat result for every regular file."""
+    stack = [Path(name) for name in reversed(folders)]
+    seen = set()
+    while stack and not cancelled.is_set():
+        directory = stack.pop()
+        status["folder"] = directory
+        if directory in seen or str(directory) in denied or any(str(p) in denied for p in directory.parents):
+            continue
+        seen.add(directory)
+        try:
+            if directory.resolve() != directory or private_folder(directory, root):
+                continue
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if cancelled.is_set():
+                        return
+                    if entry.name.startswith(".") or entry.path in denied:
+                        continue
+                    path = Path(entry.path)
+                    if entry.name.lower().endswith(SIDECARS):
+                        status.setdefault("downloads", set()).add(path.with_suffix(""))
+                        continue
+                    try:
+                        if temporary(path) or entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            if not getattr(path, "is_junction", lambda: False)():
+                                stack.append(path)
+                            continue
+                        if not entry.is_file(follow_symlinks=False):
+                            continue
+                        info = entry.stat(follow_symlinks=False)
+                        if stat.S_ISREG(info.st_mode) and os.access(path, os.R_OK):
+                            yield path, stat_key(info)
+                    except PermissionError:
+                        denied.add(str(path))
+                    except OSError as error:
+                        print(error)
+        except PermissionError:
+            denied.add(str(directory))
+        except OSError as error:
             print(error)
 
-    def allowed(path):
-        if str(path) in denied:
-            return False
-        try:
-            return (not path.name.startswith(".") and not temporary(path) and not path.is_symlink()
-                    and not getattr(path, "is_junction", lambda: False)()
-                    and not private_folder(path.resolve(), root))
-        except PermissionError:
-            denied.add(str(path))
-            return False
 
-    for folder in folders:
-        path = Path(folder)
-        if str(path) in denied or any(str(parent) in denied for parent in path.parents):
-            continue
-        try:
-            if path.resolve() != path or private_folder(path, root):
-                continue
-        except PermissionError:
-            denied.add(str(path))
-            continue
-        for base, dirs, names in os.walk(folder, onerror=scan_error, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if allowed(Path(base) / d))
-            for name in sorted(names):
-                path = Path(base) / name
-                try:
-                    if allowed(path) and path.is_file() and os.access(path, os.R_OK):
-                        yield path
-                except PermissionError:
-                    continue
+def files(folders, root, denied=None):
+    entries = scan_entries(folders, root, denied if denied is not None else set(), {}, threading.Event())
+    for path, _ in entries:
+        yield path
+
+
+async def scan_pending(db, folders, root, history, denied, updating):
+    pending = {}
+    checked = backed_up = pending_bytes = 0
+    status = {"folder": "Starting…", "downloads": set()}
+    started = time.monotonic()
+    cancelled = threading.Event()
+    entries = scan_entries(folders, root, denied, status, cancelled)
+
+    def report(label):
+        elapsed = int(time.monotonic() - started)
+        print(f"{label} {elapsed}s | Checked {checked} | Already backed up {backed_up} | "
+              f"Pending {len(pending)} ({amount(pending_bytes)})", flush=True)
+        if label == "Scanning":
+            print(f"Folder: {status['folder']}", flush=True)
+
+    async def heartbeat():
+        while True:
+            await asyncio.sleep(2)
+            report("Scanning")
+
+    def batch():
+        group = []
+        deadline = time.monotonic() + 0.5
+        for entry in islice(entries, 256):
+            group.append(entry)
+            if time.monotonic() >= deadline:
+                break
+        return group
+
+    monitor = asyncio.create_task(heartbeat())
+    try:
+        while not updating():
+            group = await asyncio.to_thread(batch)
+            if not group:
+                break
+            # Share a short read transaction instead of opening one per query on Android.
+            with db:
+                db.execute("BEGIN")
+                for path, initial in group:
+                    checked += 1
+                    size, stamp = initial[2:4]
+                    if not size:
+                        continue
+                    if history.done(path, size, stamp) or finished(db, file_key(path, size, stamp)):
+                        backed_up += 1
+                        continue
+                    pending[path] = initial
+                    pending_bytes += size
+        # The companion file can appear before or after the original in a directory.
+        for path in status["downloads"]:
+            initial = pending.pop(path, None)
+            if initial:
+                pending_bytes -= initial[2]
+        report("Scan stopped" if updating() else "Scan complete")
+        return pending
+    finally:
+        cancelled.set()
+        monitor.cancel()
+        await asyncio.gather(monitor, return_exceptions=True)
 
 
 async def channel(client, title, saved):
@@ -692,35 +775,22 @@ async def upload(root, reselect, updating, credentials=False):
             save(owner=owner, bin_id=utils.get_peer_id(media), json_id=utils.get_peer_id(manifests))
             # Observe all pending files together so the quiet period costs one wait per scan.
             print("Scanning folders for pending files…", flush=True)
-            pending = {}
-            skipped = 0
             denied = set(config.get("denied_paths", []))
-            for path in files(config["folders"], root, denied):
-                await asyncio.sleep(0)
-                if updating():
-                    return
-                try:
-                    initial = snapshot(path)
-                    if history.done(path, initial[2], initial[3]):
-                        skipped += 1
-                        continue
-                    if initial[2] and not finished(db, file_key(path, initial[2], initial[3])):
-                        check_source(path, initial)
-                        pending[path] = initial
-                except PermissionError:
-                    denied.add(str(path))
-                except OSError as error:
-                    print(f"Skipped {path}: {error}. Retry on next launch.")
+            pending = await scan_pending(db, config["folders"], root, history, denied, updating)
+            if updating():
+                return
             if len(denied) > len(config.get("denied_paths", [])):
                 save(denied_paths=sorted(denied))
             if all(folder in denied for folder in config["folders"]):
                 print("No accessible folders. Restore storage access and run with --folders.")
                 return
-            if history.active:
-                print(f"Skipped {skipped} files already in mobile history.", flush=True)
             if pending:
                 print(f"Checking {len(pending)} files for changes over {STABLE_SECONDS}s.", flush=True)
-                await asyncio.sleep(STABLE_SECONDS)
+                for remaining in range(STABLE_SECONDS, 0, -5):
+                    if updating():
+                        return
+                    print(f"Download stability check: {remaining}s left", flush=True)
+                    await asyncio.sleep(min(5, remaining))
             await upload_queues(client, db, media, manifests, pending, updating, history)
         finally:
             await client.disconnect()

@@ -61,7 +61,7 @@
     <section>
       <h2>Run and manage</h2>
       <p>Use the same Start or resume command in Termux, Linux, macOS and Windows PowerShell. It runs the installed ZIP directly and requires Python 3.10+ available as <code>python3</code>.</p>
-      <p>Small files (up to 10 MiB) and larger files upload in parallel, one file per queue. The terminal shows both current files and parts, overall progress, and remaining files and bytes for this scan. Resumed parts count once. Files count as done after JSON confirmation. Deferred files stay in the remaining total.</p>
+      <p>During a scan, the terminal shows the current folder, elapsed time and pending size. Totals can change as download markers are found. Small files (up to 10 MiB) and larger files upload in parallel, one file per queue. The terminal shows both current files and parts, overall progress, and remaining files and bytes for this scan. Resumed parts count once. Files count as done after JSON confirmation. Deferred files stay in the remaining total.</p>
       <p>Each launch checks for updates and scans once. Leave the terminal open for automatic updates at midnight in your device’s time zone. A sleeping device checks on wake, a stopped uploader checks on next launch. Restart to scan for new files.</p>
       <div id="commands"></div>
       <p>Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop. Stop an active upload before starting another. From V11, you can start a new scan while the previous one waits for midnight. The idle watcher will exit.</p>

@@ -69,3 +69,7 @@ After granting storage permission, run with --folders and confirm your selection
 
 V13 generates CSV table thumbnails locally for new uploads using the first seven rows
 and up to three columns. No extra packages are required. Search csv in Bean Gallery.
+
+V14 reports the current scan folder, elapsed time, checked files, backup matches and pending size.
+Scan totals are provisional until all download markers have been checked. Unindexed legacy history
+uses a temporary lookup table without modifying the original files table.

@@ -259,6 +259,40 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         mobile.close()
         return backup.MobileHistory(self.db, directory, self.path.parent)
 
+    async def test_batch_scan_counts_and_history_index(self):
+        folder = self.path.parent
+        history = self.make_history()
+        plan = self.db.execute("EXPLAIN QUERY PLAN " + history.lookup, ("", 0, 0))
+        self.assertIn("SEARCH", plan.fetchone()[3])
+        for n in range(300):
+            (folder / f"sample-{n}.jpg").write_bytes(b"abc")
+        (folder / "sample-3.jpg.aria2").touch()
+        (folder / "empty").touch()
+        saved = folder / "sample-4.jpg"
+        key = backup.file_key(saved, 3, saved.stat().st_mtime_ns)
+        with self.db:
+            self.db.execute("INSERT INTO finished VALUES(?, 1)", (key,))
+        with patch("builtins.print") as output:
+            pending = await backup.scan_pending(self.db, [str(folder)] * 2, folder / "state",
+                                                history, set(), lambda: False)
+        self.assertEqual(len(pending), 298)
+        self.assertNotIn(saved, pending)
+        self.assertNotIn(self.path, pending)
+        self.assertNotIn(folder / "sample-3.jpg", pending)
+        self.assertIn("Already backed up 2 | Pending 298 (894 B)", output.call_args.args[0])
+
+    async def test_scan_heartbeat_while_storage_is_slow(self):
+        folder = self.path.parent
+        history = self.make_history()
+        original = os.scandir
+        def slow(path):
+            if path == folder:
+                backup.time.sleep(2.2)
+            return original(path)
+        with patch.object(os, "scandir", slow), patch("builtins.print") as output:
+            await backup.scan_pending(self.db, [str(folder)], folder / "state", history, set(), lambda: False)
+        self.assertTrue(any(f"Folder: {folder}" in call.args[0] for call in output.call_args_list))
+
     async def test_mobile_history_skip_and_changes(self):
         history = self.make_history()
         stamp = self.path.stat().st_mtime_ns
