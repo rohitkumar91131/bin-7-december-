@@ -40,6 +40,16 @@ Use HTTPS (the Vercel URL) for reliable browser storage and Telegram WebSocket a
 
 ## Bean Uploader
 
+Settings → Copy Run Command and a two-second hold on Settings both copy the same command on every platform.
+
+```sh
+python3 -I "$HOME/.bean-uploader/uploader.zip"
+```
+
+V10 uses the installed ZIP directly. On Android it still uses the legacy mobile SQLite history
+under `~/telegram-backup/data` without installing or replacing the old Python script.
+Stop the old process before running the ZIP. On Windows use PowerShell with Python 3.10+ available as `python3`.
+
 Settings → Download Uploader opens the public `/download-uploader` guide.
 The guide uses the current HTTPS origin for both installation and updates. Use a stable production domain.
 The executable ZIP includes Python sources and dependencies. It creates separate private state in

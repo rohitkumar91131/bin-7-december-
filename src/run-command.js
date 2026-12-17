@@ -4,10 +4,8 @@ export function platform(ua = navigator.userAgent) {
   return /Mac/i.test(ua) ? "mac" : "linux";
 }
 
-export function runCommand(os = platform()) {
-  if (os === "android") return "python ~/telegram-backup/backup.py";
-  const python = os === "windows" ? "py -3" : "python3";
-  return python + ' -I "$HOME/.bean-uploader/uploader.zip"';
+export function runCommand() {
+  return 'python3 -I "$HOME/.bean-uploader/uploader.zip"';
 }
 
 export function bindSettingsHold(button, toggle, copy) {

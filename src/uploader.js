@@ -4,7 +4,7 @@ const $ = (selector) => document.querySelector(selector);
 const site = location.origin;
 const systems = {
   android: ["python", "Open Termux. The command installs Python, FFmpeg and Poppler and requests shared storage access. Tap Allow when prompted.", "/sdcard/DCIM"],
-  windows: ["py -3", "Open PowerShell with Python 3.10+ and the Python launcher installed.", "C:\\Users\\YourName\\Pictures"],
+  windows: ["py -3", "Open PowerShell with Python 3.10+ and the Python launcher installed. If python3 is unavailable, run Set-Alias python3 (py -3 -c 'import sys; print(sys.executable)') in this window first.", "C:\\Users\\YourName\\Pictures"],
   mac: ["python3", "Open Terminal with Python 3.10+ installed. Allow access to your selected folders when prompted.", "/Users/yourname/Pictures"],
   linux: ["python3", "Open a terminal with Python 3.10+ installed.", "/home/yourname/Pictures"],
 };
@@ -48,7 +48,7 @@ function render(os) {
     command("#repairCommands", "Verify FFmpeg", "ffmpeg -version && ffprobe -version");
   }
   const prefix = os === "android" ? "pkg update -y && pkg install -y python libjxl ffmpeg poppler && ffmpeg -version && ffprobe -version && termux-setup-storage && " : "";
-  const run = runCommand(os);
+  const run = runCommand();
   if (os === "android") {
     $("#scheduleHelp").textContent = "Termux cannot guarantee an exact midnight wake-up. Keep the session running or relaunch it to check for updates.";
   } else if (os === "windows") {

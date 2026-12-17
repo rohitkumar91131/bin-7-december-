@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import importlib.util
 import json
+import os
 import shutil
 import sqlite3
 import sys
@@ -25,17 +26,6 @@ spec.loader.exec_module(launcher)
 
 
 class ReleaseTests(unittest.TestCase):
-    def test_mobile_launcher_preserves_original(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp)
-            script = home / "telegram-backup/backup.py"
-            script.parent.mkdir()
-            script.write_bytes(b"old code")
-            launcher.install_mobile_launcher(home)
-            launcher.install_mobile_launcher(home)
-            self.assertEqual(script.read_bytes(), launcher.MOBILE_LAUNCHER)
-            self.assertEqual(script.with_name("backup.py.pre-bean").read_bytes(), b"old code")
-
     def test_artifacts(self):
         meta = json.loads((ROOT / "public/uploader-release.json").read_bytes())
         self.assertEqual(meta["sha256"], hashlib.sha256(APP.read_bytes()).hexdigest())
@@ -72,9 +62,15 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(delays, [1])
             check.assert_called_once_with("site", 1)
 
+    @patch.dict(os.environ, {"TERMUX_VERSION": "test"})
     def test_install_update_preserves_state(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            home = Path(tmp)
+            root = home / ".bean-uploader"
+            root.mkdir()
+            script = home / "telegram-backup/backup.py"
+            script.parent.mkdir()
+            script.write_bytes(b"old code")
             app = root / "uploader.zip"
             session = root / "account.session"
             session.write_bytes(b"example")
@@ -91,6 +87,8 @@ class ReleaseTests(unittest.TestCase):
                     launcher.main()
                     check.assert_called_once()
                 self.assertEqual(session.read_bytes(), b"example")
+                self.assertEqual(script.read_bytes(), b"old code")
+                self.assertEqual(list(script.parent.iterdir()), [script])
 
 
 class FolderPickerTests(unittest.TestCase):

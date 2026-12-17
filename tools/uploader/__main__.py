@@ -56,39 +56,6 @@ def atomic_write(path, data):
         Path(temp.name).unlink(missing_ok=True)
 
 
-MOBILE_LAUNCHER = b"""# Bean Uploader compatibility launcher
-import os
-import sys
-from pathlib import Path
-
-app = Path.home() / ".bean-uploader" / "uploader.zip"
-os.execv(sys.executable, [sys.executable, "-I", str(app), *sys.argv[1:]])
-"""
-
-
-def install_mobile_launcher(home):
-    directory = home / "telegram-backup"
-    directory.mkdir(mode=0o700, exist_ok=True)
-    script = directory / "backup.py"
-    if script.is_symlink():
-        raise SystemExit("Refusing to replace a linked backup.py.")
-    if script.exists():
-        original = script.read_bytes()
-        if original == MOBILE_LAUNCHER:
-            return
-        saved = directory / "backup.py.pre-bean"
-        if saved.exists():
-            if saved.read_bytes() != original:
-                raise SystemExit("backup.py.pre-bean already exists. Both scripts were preserved.")
-        else:
-            with saved.open("xb") as out:
-                out.write(original)
-                out.flush()
-                os.fsync(out.fileno())
-        print(f"Original script preserved at {saved}", flush=True)
-    atomic_write(script, MOBILE_LAUNCHER)
-
-
 def version(data):
     with zipfile.ZipFile(BytesIO(data)) as archive:
         return int(archive.read("VERSION"))
@@ -176,8 +143,6 @@ def main():
             if not APP.exists() or version(data) > version(APP.read_bytes()):
                 atomic_write(APP, data)
             atomic_write(SITE, site.encode())
-            if "TERMUX_VERSION" in os.environ or "com.termux" in str(ROOT):
-                install_mobile_launcher(ROOT.parent)
         elif source != APP.resolve() or not SITE.exists():
             raise SystemExit("Use the installation command on /download-uploader first.")
         else:

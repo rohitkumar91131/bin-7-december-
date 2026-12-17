@@ -3,9 +3,14 @@
 Use Python 3.10+ with SQLite and SSL. No extraction or pip install required.
 Open /download-uploader on your trusted Bean Gallery site for commands.
 To install a manually downloaded ZIP use python3 -I bean-uploader.zip --install https://YOUR-GALLERY-HOST
-On Windows use py -3 instead of python3. Only install from a host you trust to deliver executable updates.
+On Windows use PowerShell. If necessary, define python3 for this session with Set-Alias python3 (py -3 -c 'import sys; print(sys.executable)'). Only install from a host you trust to deliver executable updates.
 
-Run python3 -I ~/.bean-uploader/uploader.zip to scan your selected folders.
+Run this command on every supported platform to check for updates and scan selected folders.
+
+```sh
+python3 -I "$HOME/.bean-uploader/uploader.zip"
+```
+
 Use --folders to change folders, --once to exit after a scan or --check to check for updates only.
 The picker lists visible folders in your home and available Android shared storage.
 Enter numbers like 1,3,5 or 2-4. Type all to select every folder in the current list and its subfolders. Use open 2 to browse a folder, back to return and clear to reset.
@@ -33,10 +38,9 @@ The Termux setup command installs these dependencies. Availability depends on in
 HTML and plain text use built-in escaped text cards. Missing tools or unsupported media do not
 prevent the original upload. Completed files are not rescanned to generate previews.
 
-V6 Termux migration
-Stop the original uploader and install once in the same Termux home. The installer preserves
-~/telegram-backup/backup.py as backup.py.pre-bean and creates a launcher for the old command.
-Run python ~/telegram-backup/backup.py. Keep both ~/.bean-uploader and ~/telegram-backup/data.
+Termux migration
+Stop the old script and use the shared command above. Install only if the ZIP is missing.
+V10 leaves existing scripts untouched. Keep both ~/.bean-uploader and ~/telegram-backup/data.
 The original mobile channels must be accessible to the signed-in account. For shared storage,
 the old files table (status done) is read only. The continuous database's completed table is
 checked by relative path, size and exact mtime_ns and updated after JSON confirmation.
