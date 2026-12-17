@@ -87,7 +87,7 @@ def check(site, current):
         with zipfile.ZipFile(BytesIO(data)) as archive:
             if archive.testzip():
                 raise ValueError("Corrupt ZIP")
-            for name in ("__main__.py", "backup.py"):
+            for name in ("__main__.py", "backup.py", "previews.py"):
                 compile(archive.read(name), name, "exec")
         return data
     except Exception as error:

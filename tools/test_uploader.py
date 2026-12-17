@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import importlib.util
 import json
+import shutil
 import sqlite3
 import sys
 import tempfile
@@ -29,7 +30,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(meta["sha256"], hashlib.sha256(APP.read_bytes()).hexdigest())
         with zipfile.ZipFile(APP) as archive:
             self.assertEqual(int(archive.read("VERSION")), meta["version"])
-            for name in ("backup.py", "__main__.py", "VERSION", "requirements.txt", "README.md"):
+            for name in ("backup.py", "previews.py", "__main__.py", "VERSION", "requirements.txt", "README.md"):
                 self.assertEqual(archive.read(name), (ROOT / "tools/uploader" / name).read_bytes())
             self.assertFalse(any(n.endswith((".session", ".sqlite3", ".env")) for n in archive.namelist()))
 
@@ -226,6 +227,65 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self, "send_file", grow), self.assertRaisesRegex(OSError, "Download"):
             await self.upload()
         self.assertEqual(self.sent, [("Bin", b"1234")])
+
+    async def test_html_card_is_safe_and_indexed(self):
+        self.path = self.path.with_suffix(".html")
+        self.path.write_text("<h1>Test &amp; title</h1><script>bad()</script><img src='https://example.org'>")
+        with patch.object(backup, "CHUNK", 1024):
+            await self.upload()
+        asset, = json.loads(self.sent[-1][1])["assets"]
+        self.assertEqual(asset["kind"], "html_thumbnail")
+        card = self.sent[asset["telegram_message_id"] - 1][1]
+        self.assertIn(b"Test &amp; title", card)
+        self.assertNotIn(b"bad()", card)
+        self.assertNotIn(b"example.org", card)
+        self.assertEqual(asset["sha256"], hashlib.sha256(card).hexdigest())
+
+    async def test_missing_decoder_keeps_original(self):
+        self.path = self.path.with_suffix(".jpg")
+        self.path.write_bytes(b"abc")
+        with patch.object(backup.previews, "run", side_effect=FileNotFoundError):
+            await self.upload()
+        self.assertEqual(self.sent[0][1], b"abc")
+        self.assertEqual(json.loads(self.sent[-1][1])["assets"], [])
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
+    def test_midpoint_still_and_clip(self):
+        run = backup.previews.run
+        movie = self.path.with_suffix(".mp4")
+        run("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=red:s=128x96:d=2",
+            "-f", "lavfi", "-i", "color=blue:s=128x96:d=2", "-filter_complex",
+            "[0:v][1:v]concat=n=2:v=1:a=0", str(movie))
+        assets = backup.previews.generate(movie)
+        self.assertEqual([a[0] for a in assets], ["thumbnail", "preview"])
+        for kind, ext, data in assets:
+            output = movie.parent / f"{kind}.{ext}"
+            output.write_bytes(data)
+            red, green, blue = run("ffmpeg", "-v", "error", "-i", str(output), "-frames:v", "1",
+                                   "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
+            self.assertGreater(blue, 200)
+            self.assertLess(red, 30)
+            if kind == "thumbnail":
+                self.assertTrue(backup.previews.generate(output)[0][2].startswith(b"\xff\xd8"))
+
+    @unittest.skipUnless(shutil.which("pdftoppm"), "Poppler required")
+    def test_pdf_page(self):
+        pdf = self.path.with_suffix(".pdf")
+        data = b"%PDF-1.4\n"
+        offsets = []
+        for obj in [b"<< /Type /Catalog /Pages 2 0 R >>",
+                    b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+                    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 80 80] /Resources << >> >>"]:
+            offsets.append(len(data))
+            data += f"{len(offsets)} 0 obj\n".encode() + obj + b"\nendobj\n"
+        start = len(data)
+        data += b"xref\n0 4\n0000000000 65535 f \n"
+        for offset in offsets:
+            data += f"{offset:010} 00000 n \n".encode()
+        pdf.write_bytes(data + f"trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF".encode())
+        kind, ext, image = backup.previews.generate(pdf)[0]
+        self.assertEqual(kind, "pdf_thumbnail")
+        self.assertTrue(image.startswith(b"\x89PNG"))
 
     async def test_shared_channel_rejected(self):
         class Client:

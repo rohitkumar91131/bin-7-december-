@@ -1068,6 +1068,8 @@ async function syncLikes() {
   }
 }
 
+const videoExtensions = new Set(["mp4", "mov", "mkv", "webm", "avi", "m4v", "3gp", "mpeg", "mpg", "ts", "m2ts", "flv", "wmv", "ogv"]);
+
 function filteredFiles() {
   const query = $("#query").value.toLowerCase().trim();
   const tokens = query.split(/\s+/).filter(Boolean);
@@ -1078,7 +1080,6 @@ function filteredFiles() {
   const requestedTypes = new Set(tokens.map((token) => aliases.get(token)).filter(Boolean));
   const textQuery = tokens.filter((token) => !aliases.has(token)).join(" ");
   const photoExtensions = new Set(["jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "heic", "heif", "tif", "tiff"]);
-  const videoExtensions = new Set(["mp4", "mov", "mkv", "webm", "avi", "m4v", "3gp", "mpeg", "mpg"]);
   const typeOf = (item) => photoExtensions.has(item.extension) ? "photo" : videoExtensions.has(item.extension) ? "video" : item.extension === "pdf" ? "pdf" : ["html", "htm"].includes(item.extension) ? "html" : "other";
   const source = state.activeTab === "hidden" ? state.hiddenFiles
     : state.activeTab === "recycleBin" ? state.recycleFiles
@@ -1087,10 +1088,7 @@ function filteredFiles() {
     if (state.activeTab === "gallery" && !state.currentFolderId && state.hiddenFromHome.has(item.file_id)) return false;
     if (state.activeTab === "gallery" && state.currentFolderId && state.folderAssignments[item.file_id] !== state.currentFolderId) return false;
     const type = typeOf(item);
-    const allowedTypes = requestedTypes.size ? requestedTypes
-      : state.activeTab !== "gallery" ? new Set(["photo", "video", "pdf", "html", "other"])
-      : new Set(["photo", "video", "html"]);
-    return allowedTypes.has(type) && (!textQuery || `${item.display_name} ${item.path}`.toLowerCase().includes(textQuery));
+    return (!requestedTypes.size || requestedTypes.has(type)) && (!textQuery || `${item.display_name} ${item.path}`.toLowerCase().includes(textQuery));
   });
 }
 function releaseUrls() { for (const url of state.urls) URL.revokeObjectURL(url); state.urls.clear(); }
@@ -1593,10 +1591,10 @@ function pumpPreviewQueue() {
 }
 async function loadPreview(media, file) {
   const mobile = matchMedia("(max-width: 760px)").matches;
-  const isVideo = ["mp4", "mov", "mkv", "webm"].includes(file.extension);
-  const isHtml = ["html", "htm"].includes(file.extension);
+  const isVideo = videoExtensions.has(file.extension);
+  const isHtml = ["html", "htm", "xhtml"].includes(file.extension);
   const preferredKinds = isHtml ? ["html_thumbnail", "thumbnail", "preview"]
-    : isVideo ? (mobile ? ["thumbnail"] : ["preview", "thumbnail"])
+    : isVideo ? (media instanceof HTMLImageElement ? ["thumbnail"] : ["preview", "thumbnail"])
     : file.extension === "pdf" ? ["pdf_thumbnail", "thumbnail", "preview"]
       : ["thumbnail", "preview"];
   const asset = preferredKinds.map((kind) => file.assets
@@ -1673,11 +1671,12 @@ async function loadPreview(media, file) {
 function makeCard(file) {
   const article = document.createElement("article"); article.className = "card";
   article.dataset.cardFileId = file.file_id;
-  const isVideo = ["mp4", "mov", "mkv", "webm"].includes(file.extension);
+  const isVideo = videoExtensions.has(file.extension);
   const hasPreview = Boolean(file.assets?.length);
   const mobile = matchMedia("(max-width: 760px)").matches;
-  const image = document.createElement(hasPreview ? (isVideo && !mobile ? "video" : "img") : "button"); image.className = hasPreview ? "thumb" : "thumb thumb-placeholder"; image.dataset.openFile = file.file_id;
-  if (hasPreview && isVideo && !mobile) { image.muted = true; image.loop = true; image.autoplay = true; image.playsInline = true; image.preload = "none"; image.poster = "/waiting.gif"; image.setAttribute("aria-label", "Video preview"); }
+  const playClip = isVideo && !mobile && file.assets?.some((asset) => asset.kind === "preview");
+  const image = document.createElement(hasPreview ? (playClip ? "video" : "img") : "button"); image.className = hasPreview ? "thumb" : "thumb thumb-placeholder"; image.dataset.openFile = file.file_id;
+  if (playClip) { image.muted = true; image.loop = true; image.autoplay = true; image.playsInline = true; image.preload = "none"; image.poster = "/waiting.gif"; image.setAttribute("aria-label", "Video preview"); }
   else if (hasPreview) { image.loading = "lazy"; image.alt = "Thumbnail"; image.src = "/waiting.gif"; }
   else { image.type = "button"; image.textContent = `Open ${file.extension.toUpperCase() || "FILE"}`; image.setAttribute("aria-label", `Open ${file.display_name}`); }
   if (image instanceof HTMLImageElement) image.onerror = () => { image.removeAttribute("src"); image.classList.add("thumb-missing"); };

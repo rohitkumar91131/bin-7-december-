@@ -2,7 +2,7 @@ const { version, sha256 } = __UPLOADER_RELEASE__;
 const $ = (selector) => document.querySelector(selector);
 const site = location.origin;
 const systems = {
-  android: ["python", "Open Termux. The command installs Python and requests shared storage access. Tap Allow when prompted.", "/sdcard/DCIM"],
+  android: ["python", "Open Termux. The command installs Python, FFmpeg and Poppler and requests shared storage access. Tap Allow when prompted.", "/sdcard/DCIM"],
   windows: ["py -3", "Open PowerShell with Python 3.10+ and the Python launcher installed.", "C:\\Users\\YourName\\Pictures"],
   mac: ["python3", "Open Terminal with Python 3.10+ installed. Allow access to your selected folders when prompted.", "/Users/yourname/Pictures"],
   linux: ["python3", "Open a terminal with Python 3.10+ installed.", "/home/yourname/Pictures"],
@@ -40,7 +40,7 @@ function render(os) {
   $("#requirements").textContent = requirements;
   $("#example").textContent = example;
   for (const id of ["#install", "#manual", "#commands", "#schedule"]) $(id).replaceChildren();
-  const prefix = os === "android" ? "pkg install -y python && termux-setup-storage && " : "";
+  const prefix = os === "android" ? "pkg install -y python ffmpeg poppler && termux-setup-storage && " : "";
   const run = python + ' -I "$HOME/.bean-uploader/uploader.zip"';
   if (os === "android") {
     $("#scheduleHelp").textContent = "Termux cannot guarantee an exact midnight wake-up. Keep the session running or relaunch it to check for updates.";

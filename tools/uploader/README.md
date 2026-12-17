@@ -26,3 +26,9 @@ Network errors retry with 5–60 second backoff. Telegram flood waits use the re
 Before publishing JSON, the uploader checks each part's Telegram message, file size and caption.
 It retries missing parts up to three times. Unresolved files stay incomplete for the next launch.
 Finished files are skipped on later scans. This check does not audit old backups.
+
+V4 previews apply to new uploads. Install FFmpeg (ffprobe and libx264) and Poppler (pdftoppm)
+on PATH before scanning to enable image, midpoint video and first-page PDF thumbnails.
+The Termux setup command installs these dependencies. Availability depends on installed codecs.
+HTML and plain text use built-in escaped text cards. Missing tools or unsupported media do not
+prevent the original upload. Completed files are not rescanned to generate previews.

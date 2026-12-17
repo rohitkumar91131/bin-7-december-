@@ -6,6 +6,9 @@ import io
 import json
 import os
 import sqlite3
+import subprocess
+
+import previews
 from contextlib import closing
 from pathlib import Path
 
@@ -304,7 +307,25 @@ async def upload_file(client, db, media, manifests, path, updating, initial=None
                 part["telegram_message_id"] = mid
                 with db:
                     db.execute("INSERT INTO chunks VALUES (?,?)", (pid, mid))
-    manifest = dict(schema="ubuntu-linked-backup-v1", batch_id=key, parts=parts, assets=[])
+    if updating():
+        return
+    guard()
+    try:
+        generated = await asyncio.to_thread(previews.generate, path)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"Preview unavailable for {path.name} ({type(error).__name__}). Keeping original.")
+        generated = []
+    assets = []
+    for kind, extension, payload in generated:
+        checksum = digest(payload)
+        aid = digest(f"{key}:{kind}:{checksum}".encode())
+        message_id = await send(client, media, payload, f"{aid}.{extension}", aid, updating, guard)
+        if message_id is None:
+            return
+        assets.append(dict(path=path.as_posix(), original_size=size, mtime_ns=stamp,
+                           asset_id=aid, kind=kind, size_bytes=len(payload), sha256=checksum,
+                           telegram_message_id=message_id))
+    manifest = dict(schema="ubuntu-linked-backup-v1", batch_id=key, parts=parts, assets=assets)
     mid = await send(client, manifests, json.dumps(manifest).encode(), f"{key}.json", key, updating, guard)
     if mid is not None:
         with db:

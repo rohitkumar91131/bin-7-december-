@@ -26,6 +26,11 @@
       </div>
       <p id="requirements"></p>
       <div id="install"></div>
+      <details>
+        <summary>Enable thumbnails before your first upload</summary>
+        <p>For photos and videos, install FFmpeg with ffprobe and libx264. For PDFs, install Poppler with pdftoppm. Termux setup includes both. On Ubuntu or Debian use <code>sudo apt install ffmpeg poppler-utils</code>. On macOS with Homebrew use <code>brew install ffmpeg poppler</code>. On Windows add the tools to PATH and reopen PowerShell.</p>
+        <p>New uploads can include a photo, the first PDF page, or a still and a silent clip starting halfway through a video. Desktop plays up to three seconds. Mobile shows the still. HTML and text cards use extracted text without running scripts. Unsupported files keep their original and an Open button. Previously completed files are skipped.</p>
+      </details>
       <details><summary>Already have the ZIP?</summary>
         <p>Open your terminal in the download folder. Check the ZIP against this SHA-256 before running it.</p>
         <code id="hash"></code><div id="manual"></div>
