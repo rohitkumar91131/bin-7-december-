@@ -82,33 +82,114 @@ class ReleaseTests(unittest.TestCase):
 
 
 class UploadTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "test.bin"
+        self.path.write_bytes(b"123456789")
+        self.db = sqlite3.connect(":memory:")
+        self.addCleanup(self.db.close)
+        self.db.executescript("CREATE TABLE chunks(id TEXT PRIMARY KEY,message INTEGER);"
+                              "CREATE TABLE finished(id TEXT PRIMARY KEY,message INTEGER);")
+        self.sent = []
+        self.remote = {}
+        patches = patch.multiple(backup, CHUNK=4, STABLE_SECONDS=0)
+        patches.start()
+        self.addCleanup(patches.stop)
+
+    async def send_file(self, peer, document, **kwargs):
+        data = document.read()
+        self.sent.append((peer, data))
+        mid = len(self.sent)
+        self.remote[mid] = SimpleNamespace(id=mid, document=SimpleNamespace(size=len(data)),
+                                           raw_text=kwargs["caption"])
+        return self.remote[mid]
+
+    async def get_messages(self, peer, ids):
+        self.assertEqual(peer, "Bin")
+        return [self.remote.get(mid) for mid in ids]
+
+    async def upload(self, updating=lambda: False, initial=None):
+        await backup.upload_file(self, self.db, "Bin", "JSON", self.path, updating, initial)
+
     async def test_interruption_resume_and_manifest(self):
-        sent = []
+        await self.upload(lambda: len(self.sent) == 1)
+        self.assertEqual(len(self.sent), 1)
+        await self.upload()
+        await self.upload()
+        self.assertEqual([s[0] for s in self.sent], ["Bin", "Bin", "Bin", "JSON"])
+        manifest = json.loads(self.sent[-1][1])
+        self.assertEqual(manifest["schema"], "ubuntu-linked-backup-v1")
+        self.assertEqual([p["part_number"] for p in manifest["parts"]], [1, 2, 3])
+        for part in manifest["parts"]:
+            data = self.sent[part["telegram_message_id"] - 1][1]
+            self.assertEqual(part["sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(b"".join(s[1] for s in self.sent[:-1]), self.path.read_bytes())
 
-        async def send(peer, document, **kwargs):
-            sent.append((peer, document.read()))
-            return SimpleNamespace(id=len(sent))
+    async def test_missing_middle_chunk_repaired_before_json(self):
+        await self.upload(lambda: len(self.sent) == 2)
+        del self.remote[2]
+        await self.upload()
+        self.assertEqual([s[1] for s in self.sent[:-1]], [b"1234", b"5678", b"9", b"5678"])
+        manifest = json.loads(self.sent[-1][1])
+        self.assertEqual([p["telegram_message_id"] for p in manifest["parts"]], [1, 4, 3])
 
-        with tempfile.TemporaryDirectory() as tmp, patch.object(backup, "CHUNK", 4):
-            path = Path(tmp) / "test.bin"
-            path.write_bytes(b"123456789")
-            db = sqlite3.connect(":memory:")
-            self.addCleanup(db.close)
-            db.executescript("CREATE TABLE chunks(id TEXT PRIMARY KEY,message INTEGER);"
-                             "CREATE TABLE finished(id TEXT PRIMARY KEY,message INTEGER);")
-            args = SimpleNamespace(send_file=send), db, "Bin", "JSON", path
-            await backup.upload_file(*args, lambda: len(sent) == 1)
-            self.assertEqual(len(sent), 1)
-            await backup.upload_file(*args, lambda: False)
-            await backup.upload_file(*args, lambda: False)
-            self.assertEqual([s[0] for s in sent], ["Bin", "Bin", "Bin", "JSON"])
-            manifest = json.loads(sent[-1][1])
-            self.assertEqual(manifest["schema"], "ubuntu-linked-backup-v1")
-            self.assertEqual([p["part_number"] for p in manifest["parts"]], [1, 2, 3])
-            for part in manifest["parts"]:
-                data = sent[part["telegram_message_id"] - 1][1]
-                self.assertEqual(part["sha256"], hashlib.sha256(data).hexdigest())
-            self.assertEqual(b"".join(s[1] for s in sent[:-1]), path.read_bytes())
+    async def test_unresolved_parts_never_marked_finished(self):
+        self.path.write_bytes(b"x")
+        with patch.object(self, "get_messages", return_value=[None]):
+            with self.assertRaisesRegex(OSError, "still missing"):
+                await self.upload()
+        self.assertEqual(self.sent, [("Bin", b"x")] * 4)
+        self.assertFalse(self.db.execute("SELECT * FROM finished").fetchone())
+        await self.upload()
+        self.assertEqual(self.sent[-1][0], "JSON")
+
+    async def test_network_retry_for_media_and_json(self):
+        real_send = self.send_file
+        failed = set()
+
+        async def flaky(peer, document, **kwargs):
+            if peer not in failed:
+                failed.add(peer)
+                raise TimeoutError()
+            return await real_send(peer, document, **kwargs)
+
+        initial = backup.snapshot(self.path)
+        with patch.object(self, "send_file", flaky), patch.object(asyncio, "sleep") as sleep:
+            await self.upload(initial=initial)
+            self.assertEqual([call.args[0] for call in sleep.await_args_list], [5, 5])
+        self.assertEqual(len(self.sent), 4)
+
+    async def test_download_markers_and_growth(self):
+        folder = self.path.parent
+        for name in ("movie.CRDOWNLOAD", "clip.part", "file.tmp", "test.bin.aria2", "a.part-Frag3"):
+            (folder / name).write_bytes(b"in progress")
+        package = folder / "archive.download"
+        package.mkdir()
+        (package / "file").write_bytes(b"partial")
+        self.assertEqual(list(backup.files([str(folder)], folder / "state")), [self.path])
+        with self.assertRaisesRegex(OSError, "Download"):
+            await self.upload()
+        (folder / "test.bin.aria2").unlink()
+        initial = backup.snapshot(self.path)
+        self.path.write_bytes(b"growing download")
+        with self.assertRaisesRegex(OSError, "Download"):
+            await self.upload(initial=initial)
+        self.assertEqual(self.sent, [])
+        await self.upload()
+        self.assertEqual(self.sent[-1][0], "JSON")
+
+    async def test_file_changes_during_upload(self):
+        real_send = self.send_file
+
+        async def grow(*args, **kwargs):
+            result = await real_send(*args, **kwargs)
+            self.path.write_bytes(b"more data here")
+            return result
+
+        with patch.object(self, "send_file", grow), self.assertRaisesRegex(OSError, "Download"):
+            await self.upload()
+        self.assertEqual(self.sent, [("Bin", b"1234")])
 
     async def test_shared_channel_rejected(self):
         class Client:

@@ -14,3 +14,11 @@ Uploads use private owner-only Bin and JSON channels. Telegram cloud storage is 
 Check files in the gallery before relying on them. Empty files, hidden dot entries and symlinks are skipped.
 A stop between a Telegram send and a local checkpoint may cause a duplicate on retry.
 Third-party Python source is bundled under its respective licenses in licenses/.
+
+Before uploading, the scan observes pending files together for 30 seconds. Temporary download names,
+known companion markers and changing files are skipped. Restart after downloads finish. A paused
+download with no marker can look complete. For best results use a separate download staging folder.
+Network errors retry with 5–60 second backoff. Telegram flood waits use the requested delay.
+Before publishing JSON, the uploader checks each part's Telegram message, file size and caption.
+It retries missing parts up to three times. Unresolved files stay incomplete for the next launch.
+Finished files are skipped on later scans. This check does not audit old backups.

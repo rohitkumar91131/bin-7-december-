@@ -52,6 +52,11 @@
         <p id="scheduleHelp"></p><div id="schedule"></div>
         <p>These checks only update the uploader. They do not start an upload. A running uploader handles its own midnight check.</p>
       </details>
+      <details>
+        <summary>How retries and download detection work</summary>
+        <p>Pending files share a 30-second stability check. The uploader skips temporary names such as .part and .crdownload, download markers such as .aria2, and files that change. Restart after downloads finish. A paused download with no marker may look complete.</p>
+        <p>Network failures retry after 5 to 60 seconds. Before posting JSON, the uploader checks each Telegram part’s ID, size and caption. It retries missing parts up to three times and leaves unresolved files pending for the next run. Previously completed backups are not rechecked.</p>
+      </details>
       <details><summary>Troubleshooting and supported systems</summary>
         <p>Use Python 3.10+ with SSL and SQLite. The ZIP includes its Telegram libraries. iOS and iPadOS have no supported native setup. Android may suspend Termux in the background.</p>
         <p>If a channel check fails, make sure Bin and JSON are unique private broadcast channels you own with no other subscribers or linked groups. Missing channels are created automatically.</p>
