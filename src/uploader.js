@@ -39,8 +39,14 @@ function render(os) {
   }
   $("#requirements").textContent = requirements;
   $("#example").textContent = example;
-  for (const id of ["#install", "#manual", "#commands", "#schedule"]) $(id).replaceChildren();
-  const prefix = os === "android" ? "pkg install -y python ffmpeg poppler && termux-setup-storage && " : "";
+  for (const id of ["#install", "#manual", "#commands", "#schedule", "#repairCommands"]) $(id).replaceChildren();
+  $("#termuxRepair").hidden = os !== "android";
+  if (os === "android") {
+    command("#repairCommands", "Update Termux packages", "pkg update && pkg upgrade");
+    command("#repairCommands", "Repair if still broken", "apt install --reinstall libjxl ffmpeg && dpkg --configure -a");
+    command("#repairCommands", "Verify FFmpeg", "ffmpeg -version && ffprobe -version");
+  }
+  const prefix = os === "android" ? "pkg update -y && pkg install -y python libjxl ffmpeg poppler && ffmpeg -version && ffprobe -version && termux-setup-storage && " : "";
   const run = os === "android" ? "python ~/telegram-backup/backup.py" : python + ' -I "$HOME/.bean-uploader/uploader.zip"';
   if (os === "android") {
     $("#scheduleHelp").textContent = "Termux cannot guarantee an exact midnight wake-up. Keep the session running or relaunch it to check for updates.";

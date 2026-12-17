@@ -30,6 +30,11 @@
         <p>Stop your old script first. Keep the same Termux installation and its <code>~/telegram-backup/data</code> folder. Run setup once to save the old script as <code>backup.py.pre-bean</code> and enable <code>python ~/telegram-backup/backup.py</code>. Sign in with the same account and choose your folders.</p>
         <p>For the original mobile channels, unchanged files recorded in backup_continuous.sqlite3 or marked done in backup.sqlite3 are skipped. Check the skipped count in the terminal. A missing database cannot supply its history.</p>
       </details>
+      <details id="termuxRepair" hidden>
+        <summary>Termux reports a missing libjxl library or FFmpeg setup fails?</summary>
+        <p>Keep your Termux data and backup history. Update all packages first. If FFmpeg still fails, reinstall the matching library and FFmpeg, then finish configuration. Once both version checks pass, rerun setup below.</p>
+        <div id="repairCommands"></div>
+      </details>
       <div id="install"></div>
       <details>
         <summary>Enable thumbnails before your first upload</summary>
