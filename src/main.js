@@ -1726,7 +1726,6 @@ async function loadPreview(media, file) {
   try {
     let blob;
     if (asset) {
-      if (isHtml) showActionToast(`Loading HTML thumbnail for ${file.display_name}…`, "working");
       const cached = await dbRequest("thumbs", "readonly", "get", asset.asset_id);
       blob = cached?.expires_at > Date.now() ? cached.blob : null;
       if (blob) {
