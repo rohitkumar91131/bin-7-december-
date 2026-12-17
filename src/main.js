@@ -46,6 +46,8 @@ let virtualWindowKey = "";
 let cachedMatches = null;
 let actionToastTimer = null;
 const originalDownloads = new Map();
+const largeDownloads = new Set();
+const PREVIEW_LIMIT = 450 * 1024 * 1024;
 const previewQueue = [];
 let previewsInFlight = 0;
 function updateStorageSummary() {
@@ -1971,7 +1973,11 @@ async function runSelectionAction(action, files, destinationNumber = null) {
   else if (action === "download_json") downloadJsonFiles(files);
   else if (action === "download") {
     showActionToast(`Preparing ${files.length} download(s)…`, "working");
-    for (const file of files) await downloadFullHd(file, document.createElement("button"));
+    let completed = 0;
+    for (const file of files) {
+      if (await downloadFullHd(file, document.createElement("button"))) completed++;
+    }
+    showActionToast(`${completed} of ${files.length} downloads prepared.`, completed === files.length ? "success" : "error");
   } else if (files.length === 1 && action === "rename") await renameMedia(files[0]);
   else if (files.length === 1 && action === "replace") {
     const input = $("#replaceFileInput"); input.dataset.fileId = files[0].file_id; input.value = ""; input.click();
@@ -2242,7 +2248,6 @@ function fetchOriginal(file) {
 }
 
 async function fetchOriginalOnce(file) {
-  const sourcePeer = file._peer || state.binPeer;
   const cached = await dbRequest("originals", "readonly", "get", file.file_id);
   if (cached?.expires_at > Date.now()) {
     cached.expires_at = Date.now() + ORIGINAL_CACHE_MS;
@@ -2250,36 +2255,43 @@ async function fetchOriginalOnce(file) {
     return cached.blob;
   }
   if (cached) await dbRequest("originals", "readwrite", "delete", file.file_id);
-  const selected = latestFileBatch(file);
-  if (!selected?.parts.length) throw new Error("No original-file parts were found in the saved manifests.");
-  selected.parts.sort((a, b) => a.part_number - b.part_number);
-  if (selected.parts.length !== selected.parts[0].total_parts) throw new Error("Some original-file parts are missing from the manifest.");
-  const totalBytes = selected.parts.reduce((sum, part) => sum + part.size_bytes, 0);
-  if (totalBytes > 450 * 1024 * 1024) throw new Error("This original is over 450 MiB; browser memory may not be enough to assemble it here.");
   const chunks = [];
-  let completedBytes = 0;
-  for (let index = 0; index < selected.parts.length; index++) {
-    const part = selected.parts[index];
-    let lastPercent = -1;
-    say(`Downloading ${file.display_name}: ${Math.floor(completedBytes / totalBytes * 100)}% · part ${index + 1} of ${selected.parts.length}`);
-    const { blob } = await fetchTelegramMedia(sourcePeer, part.telegram_message_id, (downloaded) => {
-      const bytes = Math.min(part.size_bytes, Number(downloaded?.toString?.() ?? downloaded));
-      const percent = Math.min(100, Math.floor((completedBytes + bytes) / totalBytes * 100));
-      if (percent !== lastPercent) {
-        lastPercent = percent;
-        say(`Downloading ${file.display_name}: ${percent}% · part ${index + 1} of ${selected.parts.length}`);
-      }
-    });
-    if (part.sha256 && await digest(blob) !== part.sha256.toLowerCase()) throw new Error(`Checksum mismatch in part ${part.part_number}.`);
-    chunks.push(blob);
-    completedBytes += blob.size;
-  }
+  await readOriginalParts(file, chunk => chunks.push(chunk), say, true);
   const blob = new Blob(chunks, { type: mimeFor(file.extension) });
-  if (blob.size !== Number(file.original_size)) throw new Error("Assembled file size does not match the manifest.");
   try {
     await dbRequest("originals", "readwrite", "put", { file_id: file.file_id, blob, expires_at: Date.now() + ORIGINAL_CACHE_MS });
   } catch (error) { console.warn("Could not cache this original in browser storage", error); }
   return blob;
+}
+
+async function readOriginalParts(file, write, report, preview = false) {
+  const sourcePeer = file._peer || state.binPeer;
+  const parts = latestFileBatch(file)?.parts;
+  if (!parts?.length) throw new Error("No original-file parts were found in the saved manifests.");
+  parts.sort((a, b) => a.part_number - b.part_number);
+  if (parts.some((part, i) => part.part_number !== i + 1 || part.total_parts !== parts.length)) {
+    throw new Error("Missing or duplicate original-file parts in the manifest.");
+  }
+  const total = Number(file.original_size);
+  if (preview && total > PREVIEW_LIMIT) throw new Error("Use Download original for large files.");
+  let completed = 0;
+  for (const part of parts) {
+    let previous = -1;
+    const progress = downloaded => {
+      const bytes = Math.min(part.size_bytes, Number(downloaded));
+      const percent = Math.min(100, Math.floor((completed + bytes) / total * 100));
+      if (percent === previous) return;
+      previous = percent;
+      report(`Downloading ${file.display_name}: ${percent}% · part ${part.part_number} of ${parts.length}`);
+    };
+    progress(0);
+    const { blob } = await fetchTelegramMedia(sourcePeer, part.telegram_message_id, progress);
+    if ((part.size_bytes && blob.size !== part.size_bytes) || completed + blob.size > total) throw new Error(`Size mismatch in part ${part.part_number}.`);
+    if (part.sha256 && await digest(blob) !== part.sha256.toLowerCase()) throw new Error(`Checksum mismatch in part ${part.part_number}.`);
+    await write(blob);
+    completed += blob.size;
+  }
+  if (completed !== total) throw new Error("Assembled file size does not match the manifest.");
 }
 
 let viewerRequest = 0;
@@ -2334,6 +2346,8 @@ function showTelegramLink(file) {
 }
 
 function resetViewers() {
+  $("#saveLargeFile").classList.add("hidden");
+  $("#saveLargeFile").onclick = null;
   $("#telegramActions").classList.add("hidden");
   $("#viewTelegram").removeAttribute("href");
   $("#telegramPart").replaceChildren();
@@ -2359,9 +2373,13 @@ async function openOriginal(file) {
   $("#modalWaiting").classList.remove("hidden");
   $("#fullImage").classList.add("hidden"); video.classList.add("hidden"); $("#fullPdf").classList.add("hidden"); $("#fullHtml").classList.add("hidden"); $("#fullHtml").srcdoc = ""; $("#downloadOriginal").classList.add("hidden"); $("#modal").classList.remove("hidden");
   try {
-    if (file.original_size > 450 * 1024 * 1024) {
+    if (file.original_size > PREVIEW_LIMIT) {
       $("#modalWaiting").classList.add("hidden");
-      $("#modalStatus").textContent = file.path + " · " + formatSize(file.original_size) + " · Preview only above 450 MiB";
+      $("#modalStatus").textContent = file.path + " · " + formatSize(file.original_size) + " · Download to open the full file";
+      const save = $("#saveLargeFile");
+      save.disabled = false;
+      save.onclick = () => downloadFullHd(file, save, request);
+      save.classList.remove("hidden");
       showSummary(file);
       return;
     }
@@ -2447,20 +2465,60 @@ async function openOriginal(file) {
   }
 }
 
-async function downloadFullHd(file, button) {
-  if (originalDownloads.has(file.file_id)) {
-    say(`${file.display_name} is already downloading.`);
+function downloadBlob(file, blob) {
+  const url = URL.createObjectURL(blob), link = document.createElement("a");
+  link.href = url;
+  link.download = file.display_name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+async function saveLargeOriginal(file, report) {
+  if (!window.showSaveFilePicker || navigator.userActivation?.isActive === false) {
+    // A browser download also works without a picker, including later files in a selection.
+    const chunks = [];
+    await readOriginalParts(file, chunk => chunks.push(chunk), report);
+    downloadBlob(file, new Blob(chunks, { type: "application/octet-stream" }));
+    report(`Sent ${file.display_name} to browser downloads.`);
+    return;
+  }
+  const handle = await window.showSaveFilePicker({ suggestedName: file.display_name });
+  const stream = await handle.createWritable();
+  try {
+    await readOriginalParts(file, chunk => stream.write(chunk), report);
+    await stream.close();
+  } catch (error) {
+    await stream.abort().catch(() => {});
+    throw error;
+  }
+  report(`Saved ${file.display_name} · ${formatSize(file.original_size)}`);
+}
+
+async function downloadFullHd(file, button, request) {
+  const report = message => {
+    say(message);
+    if (request === viewerRequest) $("#modalStatus").textContent = message;
+  };
+  if (originalDownloads.has(file.file_id) || largeDownloads.has(file.file_id)) {
+    report(`${file.display_name} is already downloading.`);
     return;
   }
   button.disabled = true;
   try {
-    const blob = await fetchOriginal(file);
-    const url = URL.createObjectURL(blob), link = document.createElement("a");
-    link.href = url; link.download = file.display_name; link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
-    say(`${file.display_name} downloaded · cached for 7 days.`);
-  } catch (error) { say(`Download failed: ${error.message}`); }
-  finally { button.disabled = false; }
+    if (file.original_size > PREVIEW_LIMIT) {
+      largeDownloads.add(file.file_id);
+      await saveLargeOriginal(file, report);
+    } else {
+      downloadBlob(file, await fetchOriginal(file));
+      report(`${file.display_name} downloaded · cached for 7 days.`);
+    }
+    return true;
+  } catch (error) {
+    report(error.name === "AbortError" ? "Download cancelled." : `Download failed: ${error.message}`);
+  } finally {
+    largeDownloads.delete(file.file_id);
+    if (request === undefined || request === viewerRequest) button.disabled = false;
+  }
 }
 
 async function copyText(value, successMessage) {

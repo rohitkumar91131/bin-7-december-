@@ -22,9 +22,9 @@ The deployed app is a static Vite site. It connects from the user's browser to T
 - Use **Move to folder** from the selection actions to move the file's JSON manifest to its top-level folder channel. **Move to folder & hide from Home** also marks it hidden from the Home list. The app removes the source JSON message from the main JSON chat after posting the file manifest to the destination channel; when a message contains other files, it reposts their remaining records first. The original media stays in Bin. Moving back to Home transfers the manifest back to the main JSON chat.
 - Replace edits the existing Telegram media message(s) in the Bin chat and updates the JSON manifest, so the Telegram message stays in the same position. Older manifests that point to edited messages will also show the replacement.
 - Use **Hide** on a media card to send that file's JSON record to a private Telegram **Hidden** channel. The actual media stays in Bin. Open Hidden from Settings to download, restore, or delete it. The app creates the channel the first time you hide a file and records hide/restore actions in the JSON chat so other gallery sessions stay in sync.
-- Viewed thumbnails are cached in IndexedDB for 30 days. Viewed or downloaded originals are cached for 7 days; expired cache entries are removed on connect.
+- Viewed thumbnails are cached in IndexedDB for 30 days. Originals up to 450 MiB are cached for 7 days; expired cache entries are removed on connect.
 - **Clear local index** removes saved gallery metadata and media cache from that browser. Log out removes the saved Telegram session and API ID/hash but keeps the index.
-- Originals above 450 MiB are refused to avoid exhausting browser memory while assembling multipart files.
+- For originals above 450 MiB, use Download original in the preview or Full HD download on the card. Where the save picker is available, a single download writes verified Telegram parts directly to disk. Other browsers and subsequent files in a batch use browser-managed blobs, subject to available memory and storage. Keep the tab open until the transfer finishes.
 
 Do not sign in on a shared browser profile. The local Telegram session is an account credential, and the saved API hash is available to scripts running on this site's origin. Log out and clear the browser's site data if access to the profile changes.
 

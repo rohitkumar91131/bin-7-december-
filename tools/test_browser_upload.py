@@ -115,6 +115,49 @@ def test_browser_upload():
         }""")
         assert page.locator("#fileSummary").is_visible()
         assert telegram.is_visible()
+        # Use the browser's real writable file stream in temporary, origin-private storage.
+        page.evaluate("""async () => {
+          const root = await navigator.storage.getDirectory();
+          window.testHandle = await root.getFileHandle("large-test.bin", {create:true});
+          window.savedPicker = window.showSaveFilePicker;
+          window.showSaveFilePicker = async () => testHandle;
+          const size = 10 * 1024 * 1024;
+          const bytes = new Uint8Array(size);
+          media[9001] = new Blob([bytes]);
+          bytes[0] = 77;
+          media[9002] = new Blob([bytes]);
+          window.largeTest = {...gallery.files[0], file_id:"large-test", display_name:"large-test.bin",
+            extension:"bin", assets:[], original_size:46 * size,
+            parts:Array.from({length:46}, (_,i) => ({part_number:i+1, total_parts:46,
+              size_bytes:size, telegram_message_id:i===45 ? 9002 : 9001})).reverse()};
+          await openPreview(largeTest);
+        }""")
+        page.click("#saveLargeFile")
+        page.wait_for_function("document.querySelector('#modalStatus').textContent.startsWith('Saved large-test.bin')", timeout=90000)
+        assert page.evaluate("""async () => {
+          const file = await testHandle.getFile();
+          return [file.size, ...new Uint8Array(await file.slice(450*1024*1024, 450*1024*1024+1).arrayBuffer())];
+        }""") == [460 * 1024 * 1024, 77]
+        page.evaluate("largeTest.parts.at(-2).sha256 = 'bad'")
+        page.click("#saveLargeFile")
+        page.wait_for_function("document.querySelector('#modalStatus').textContent.includes('Checksum mismatch in part 2')")
+        assert page.evaluate("async () => (await testHandle.getFile()).size") == 460 * 1024 * 1024
+        page.evaluate("""async () => {
+          window.showSaveFilePicker = undefined;
+          delete largeTest.parts.at(-2).sha256;
+          window.originalClick = HTMLAnchorElement.prototype.click;
+          HTMLAnchorElement.prototype.click = function() { window.browserDownload = [this.download, this.href]; };
+        }""")
+        page.click("#saveLargeFile")
+        page.wait_for_function("!!window.browserDownload", timeout=90000)
+        assert page.evaluate("browserDownload[0]") == "large-test.bin"
+        assert page.evaluate("async () => (await fetch(browserDownload[1], {headers:{Range:'bytes=0-0'}})).headers.get('Content-Range')") == "bytes 0-0/482344960"
+        page.evaluate("""async () => {
+          URL.revokeObjectURL(browserDownload[1]);
+          HTMLAnchorElement.prototype.click = originalClick;
+          window.showSaveFilePicker = savedPicker;
+          await (await navigator.storage.getDirectory()).removeEntry("large-test.bin");
+        }""")
         page.evaluate("""() => openPreview({...gallery.files[0], original_size:600000000,
           _peer:{id:"-1001234567890"}, parts:[
             {batch_id:"old",manifest_message_id:1,part_number:1,total_parts:1,telegram_message_id:99},
