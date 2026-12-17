@@ -26,6 +26,50 @@ spec.loader.exec_module(launcher)
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_lock_released_after_exception_and_stale_marker(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(launcher, "ROOT", Path(tmp)):
+            lock = Path(tmp) / "running.lock"
+            lock.write_bytes(b"123:old")
+            with self.assertRaises(KeyboardInterrupt):
+                with launcher.single_instance() as marker:
+                    self.assertNotEqual(marker, b"123:old")
+                    with self.assertRaises(launcher.UploaderBusy):
+                        with launcher.single_instance():
+                            self.fail("Concurrent uploader was allowed")
+                    raise KeyboardInterrupt
+            with launcher.single_instance() as newer:
+                self.assertNotEqual(marker, newer)
+
+    @unittest.skipIf(os.name == "nt", "POSIX flock")
+    def test_lock_failure_not_misreported_as_active_upload(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(launcher, "ROOT", Path(tmp)):
+            with patch("fcntl.flock", side_effect=PermissionError(13, "permission denied")):
+                with self.assertRaisesRegex(SystemExit, "Cannot lock.*permission denied"):
+                    with launcher.single_instance():
+                        self.fail("Missing lock")
+
+    def test_new_launch_while_idle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "uploader.zip"
+            app.write_bytes(APP.read_bytes())
+            site = root / "origin.txt"
+            site.write_text("https://example.org")
+
+            async def idle(site, current, marker):
+                with launcher.single_instance() as new_marker:
+                    self.assertNotEqual(marker, new_marker)
+                # After a new launch, the old watcher should exit without sleeping.
+                await asyncio.wait_for(launcher.midnight(site, current, marker=marker), 1)
+
+            with (patch.multiple(launcher, ROOT=root, APP=app, SITE=site),
+                  patch.object(launcher, "check", return_value=None),
+                  patch.object(launcher, "run", return_value=None),
+                  patch.object(launcher, "idle_updates", side_effect=idle) as waiter,
+                  patch.object(launcher.os, "umask"), patch.object(sys, "argv", [str(app)])):
+                launcher.main()
+                waiter.assert_awaited_once()
+
     def test_artifacts(self):
         meta = json.loads((ROOT / "public/uploader-release.json").read_bytes())
         self.assertEqual(meta["sha256"], hashlib.sha256(APP.read_bytes()).hexdigest())

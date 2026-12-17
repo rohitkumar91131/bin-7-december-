@@ -1,6 +1,7 @@
 """Bean Uploader executable ZIP bootstrap. Keep account data outside the archive."""
 import argparse
 import asyncio
+import errno
 import hashlib
 import json
 import os
@@ -29,9 +30,26 @@ def origin(url):
     return "https://" + parsed.netloc
 
 
+class UploaderBusy(SystemExit):
+    pass
+
+
+def lock_owner():
+    try:
+        with (ROOT / "running.lock").open("rb") as f:
+            return f.read(128)
+    except OSError:
+        return None
+
+
 @contextmanager
 def single_instance():
-    with (ROOT / "running.lock").open("a+b") as lock:
+    path = ROOT / "running.lock"
+    try:
+        lock = path.open("a+b")
+    except OSError as error:
+        raise SystemExit(f"Cannot open {path}: {error}") from error
+    with lock:
         lock.seek(0)
         try:
             if os.name == "nt":
@@ -40,9 +58,23 @@ def single_instance():
             else:
                 import fcntl
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise SystemExit("Another uploader is running. Stop it first.")
-        yield
+        except OSError as error:
+            busy = (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES) if os.name == "nt" else (errno.EAGAIN, errno.EWOULDBLOCK)
+            if error.errno not in busy:
+                raise SystemExit(f"Cannot lock {path}: {error}") from error
+            pid = (lock_owner() or b"").split(b":", 1)[0]
+            hint = f" (last recorded PID {int(pid)})" if pid.isdigit() else ""
+            raise UploaderBusy(
+                f"Uploader lock is busy{hint}. A background process may still be running. "
+                "Wait for it to finish or stop it with Ctrl+C. Do not delete running.lock."
+            ) from error
+        # Only the OS lock determines ownership. This marker lets an old idle
+        # watcher retire when a newer launch takes over, even if a PID is reused.
+        marker = f"{os.getpid()}:{os.urandom(12).hex()}".encode()
+        lock.truncate(0)
+        lock.write(marker)
+        lock.flush()
+        yield marker
 
 
 def atomic_write(path, data):
@@ -95,9 +127,9 @@ def check(site, current):
         return None
 
 
-async def midnight(site, current, now=datetime.now, sleep=asyncio.sleep):
+async def midnight(site, current, now=datetime.now, sleep=asyncio.sleep, marker=None):
     day = now().date()
-    while True:
+    while marker is None or lock_owner() == marker:
         moment = now()
         if moment.date() != day:
             day = moment.date()
@@ -114,11 +146,23 @@ async def run(site, current, args):
         await upload(ROOT, args.folders, watcher.done, args.credentials)
         if watcher.done():
             return watcher.result()
-        if not args.once:
-            print("Scan finished. Waiting for local midnight updates. Ctrl+C to exit.", flush=True)
-            return await watcher
     finally:
         watcher.cancel()
+
+
+async def idle_updates(site, current, marker):
+    print("Scan finished. Lock released. Waiting for midnight updates. Ctrl+C to exit.", flush=True)
+    data = await midnight(site, current, marker=marker)
+    if not data or lock_owner() != marker:
+        return
+    try:
+        with single_instance():
+            if version(data) > version(APP.read_bytes()):
+                atomic_write(APP, data)
+                print(f"Installed v{version(data)}.", flush=True)
+                return True
+    except UploaderBusy:
+        return  # The new foreground run is responsible for updates.
 
 
 def main():
@@ -134,7 +178,8 @@ def main():
     os.umask(0o077)
     ROOT.mkdir(mode=0o700, exist_ok=True)
     source = Path(sys.argv[0]).resolve()
-    with single_instance():
+    idle = False
+    with single_instance() as marker:
         if args.install:
             site = origin(args.install)
             if SITE.exists() and SITE.read_text() != site:
@@ -152,12 +197,17 @@ def main():
             if not data and not args.check:
                 data = asyncio.run(run(site, current, args))
                 args.folders = args.credentials = False
-            if not data:
+            if data:
+                atomic_write(APP, data)
+                print(f"Installed v{version(data)}.", flush=True)
+            elif args.once or args.check:
                 return
-            atomic_write(APP, data)
-            print(f"Installed v{version(data)}.", flush=True)
+            else:
+                idle = True
             if args.check:
                 return
+    if idle and not asyncio.run(idle_updates(site, current, marker)):
+        return
     flags = [flag for flag in ("once", "folders", "credentials") if getattr(args, flag)]
     command = [sys.executable, "-I", str(APP), *("--" + f for f in flags)]
     if os.name == "nt":

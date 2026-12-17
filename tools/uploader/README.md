@@ -58,3 +58,8 @@ Deferred files remain in the outstanding total until the next scan.
 V9 splits the scan into two concurrent queues. Small handles files up to and including 10 MiB.
 Large handles files above 10 MiB. Each queue works on one file at a time using the same account.
 The terminal shows both queues and combined totals. Both share bandwidth and Telegram limits.
+
+V11 releases the exclusive lock after the scan, before waiting for midnight updates.
+A new launch retires the idle watcher. Active uploads remain protected. If an older
+version reports a busy lock, stop the old process before updating. Never remove
+running.lock to bypass a lock or clear Termux data.
