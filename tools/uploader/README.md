@@ -66,3 +66,6 @@ running.lock to bypass a lock or clear Termux data.
 
 V12 hides inaccessible folders from the picker and remembers denied paths during scans.
 After granting storage permission, run with --folders and confirm your selection to retry those paths.
+
+V13 generates CSV table thumbnails locally for new uploads using the first seven rows
+and up to three columns. No extra packages are required. Search csv in Bean Gallery.

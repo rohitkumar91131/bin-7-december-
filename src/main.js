@@ -1,3 +1,4 @@
+import { csvThumbnail, showCsv } from "./csv.js";
 import { bindSettingsHold, runCommand } from "./run-command.js";
 import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
@@ -213,7 +214,7 @@ function openNewItemsModal() {
     const row = document.createElement("label"); row.className = "new-items-file-row";
     const checkbox = document.createElement("input"); checkbox.type = "checkbox"; checkbox.dataset.newItemId = file.file_id;
     checkbox.checked = state.selectedNewItemIds.has(file.file_id);
-    const hasPreview = Boolean(file.assets?.length);
+    const hasPreview = hasCardPreview(file);
     const showPreview = hasPreview && state.previewsVisible;
     const preview = document.createElement(showPreview ? "img" : "div"); preview.className = "new-item-preview";
     if (showPreview) {
@@ -362,7 +363,7 @@ function formatSize(value) {
   return unit ? `${number.toFixed(1)} ${units[unit]}` : `${number} B`;
 }
 function mimeFor(extensionName) {
-  return ({ jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", avif: "image/avif", mp4: "video/mp4", pdf: "application/pdf" })[extensionName] || "application/octet-stream";
+  return ({ jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", gif: "image/gif", avif: "image/avif", mp4: "video/mp4", csv: "text/csv", pdf: "application/pdf" })[extensionName] || "application/octet-stream";
 }
 
 async function saveManifest(manifest, jsonMessage, sourcePeer = state.jsonPeer) {
@@ -1098,12 +1099,12 @@ function filteredFiles() {
   const tokens = query.split(/\s+/).filter(Boolean);
   const aliases = new Map([
     ["photo", "photo"], ["photos", "photo"], ["image", "photo"], ["images", "photo"], ["picture", "photo"], ["pictures", "photo"], ["pic", "photo"], ["pics", "photo"],
-    ["video", "video"], ["videos", "video"], ["pdf", "pdf"], ["html", "html"], ["htmls", "html"], [".html", "html"], [".htm", "html"], ["webpage", "html"], ["webpages", "html"],
+    ["video", "video"], ["videos", "video"], ["pdf", "pdf"], ["csv", "csv"], [".csv", "csv"], ["html", "html"], ["htmls", "html"], [".html", "html"], [".htm", "html"], ["webpage", "html"], ["webpages", "html"],
   ]);
   const requestedTypes = new Set(tokens.map((token) => aliases.get(token)).filter(Boolean));
   const textQuery = tokens.filter((token) => !aliases.has(token)).join(" ");
   const photoExtensions = new Set(["jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "heic", "heif", "tif", "tiff", "svg", "ico", "jpe", "jxl"]);
-  const typeOf = (item) => photoExtensions.has(item.extension) ? "photo" : videoExtensions.has(item.extension) ? "video" : item.extension === "pdf" ? "pdf" : ["html", "htm", "xhtml"].includes(item.extension) ? "html" : "other";
+  const typeOf = (item) => photoExtensions.has(item.extension) ? "photo" : videoExtensions.has(item.extension) ? "video" : ["pdf", "csv"].includes(item.extension) ? item.extension : ["html", "htm", "xhtml"].includes(item.extension) ? "html" : "other";
   const source = state.activeTab === "hidden" ? state.hiddenFiles
     : state.activeTab === "recycleBin" ? state.recycleFiles
       : state.activeTab === "likes" ? state.files.filter((item) => state.likedFileIds.has(item.file_id)) : state.files;
@@ -1111,7 +1112,7 @@ function filteredFiles() {
     if (onHome && state.hiddenFromHome.has(item.file_id)) return false;
     if (state.activeTab === "gallery" && state.currentFolderId && state.folderAssignments[item.file_id] !== state.currentFolderId) return false;
     const type = typeOf(item);
-    if (onHome && !query && type === "other") return false;
+    if (onHome && !query && (type === "other" || type === "csv")) return false;
     return (!requestedTypes.size || requestedTypes.has(type)) && (!textQuery || `${item.display_name} ${item.path}`.toLowerCase().includes(textQuery));
   });
 }
@@ -1613,18 +1614,30 @@ function pumpPreviewQueue() {
     });
   }
 }
+function hasCardPreview(file) {
+  return Boolean(file.assets?.length || (file.extension === "csv" && file.parts?.length));
+}
+
 async function loadPreview(media, file) {
   const mobile = matchMedia("(max-width: 760px)").matches;
   const isVideo = videoExtensions.has(file.extension);
   const isHtml = ["html", "htm", "xhtml"].includes(file.extension);
-  const preferredKinds = isHtml ? ["html_thumbnail", "thumbnail", "preview"]
+  const isCsv = file.extension === "csv";
+  const preferredKinds = isCsv ? ["csv_thumbnail"] : isHtml ? ["html_thumbnail", "thumbnail", "preview"]
     : isVideo ? (media instanceof HTMLImageElement ? ["thumbnail"] : ["preview", "thumbnail"])
     : file.extension === "pdf" ? ["pdf_thumbnail", "thumbnail", "preview"]
       : ["thumbnail", "preview"];
-  const asset = preferredKinds.map((kind) => file.assets
+  let asset = preferredKinds.map((kind) => (file.assets || [])
     .filter((row) => row.kind === kind)
     .sort((a, b) => b.telegram_message_id - a.telegram_message_id)[0])
     .find(Boolean);
+  // Older backups only have a plain-text preview or no asset. Cache a local
+  // table thumbnail from the first original part without rewriting Telegram.
+  if (isCsv && !asset) {
+    const first = latestFileBatch(file)?.parts.find(part => part.part_number === 1);
+    if (first) asset = { ...first, kind: "local_csv", asset_id: `csv:${file.file_id}:${first.telegram_message_id}:${first.sha256}` };
+    else asset = file.assets?.find(entry => entry.kind === "thumbnail");
+  }
   if (!asset) {
     media.classList.add("thumb-missing");
     return;
@@ -1646,6 +1659,8 @@ async function loadPreview(media, file) {
         const item = await fetchTelegramMedia(file._peer || state.binPeer, asset.telegram_message_id);
         blob = item.blob;
         if (asset.sha256 && await digest(blob) !== asset.sha256.toLowerCase()) throw new Error("Preview checksum mismatch.");
+        if (asset.kind === "local_csv") blob = await csvThumbnail(blob);
+        if (asset.kind === "csv_thumbnail") blob = blob.slice(0, blob.size, "image/svg+xml");
         await dbRequest("thumbs", "readwrite", "put", { asset_id: asset.asset_id, blob, expires_at: Date.now() + THUMB_CACHE_MS });
       }
     }
@@ -1676,14 +1691,14 @@ async function loadPreview(media, file) {
   } catch (error) {
     if (previewUrl) { URL.revokeObjectURL(previewUrl); state.urls.delete(previewUrl); }
     media.title = error.message;
-    if (isHtml && media.isConnected) {
-      showActionToast(`HTML thumbnail unavailable for ${file.display_name}: ${error.message}`, "error");
+    if ((isHtml || isCsv) && media.isConnected) {
+      showActionToast(`${isCsv ? "CSV" : "HTML"} thumbnail unavailable for ${file.display_name}: ${error.message}`, "error");
       const fallback = document.createElement("button");
       fallback.type = "button";
       fallback.className = "thumb thumb-placeholder";
       fallback.dataset.openFile = file.file_id;
       fallback.dataset.previewDisabled = "true";
-      fallback.textContent = "Open HTML";
+      fallback.textContent = isCsv ? "Open CSV" : "Open HTML";
       fallback.title = `Thumbnail unavailable: ${error.message}`;
       media.replaceWith(fallback);
     } else media.classList.add("thumb-missing");
@@ -1696,7 +1711,7 @@ function makeCard(file) {
   const article = document.createElement("article"); article.className = "card";
   article.dataset.cardFileId = file.file_id;
   const isVideo = videoExtensions.has(file.extension);
-  const hasPreview = Boolean(file.assets?.length);
+  const hasPreview = hasCardPreview(file);
   const mobile = matchMedia("(max-width: 760px)").matches;
   const playClip = isVideo && !mobile && file.assets?.some((asset) => asset.kind === "preview");
   const image = document.createElement(hasPreview ? (playClip ? "video" : "img") : "button"); image.className = hasPreview ? "thumb" : "thumb thumb-placeholder"; image.dataset.openFile = file.file_id;
@@ -1920,7 +1935,7 @@ function render(reset = false, preserveCount = false, quiet = false) {
     like.setAttribute("aria-label", liked ? "Remove from likes" : "Add to likes");
     like.textContent = liked ? "♥" : "♡";
     const preview = card.querySelector(".thumb");
-    if (state.previewsVisible && preview.dataset.previewReady !== "true" && preview.dataset.previewDisabled !== "true" && !preview.classList.contains("thumb-missing") && file.assets?.length && preview.dataset.previewLoading !== "true") thumbObserver.observe(preview);
+    if (state.previewsVisible && preview.dataset.previewReady !== "true" && preview.dataset.previewDisabled !== "true" && !preview.classList.contains("thumb-missing") && hasCardPreview(file) && preview.dataset.previewLoading !== "true") thumbObserver.observe(preview);
     return card;
   });
   const topSpacer = document.createElement("div");
@@ -2184,7 +2199,15 @@ async function fetchOriginalOnce(file) {
   return blob;
 }
 
+let viewerRequest = 0;
+function resetCsvViewer() {
+  $("#fullCsv").replaceChildren();
+  $("#fullCsv").classList.add("hidden");
+  return ++viewerRequest;
+}
+
 async function openOriginal(file) {
+  const request = resetCsvViewer();
   resetPdfViewer();
   const video = $("#fullVideo");
   video.pause();
@@ -2195,10 +2218,13 @@ async function openOriginal(file) {
   $("#modalWaiting").classList.remove("hidden");
   $("#fullImage").classList.add("hidden"); video.classList.add("hidden"); $("#fullPdf").classList.add("hidden"); $("#fullHtml").classList.add("hidden"); $("#fullHtml").srcdoc = ""; $("#downloadOriginal").classList.add("hidden"); $("#modal").classList.remove("hidden");
   try {
-    const blob = await fetchOriginal(file), url = setModalUrl(blob);
+    const blob = await fetchOriginal(file);
+    if (request !== viewerRequest) return;
+    const url = setModalUrl(blob);
     $("#modalWaiting").classList.add("hidden");
     $("#modalStatus").textContent = `${file.path} · ${formatSize(blob.size)} · cached for 7 days`;
-    if (blob.type.startsWith("image/")) { $("#fullImage").src = url; $("#fullImage").classList.remove("hidden"); }
+    if (file.extension === "csv") showCsv($("#fullCsv"), blob);
+    else if (blob.type.startsWith("image/")) { $("#fullImage").src = url; $("#fullImage").classList.remove("hidden"); }
     else if (blob.type.startsWith("video/")) { video.src = url; video.classList.remove("hidden"); video.load(); }
     else if (file.extension === "pdf" || blob.type === "application/pdf") {
       const pageCount = await showPdfViewer(blob);
@@ -2879,7 +2905,7 @@ $("#fullVideo").addEventListener("error", () => {
       : "The video could not be loaded. Use Full HD download to try again.";
   $("#modalStatus").textContent = message;
 });
-$("#closeModal").addEventListener("click", () => { $("#modal").classList.add("hidden"); $("#fullImage").src = ""; const video = $("#fullVideo"); video.pause(); video.removeAttribute("src"); video.load(); $("#fullPdf").classList.add("hidden"); $("#fullHtml").classList.add("hidden"); $("#fullHtml").srcdoc = ""; resetPdfViewer(); if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
+$("#closeModal").addEventListener("click", () => { resetCsvViewer(); $("#modal").classList.add("hidden"); $("#fullImage").src = ""; const video = $("#fullVideo"); video.pause(); video.removeAttribute("src"); video.load(); $("#fullPdf").classList.add("hidden"); $("#fullHtml").classList.add("hidden"); $("#fullHtml").srcdoc = ""; resetPdfViewer(); if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
 $("#modal").addEventListener("click", (event) => { if (event.target.id === "modal") $("#closeModal").click(); });
 
 cacheWaitingGif().catch((error) => console.warn("Waiting GIF could not be saved in IndexedDB", error));

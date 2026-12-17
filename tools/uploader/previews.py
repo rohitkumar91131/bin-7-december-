@@ -1,5 +1,8 @@
 """Local preview generation. Never run HTML scripts or load linked resources."""
+import csv
 import html
+import io
+from itertools import islice
 import math
 import subprocess
 import tempfile
@@ -9,7 +12,7 @@ from pathlib import Path
 
 IMAGES = set("jpg jpeg png webp gif bmp tif tiff avif heic heif jpe ico jxl".split())
 VIDEOS = set("mp4 mov mkv webm avi m4v 3gp mpeg mpg ts m2ts flv wmv ogv".split())
-TEXT = set("html htm xhtml txt md csv json log xml".split())
+TEXT = set("html htm xhtml txt md json log xml".split())
 # Limit FFmpeg to local media demuxers. In particular, exclude playlists and concat.
 INPUT = ["-protocol_whitelist", "file", "-format_whitelist",
          "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpeg,mpegts,flv,asf,ogg,"
@@ -55,6 +58,38 @@ def text_card(path, ext):
     return ("html_thumbnail" if is_html else "thumbnail", "svg", svg.encode())
 
 
+def csv_card(path):
+    with path.open("rb") as source:
+        text = source.read(65536).decode("utf-8-sig", "replace")
+    # Compare the first record with each delimiter, respecting quoted separators.
+    def records(delimiter):
+        return csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
+
+    try:
+        delimiter = max(",;\t|", key=lambda sep: len(next(records(sep), [])))
+        rows = list(islice((row[:3] for row in records(delimiter) if row), 7))
+    except csv.Error:
+        return text_card(path, "csv")
+    width = 444 // max([1] + [len(row) for row in rows])
+    svg = ['<svg xmlns="http://www.w3.org/2000/svg" width="480" height="480" font-family="sans-serif">',
+           '<rect width="480" height="480" fill="#f1f8f6"/>',
+           '<text x="20" y="91" font-size="28" font-weight="bold" fill="#116751">CSV</text>']
+    for index, row in enumerate(rows):
+        y = 110 + index * 46
+        bg = "#116751" if not index else ("#fff" if index % 2 else "#dcf0eb")
+        fg = "#fff" if not index else "#152d29"
+        for col, value in enumerate(row):
+            x = 18 + col * width
+            label = "".join(c for c in " ".join(value.split()) if c.isprintable())
+            limit = (width - 16) // 12
+            if len(label) > limit:
+                label = label[:limit - 1] + "…"
+            svg.append(f'<rect x="{x}" y="{y}" width="{width}" height="46" fill="{bg}" stroke="#cfdfd9"/>')
+            svg.append(f'<text x="{x + 8}" y="{y + 30}" font-size="19" fill="{fg}">{html.escape(label)}</text>')
+    svg.append("</svg>")
+    return "csv_thumbnail", "svg", "".join(svg).encode()
+
+
 def run(*args):
     return subprocess.run(args, check=True, timeout=60, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
@@ -62,6 +97,8 @@ def run(*args):
 
 def generate(path):
     ext = path.suffix.lower()[1:]
+    if ext == "csv":
+        return [csv_card(path)]
     if ext in TEXT:
         return [text_card(path, ext)]
     if ext not in IMAGES | VIDEOS | {"pdf"}:

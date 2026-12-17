@@ -466,6 +466,18 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
             await self.upload()
         self.assertEqual(self.sent, [("Bin", b"1234")])
 
+    async def test_csv_thumbnail_manifest(self):
+        self.path = self.path.with_suffix(".CSV")
+        self.path.write_text('Name;Value\r\n"A;B";"<tag>"\r\n', encoding="utf-8-sig")
+        with patch.object(backup, "CHUNK", 1024):
+            await self.upload()
+        asset, = json.loads(self.sent[-1][1])["assets"]
+        self.assertEqual(asset["kind"], "csv_thumbnail")
+        data = self.sent[asset["telegram_message_id"] - 1][1]
+        self.assertIn(b"A;B", data)
+        self.assertIn(b"&lt;tag&gt;", data)
+        self.assertEqual(hashlib.sha256(data).hexdigest(), asset["sha256"])
+
     async def test_html_card_is_safe_and_indexed(self):
         self.path = self.path.with_suffix(".html")
         self.path.write_text("<h1>Test &amp; title</h1><script>bad()</script><img src='https://example.org'>")

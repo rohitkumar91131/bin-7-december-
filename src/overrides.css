@@ -45,3 +45,12 @@ body.previews-hidden .media .thumb{visibility:hidden}body.previews-hidden .media
 .settings-toggle img { pointer-events: none; }
 #sortNewFilesStatus { padding: 2px 9px; border-radius: 12px; font-size: 12px; background: #20232c; color: #ced2dc; }
 #sortNewFiles[aria-checked="true"] #sortNewFilesStatus { background: #bcafff; color: #1b1534; }
+.csv-viewer { width:100%; min-width:0; text-align:left }
+.csv-controls { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:10px; font-size:13px }
+.csv-controls button { padding:7px 10px; font-size:13px }
+.csv-scroll { overflow:auto; max-height:62vh; overscroll-behavior:contain; border:1px solid var(--line); border-radius:10px }
+.csv-scroll table { min-width:100%; border-spacing:0; font-size:14px; text-align:left }
+.csv-scroll th,.csv-scroll td { min-width:110px; max-width:380px; padding:10px 14px; white-space:pre-wrap; overflow-wrap:anywhere; border-right:1px solid var(--line); border-bottom:1px solid var(--line) }
+.csv-scroll th { position:sticky; top:0; background:#185347; color:white }
+.csv-scroll tr:nth-child(even) { background:#232832 }
+@media(max-width:480px) { .csv-controls { font-size:11px } .csv-controls button { padding:6px; font-size:12px } }
