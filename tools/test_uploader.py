@@ -220,6 +220,50 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(self.sent[-1][1])["parts"][0]["telegram_message_id"], 99)
         self.assertTrue(history.done(self.path, 8, stamp))
 
+    def test_live_totals_and_deferred(self):
+        report = backup.UploadProgress(3, 5_000_000_000)
+        report.start(self.path, 2_000_000_000)
+        report.finish(True)
+        report.start(self.path, 1_000_000_000)
+        self.assertEqual(report.lines(500_000_000), [
+            "Files: 1/3 done | 2 left",
+            "Overall: 2.50 GB / 5.00 GB (50.0%)",
+            "Remaining: 2.50 GB | Deferred: 0",
+        ])
+        report.finish(False)
+        self.assertEqual(report.lines()[2], "Remaining: 3.00 GB | Deferred: 1")
+        self.assertEqual(backup.UploadProgress(0, 0).lines()[0], "Files: 0/0 done | 0 left")
+
+    async def test_live_callback_resume_retry_and_confirmation(self):
+        await self.upload(lambda: len(self.sent) == 1)
+        progress = backup.UploadProgress(1, 9)
+        real = self.send_file
+        attempted = []
+
+        async def transfer(peer, document, **kwargs):
+            self.assertEqual(progress.completed, 0)
+            if peer == "Bin":
+                callback = kwargs["progress_callback"]
+                n = len(document.getvalue())
+                callback(min(2, n), n)
+                attempted.append(n)
+                if len(attempted) == 1:
+                    raise TimeoutError()
+                callback(n, n)
+            else:
+                self.assertIsNone(kwargs["progress_callback"])
+            return await real(peer, document, **kwargs)
+
+        with patch.object(self, "send_file", transfer), patch.object(asyncio, "sleep"), \
+                patch.object(progress, "display") as show:
+            success = await backup.upload_file(self, self.db, "Bin", "JSON", self.path,
+                                               lambda: False, progress=progress)
+        self.assertEqual([c.args[1] for c in show.call_args_list if c.args[0] == "Part 2/3"],
+                         [4, 6, 4, 6, 8])
+        progress.finish(success)
+        self.assertEqual((progress.completed, progress.confirmed), (1, 9))
+        self.assertEqual(progress.offset, 9)
+
     async def test_interruption_resume_and_manifest(self):
         await self.upload(lambda: len(self.sent) == 1)
         self.assertEqual(len(self.sent), 1)

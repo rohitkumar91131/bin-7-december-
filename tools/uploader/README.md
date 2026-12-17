@@ -45,3 +45,8 @@ V5 progress, configuration and session remain in ~/.bean-uploader. No old login 
 
 V7 supports --credentials to re-enter your API ID and API hash and continue the scan.
 Use the same application at https://my.telegram.org/apps. Hash input is hidden.
+
+V8 shows current file and part progress plus counts and sizes for this scan's upload queue.
+Previously completed files, thumbnails and metadata are excluded. Sizes use decimal GB/MB.
+Resumed parts count once as processed. A file counts as done after JSON confirmation.
+Deferred files remain in the outstanding total until the next scan.

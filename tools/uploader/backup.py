@@ -5,7 +5,10 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import sqlite3
+import sys
+import time
 import subprocess
 
 import previews
@@ -270,7 +273,73 @@ async def channel(client, title, saved):
     return peer
 
 
-async def retry(request, updating, guard):
+def amount(size):
+    for scale, unit in ((10**9, "GB"), (10**6, "MB"), (1000, "KB")):
+        if size >= scale:
+            return f"{size / scale:.2f} {unit}"
+    return f"{size} B"
+
+
+class UploadProgress:
+    """Track original bytes in this scan, excluding previews and metadata."""
+    def __init__(self, total_files, total_bytes):
+        self.total_files = total_files
+        self.total_bytes = total_bytes
+        self.completed = self.confirmed = self.deferred = 0
+        self.size = self.offset = 0
+        self.last = 0
+        self.live_rows = 0
+
+    def lines(self, current=0):
+        done = self.confirmed + current
+        percent = 100 * done / self.total_bytes if self.total_bytes else 100
+        return [
+            f"Files: {self.completed}/{self.total_files} done | {self.total_files - self.completed} left",
+            f"Overall: {amount(done)} / {amount(self.total_bytes)} ({percent:.1f}%)",
+            f"Remaining: {amount(self.total_bytes - done)} | Deferred: {self.deferred}",
+        ]
+
+    def start(self, path, size):
+        self.size, self.offset = size, 0
+        print(f"\nCurrent file: {path.name} ({amount(size)})", flush=True)
+
+    def display(self, stage, current, force=False):
+        now = time.monotonic()
+        tty = sys.stdout.isatty() and os.name != "nt" and os.getenv("TERM") != "dumb"
+        if not force and now - self.last < (0.5 if tty else 5):
+            return
+        self.last = now
+        rows = self.lines(current)
+        rows.append(f"{stage} | File: {100 * current / self.size:.1f}%")
+        rows.append(f"{amount(current)} / {amount(self.size)}")
+        width = shutil.get_terminal_size().columns
+        if tty and width > 1:
+            rows = [row[i:i + width - 1] for row in rows for i in range(0, len(row), width - 1)]
+        live = tty and width > 1 and len(rows) < shutil.get_terminal_size().lines
+        if self.live_rows:
+            print(f"\033[{self.live_rows}A\033[J", end="")
+        print(*rows, sep="\n", flush=True)
+        self.live_rows = len(rows) if live else 0
+
+    def callback(self, stage, length):
+        # Telethon reports an absolute byte count per attempt, not a delta.
+        base = self.offset
+
+        def update(sent, total):
+            self.display(stage, base + min(length, max(0, sent)), force=sent == 0)
+        return update
+
+    def finish(self, success):
+        self.live_rows = 0
+        if success:
+            self.completed += 1
+            self.confirmed += self.size
+        else:
+            self.deferred += 1
+        print(*self.lines(), sep="\n", flush=True)
+
+
+async def retry(request, updating, guard, progress=None):
     delay = 5
     while not updating():
         guard()
@@ -281,18 +350,25 @@ async def retry(request, updating, guard):
         except (OSError, asyncio.TimeoutError, errors.ServerError):
             wait = delay
             delay = min(60, delay * 2)
+        if progress:
+            progress.live_rows = 0
         print(f"Telegram unavailable. Retrying in {wait}s.", flush=True)
         await asyncio.sleep(wait)
 
 
-async def send(client, peer, data, name, tag, updating, guard):
+async def send(client, peer, data, name, tag, updating, guard, progress=None, stage=""):
+    callback = progress.callback(stage, len(data)) if progress else None
+
     async def request():
         document = io.BytesIO(data)
         document.name = name
-        message = await client.send_file(peer, document, caption=tag, force_document=True)
+        if callback:
+            callback(0, len(data))
+        message = await client.send_file(peer, document, caption=tag, force_document=True,
+                                         progress_callback=callback)
         return message.id
 
-    return await retry(request, updating, guard)
+    return await retry(request, updating, guard, progress)
 
 
 async def verify_parts(client, media, parts, updating, guard, captions):
@@ -312,7 +388,7 @@ async def verify_parts(client, media, parts, updating, guard, captions):
     return missing
 
 
-async def upload_file(client, db, media, manifests, path, updating, initial=None, history=None):
+async def upload_file(client, db, media, manifests, path, updating, initial=None, history=None, progress=None):
     if temporary(path):
         return
     if initial is None:
@@ -327,6 +403,8 @@ async def upload_file(client, db, media, manifests, path, updating, initial=None
     key = file_key(path, size, stamp)
     if not size or finished(db, key) or (history and history.done(path, size, stamp)):
         return
+    progress = progress or UploadProgress(1, size)
+    progress.start(path, size)
     count = (size + CHUNK - 1) // CHUNK
     parts = []
     captions = {}
@@ -350,22 +428,27 @@ async def upload_file(client, db, media, manifests, path, updating, initial=None
                 mid = cached[0]
             else:
                 name = path.name if count == 1 else f"{key[:16]}.part{number:06d}"
-                mid = await send(client, media, data, name, pid, updating, guard)
+                mid = await send(client, media, data, name, pid, updating, guard,
+                                 progress, f"Part {number}/{count}")
                 if mid is None:
                     return
                 with db:
                     db.execute("INSERT INTO chunks VALUES (?,?)", (pid, mid))
-            print(f"{path.name} {number}/{count} {'resumed' if cached else 'uploaded'}", flush=True)
+            progress.offset += len(data)
+            progress.display(f"{'Resumed' if cached else 'Uploaded'} {number}/{count}", progress.offset)
             parts.append(dict(path=path.as_posix(), original_size=size, mtime_ns=stamp,
                               part_id=pid, part_number=number, total_parts=count, size_bytes=len(data),
                               sha256=checksum, telegram_message_id=mid))
         # Recheck Telegram before publishing the index. Re-read only missing ranges.
         for attempt in range(4):
+            progress.display("Checking parts", progress.offset, force=True)
+            progress.live_rows = 0
             missing = await verify_parts(client, media, parts, updating, guard, captions)
             if missing is None:
                 return
             if not missing:
                 break
+            progress.offset -= sum(part["size_bytes"] for part in missing)
             with db:
                 db.executemany("DELETE FROM chunks WHERE id=?", [(p["part_id"],) for p in missing])
             if attempt == 3:
@@ -377,18 +460,20 @@ async def upload_file(client, db, media, manifests, path, updating, initial=None
                 data = stream.read(part["size_bytes"])
                 if digest(data) != part["sha256"]:
                     raise OSError("File changed before repair")
-                print(f"Repairing {path.name} part {number}/{count}", flush=True)
                 name = path.name if count == 1 else f"{key[:16]}.part{number:06d}"
                 pid = part["part_id"]
-                mid = await send(client, media, data, name, pid, updating, guard)
+                mid = await send(client, media, data, name, pid, updating, guard,
+                                 progress, f"Repair {number}/{count}")
                 if mid is None:
                     return
+                progress.offset += len(data)
                 part["telegram_message_id"] = mid
                 with db:
                     db.execute("INSERT INTO chunks VALUES (?,?)", (pid, mid))
     if updating():
         return
     guard()
+    print("Preparing previews…", flush=True)
     try:
         generated = await asyncio.to_thread(previews.generate, path)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -405,6 +490,7 @@ async def upload_file(client, db, media, manifests, path, updating, initial=None
                            asset_id=aid, kind=kind, size_bytes=len(payload), sha256=checksum,
                            telegram_message_id=message_id))
     manifest = dict(schema="ubuntu-linked-backup-v1", batch_id=key, parts=parts, assets=assets)
+    print("Saving JSON…", flush=True)
     mid = await send(client, manifests, json.dumps(manifest).encode(), f"{key}.json", key, updating, guard)
     if mid is not None:
         with db:
@@ -412,6 +498,7 @@ async def upload_file(client, db, media, manifests, path, updating, initial=None
             if history:
                 history.record(path, size, stamp)
         print(f"JSON confirmed: {path.name} (message {mid})", flush=True)
+        return True
 
 
 def valid_pair(api_id, api_hash):
@@ -490,6 +577,7 @@ async def upload(root, reselect, updating, credentials=False):
             manifests = await channel(client, "JSON", json_id)
             save(owner=owner, bin_id=utils.get_peer_id(media), json_id=utils.get_peer_id(manifests))
             # Observe all pending files together so the quiet period costs one wait per scan.
+            print("Scanning folders for pending files…", flush=True)
             pending = {}
             skipped = 0
             for path in files(config["folders"], root):
@@ -511,12 +599,19 @@ async def upload(root, reselect, updating, credentials=False):
             if pending:
                 print(f"Checking {len(pending)} files for changes over {STABLE_SECONDS}s.", flush=True)
                 await asyncio.sleep(STABLE_SECONDS)
+            progress = UploadProgress(len(pending), sum(info[2] for info in pending.values()))
+            print("Upload queue", *progress.lines(), sep="\n", flush=True)
             for path, initial in pending.items():
                 if updating():
                     break
                 try:
-                    await upload_file(client, db, media, manifests, path, updating, initial, history)
+                    success = await upload_file(client, db, media, manifests, path, updating,
+                                                initial, history, progress)
                 except OSError as error:
+                    success = False
                     print(f"Skipped {path}: {error}. Retry on next launch.")
+                if not success and updating():
+                    break
+                progress.finish(success)
         finally:
             await client.disconnect()
