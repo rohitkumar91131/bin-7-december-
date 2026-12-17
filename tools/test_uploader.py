@@ -87,6 +87,28 @@ class ReleaseTests(unittest.TestCase):
                     launcher.main()
                 self.assertEqual(launcher.lock_owner(), marker)
 
+    def test_busy_check_verifies_without_replacing_live_zip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app, site = root / "uploader.zip", root / "origin.txt"
+            with zipfile.ZipFile(app, "w") as archive:
+                archive.writestr("VERSION", "19")
+            site.write_text("https://example.org")
+            with (patch.multiple(launcher, ROOT=root, APP=app, SITE=site),
+                  patch.object(sys, "argv", [str(app), "--check"]),
+                  patch.object(launcher.os, "umask"), launcher.single_instance() as marker,
+                  patch.object(launcher, "check", return_value=APP.read_bytes()) as check,
+                  patch("builtins.print") as output):
+                launcher.main()
+                check.assert_called_once_with("https://example.org", 19)
+                self.assertIn("Installation deferred", output.call_args.args[0])
+                self.assertEqual(launcher.version(app.read_bytes()), 19)
+                self.assertEqual(launcher.lock_owner(), marker)
+                check.return_value = None
+                output.reset_mock()
+                launcher.main()
+                output.assert_not_called()
+
     def test_status_tracks_only_current_owner(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(launcher, "ROOT", Path(tmp)):
             self.assertIsNone(launcher.status_lines())

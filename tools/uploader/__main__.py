@@ -341,6 +341,16 @@ def main():
     try:
         launch(args, source)
     except UploaderBusy:
+        # A live Python process can still import modules from its ZIP. Only
+        # inspect the release here, leaving installation to the lock owner.
+        if args.check and sum(bool(value) for value in vars(args).values()) == 1:
+            if source != APP.resolve() or not SITE.exists():
+                raise SystemExit("Use the installation command on /download-uploader first.")
+            data = check(origin(SITE.read_text()), version(APP.read_bytes()))
+            if data:
+                print(f"V{version(data)} verified. Backup active. Installation deferred "
+                      "until the next startup or midnight update check.")
+            return
         # Explicit operations (including systemd --once) still need exclusive access.
         if any(vars(args).values()):
             raise
