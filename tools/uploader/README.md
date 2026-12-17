@@ -63,3 +63,6 @@ V11 releases the exclusive lock after the scan, before waiting for midnight upda
 A new launch retires the idle watcher. Active uploads remain protected. If an older
 version reports a busy lock, stop the old process before updating. Never remove
 running.lock to bypass a lock or clear Termux data.
+
+V12 hides inaccessible folders from the picker and remembers denied paths during scans.
+After granting storage permission, run with --folders and confirm your selection to retry those paths.

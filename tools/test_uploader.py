@@ -149,6 +149,41 @@ class FolderPickerTests(unittest.TestCase):
                 patch("builtins.input", side_effect=answers), patch("builtins.print"):
             return backup.choose_folders(self.root)
 
+    def test_denied_directory_hidden_and_pruned_on_later_scans(self):
+        android = self.base / "Android"
+        blocked = android / "data"
+        blocked.mkdir(parents=True)
+        media = android / "media"
+        media.mkdir()
+        photo = media / "photo.jpg"
+        photo.write_bytes(b"image")
+        original = os.scandir
+        attempts = []
+
+        def restricted(path):
+            if Path(path) == blocked:
+                attempts.append(path)
+                raise PermissionError(13, "Permission denied", str(path))
+            return original(path)
+
+        denied = set()
+        with patch.object(os, "scandir", restricted), patch("builtins.print") as log:
+            self.assertEqual(backup.discover_folders([android], self.root), [media])
+            self.assertEqual(list(backup.files([str(android)], self.root, denied)), [photo])
+            self.assertEqual(denied, {str(blocked)})
+            attempts.clear()
+            restored = set(json.loads(json.dumps(sorted(denied))))
+            self.assertEqual(list(backup.files([str(android), str(blocked)], self.root, restored)), [photo])
+            self.assertFalse(attempts)
+            log.assert_not_called()
+        self.assertIn(blocked, backup.discover_folders([android], self.root))
+
+    def test_scan_still_reports_other_errors(self):
+        missing = self.base / "missing"
+        with patch("builtins.print") as log:
+            self.assertEqual(list(backup.files([str(missing)], self.root)), [])
+            self.assertIsInstance(log.call_args.args[0], FileNotFoundError)
+
     def test_sorted_visible_and_multiple(self):
         self.assertEqual([p.name for p in backup.discover_folders([self.base], self.root)],
                          ["DCIM", "Music", "Videos"])

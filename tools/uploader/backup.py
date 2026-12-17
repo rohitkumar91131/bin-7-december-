@@ -134,6 +134,18 @@ def private_folder(path, root):
     return path == root or root in path.parents or path == mobile or mobile in path.parents
 
 
+def can_list(path):
+    # Android scoped storage can allow stat/access but still deny directory listing.
+    try:
+        if not os.access(path, os.R_OK | os.X_OK):
+            return False
+        with os.scandir(path) as entries:
+            next(entries, None)
+        return True
+    except OSError:
+        return False
+
+
 def discover_folders(bases, root):
     folders = {}
     for base in bases:
@@ -145,13 +157,15 @@ def discover_folders(bases, root):
                         if (entry.name.startswith(".") or temporary(path)
                                 or not entry.is_dir(follow_symlinks=False)
                                 or getattr(path, "is_junction", lambda: False)()
-                                or not os.access(path, os.R_OK | os.X_OK)):
+                                or not can_list(path)):
                             continue
                         target = path.resolve()
                         if not private_folder(target, root):
                             folders[target] = None
                     except (OSError, RuntimeError):
                         continue
+        except PermissionError:
+            continue
         except OSError as error:
             print(f"Cannot list {base}: {error}")
     return sorted(folders, key=lambda p: (p.name.casefold(), str(p)))
@@ -211,7 +225,7 @@ def choose_folders(root):
             else:
                 selected = [options[i] for i in folder_numbers(raw, len(options))]
             for path in selected:
-                if (not path.is_dir() or not os.access(path, os.R_OK | os.X_OK)
+                if (not path.is_dir() or not can_list(path)
                         or path.resolve() != path or path in bases or path == Path(path.anchor)
                         or private_folder(path, root)):
                     raise ValueError
@@ -232,22 +246,47 @@ def choose_folders(root):
     return [str(path) for path in folders]
 
 
-def files(folders, root):
+def files(folders, root, denied=None):
+    if denied is None:
+        denied = set()
+
+    def scan_error(error):
+        if isinstance(error, PermissionError):
+            if error.filename:
+                denied.add(str(error.filename))
+        else:
+            print(error)
+
     def allowed(path):
-        return (not path.name.startswith(".") and not temporary(path) and not path.is_symlink()
-                and not getattr(path, "is_junction", lambda: False)()
-                and not private_folder(path.resolve(), root))
+        if str(path) in denied:
+            return False
+        try:
+            return (not path.name.startswith(".") and not temporary(path) and not path.is_symlink()
+                    and not getattr(path, "is_junction", lambda: False)()
+                    and not private_folder(path.resolve(), root))
+        except PermissionError:
+            denied.add(str(path))
+            return False
 
     for folder in folders:
-        if not Path(folder).is_dir() or Path(folder).resolve() != Path(folder):
-            print(f"Unavailable or redirected folder: {folder}")
+        path = Path(folder)
+        if str(path) in denied or any(str(parent) in denied for parent in path.parents):
             continue
-        for base, dirs, names in os.walk(folder, onerror=print, followlinks=False):
+        try:
+            if path.resolve() != path or private_folder(path, root):
+                continue
+        except PermissionError:
+            denied.add(str(path))
+            continue
+        for base, dirs, names in os.walk(folder, onerror=scan_error, followlinks=False):
             dirs[:] = sorted(d for d in dirs if allowed(Path(base) / d))
             for name in sorted(names):
                 path = Path(base) / name
-                if allowed(path) and path.is_file():
-                    yield path
+                try:
+                    if allowed(path) and path.is_file() and os.access(path, os.R_OK):
+                        yield path
+                except PermissionError:
+                    continue
 
 
 async def channel(client, title, saved):
@@ -632,7 +671,7 @@ async def upload(root, reselect, updating, credentials=False):
             config.update(values)
 
         if reselect or not config.get("folders"):
-            save(folders=choose_folders(root))
+            save(folders=choose_folders(root), denied_paths=[])
         client, owner = await sign_in(root, db, config, save, credentials)
         try:
             bin_id, json_id = config.get("bin_id"), config.get("json_id")
@@ -655,7 +694,8 @@ async def upload(root, reselect, updating, credentials=False):
             print("Scanning folders for pending files…", flush=True)
             pending = {}
             skipped = 0
-            for path in files(config["folders"], root):
+            denied = set(config.get("denied_paths", []))
+            for path in files(config["folders"], root, denied):
                 await asyncio.sleep(0)
                 if updating():
                     return
@@ -667,8 +707,15 @@ async def upload(root, reselect, updating, credentials=False):
                     if initial[2] and not finished(db, file_key(path, initial[2], initial[3])):
                         check_source(path, initial)
                         pending[path] = initial
+                except PermissionError:
+                    denied.add(str(path))
                 except OSError as error:
                     print(f"Skipped {path}: {error}. Retry on next launch.")
+            if len(denied) > len(config.get("denied_paths", [])):
+                save(denied_paths=sorted(denied))
+            if all(folder in denied for folder in config["folders"]):
+                print("No accessible folders. Restore storage access and run with --folders.")
+                return
             if history.active:
                 print(f"Skipped {skipped} files already in mobile history.", flush=True)
             if pending:
