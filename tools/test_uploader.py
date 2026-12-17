@@ -102,6 +102,13 @@ class FolderPickerTests(unittest.TestCase):
         self.assertEqual(self.choose("1,3,1", "", "y"),
                          [str(self.base / "DCIM"), str(self.base / "Videos")])
 
+    def test_select_all_visible_folders(self):
+        self.assertEqual(self.choose("1", "ALL", "", "y"),
+                         [str(self.base / name) for name in ("DCIM", "Music", "Videos")])
+        self.assertEqual(self.choose("open 1", "all", "", "y"), [str(self.base / "DCIM/Camera")])
+        with self.assertRaisesRegex(SystemExit, "Cancelled"):
+            self.choose("all", "", "n")
+
     def test_invalid_range_and_clear(self):
         self.assertEqual(self.choose("1", "clear", "0", "1,7", "3-2", "2-3", "", "y"),
                          [str(self.base / "Music"), str(self.base / "Videos")])

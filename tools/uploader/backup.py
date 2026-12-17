@@ -110,7 +110,9 @@ def choose_folders(root):
         options = menus[-1]
         for number, path in enumerate(options, 1):
             print(f"{number}. {path}")
-        if not options:
+        if options:
+            print("all. Select all listed folders including their subfolders")
+        else:
             print("No visible folders here. Check storage permissions or enter a path.")
         if folders:
             print("Selected:", *folders, sep="\n  ")
@@ -130,7 +132,9 @@ def choose_folders(root):
                 menus.append(discover_folders([options[index]], root))
                 continue
             manual = Path(raw).expanduser()
-            if manual.is_absolute():
+            if raw.lower() == "all":
+                selected = options
+            elif manual.is_absolute():
                 selected = [manual.resolve()]
             else:
                 selected = [options[i] for i in folder_numbers(raw, len(options))]
