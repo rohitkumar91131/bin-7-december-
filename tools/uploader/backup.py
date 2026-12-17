@@ -20,7 +20,7 @@ from pathlib import Path
 
 from telethon import TelegramClient, errors, functions, utils
 
-def report_status(rows):
+def report_status(rows, active=()):
     """The launcher supplies a local status sink while the worker owns the lock."""
 
 
@@ -444,7 +444,9 @@ class Dashboard:
             return
         self.last = now
         rows = self.lines()
-        report_status(rows)
+        active = [f"{lane.path} | {lane.stage} | {100 * lane.current / lane.size:.1f}%"
+                  for lane in self.lanes if lane.sending and lane.size]
+        report_status(rows, active)
         width, height = shutil.get_terminal_size()
         if tty and width > 1:
             rows = [row[i:i + width - 1] for row in rows for i in range(0, len(row), width - 1)]
@@ -462,6 +464,7 @@ class UploadProgress:
         self.size = self.offset = self.current = 0
         self.label = label
         self.stage = "Waiting" if total_files else "Idle"
+        self.sending = False
         self.name = ""
         self.dashboard = dashboard or Dashboard()
         self.dashboard.lanes.append(self)
@@ -479,6 +482,8 @@ class UploadProgress:
 
     def start(self, path, size):
         self.size, self.offset = size, 0
+        self.sending = False
+        self.path = str(path.absolute())
         self.name = "".join(c for c in path.name if c.isprintable())
         self.display("Starting", 0, force=True)
 
@@ -529,10 +534,16 @@ async def send(client, peer, data, name, tag, updating, guard, progress=None, st
         document = io.BytesIO(data)
         document.name = name
         if callback:
+            progress.sending = True
             callback(0, len(data))
-        message = await client.send_file(peer, document, caption=tag, force_document=True,
-                                         progress_callback=callback)
-        return message.id
+        try:
+            message = await client.send_file(peer, document, caption=tag, force_document=True,
+                                             progress_callback=callback)
+            return message.id
+        finally:
+            if callback:
+                progress.sending = False
+                progress.dashboard.render(force=True)
 
     return await retry(request, updating, guard, progress)
 

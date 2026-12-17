@@ -76,7 +76,7 @@ class ReleaseTests(unittest.TestCase):
             with launcher.single_instance() as marker:
                 launcher.publish_status(b"old", ["stale.jpg"])
                 self.assertNotIn("stale.jpg", launcher.status_lines())
-                with patch.object(backup, "report_status", lambda rows: launcher.publish_status(marker, rows)), patch("builtins.print"):
+                with patch.object(backup, "report_status", lambda rows, active=(): launcher.publish_status(marker, rows, active)), patch("builtins.print"):
                     lane = backup.UploadProgress(1, 100, "Small")
                     lane.start(Path("photo.webp"), 100)
                     lane.display("Uploading", 50, force=True)
@@ -387,6 +387,62 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([lane.completed for lane in dashboard.lanes], [2, 1])
         self.assertEqual(dashboard.lines()[1], "Overall: 14 B / 14 B (100.0%)")
         self.assertEqual(self.db.execute("SELECT count(*) FROM finished").fetchone()[0], 3)
+
+    async def test_current_uploads_only_while_sending_originals(self):
+        root = self.path.parent / ".bean-uploader"
+        root.mkdir()
+        board = backup.Dashboard()
+        first = backup.UploadProgress(1, 4, "Small", board)
+        second = backup.UploadProgress(1, 12, "Large", board)
+        video = self.path.parent / "my video.mp4"
+        with patch.object(launcher, "ROOT", root), launcher.single_instance() as marker, \
+                patch.object(backup, "report_status", lambda rows, active=(): launcher.publish_status(marker, rows, active)):
+            first.start(self.path, 4)
+            second.start(video, 12)
+            self.assertEqual(launcher.current_uploads(), [])
+            client = SimpleNamespace()
+
+            async def transfer(peer, document, **kwargs):
+                if document.name == "part":
+                    self.assertEqual(launcher.current_uploads(), [f"{video} | Part 1/3 | 0.0%"])
+                    await send("small", first, "Part 1/1")
+                    self.assertEqual(len(launcher.current_uploads()), 1)
+                elif document.name == "small":
+                    self.assertEqual(len(launcher.current_uploads()), 2)
+                    self.assertIn(str(self.path), launcher.current_uploads()[0])
+                else:
+                    self.assertEqual(launcher.current_uploads(), [])
+                return SimpleNamespace(id=42)
+
+            client.send_file = transfer
+
+            async def send(name, progress, stage):
+                return await backup.send(client, "Bin", b"data", name, "tag", lambda: False,
+                                         lambda: None, progress, stage)
+
+            await send("part", second, "Part 1/3")
+            await send("preview", second, "")
+            await send("manifest.json", second, "")
+            self.assertEqual(launcher.current_uploads(), [])
+
+    @unittest.skipUnless(os.name == "posix", "Ubuntu backup")
+    async def test_desktop_transfer_ignores_stale_markers(self):
+        spec = importlib.util.spec_from_file_location("desktop", ROOT / "tools/backup_script_with_html_thumbnails.py")
+        desktop = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(desktop)
+        desktop.ROOT = self.path.parent / "telegram-backup"
+        desktop.ROOT.mkdir()
+        (desktop.ROOT / ".sending-stale.json").write_text('"old.mp4"')
+
+        async def transfer(*args, **kwargs):
+            self.assertEqual(launcher.current_uploads(), [f"{self.path} | Part 2/3"])
+            raise TimeoutError()
+
+        with patch.object(launcher, "ROOT", self.path.parent / ".bean-uploader"):
+            with self.assertRaises(TimeoutError):
+                await desktop.send_original(SimpleNamespace(send_file=transfer), self.path,
+                                            self.path, "part", "tag", 2, 3)
+            self.assertEqual(launcher.current_uploads(), [])
 
     async def test_combined_inflight_progress_and_empty_lane(self):
         board = backup.Dashboard()

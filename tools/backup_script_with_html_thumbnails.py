@@ -76,6 +76,26 @@ def used(db,b):
     c=db.execute('SELECT COALESCE(SUM(bytes),0) FROM assets WHERE batch=?',(b,)).fetchone()[0]
     return a+c
 
+async def send_original(client, source, chunk, filename, caption, number, total):
+    # A private, locked marker distinguishes a live send from a stale file after a crash.
+    marker = None
+    try:
+        try:
+            import fcntl
+            marker = tempfile.NamedTemporaryFile(dir=ROOT, prefix=".sending-", suffix=".json")
+            marker.write(json.dumps(f"{source.absolute()} | Part {number}/{total}").encode())
+            marker.flush()
+            fcntl.flock(marker, fcntl.LOCK_EX)
+        except (OSError, ImportError):
+            pass
+        return await client.send_file(BIN, str(chunk), force_document=True,
+                                      attributes=[DocumentAttributeFilename(file_name=filename)],
+                                      caption=caption)
+    finally:
+        if marker:
+            marker.close()
+
+
 async def retry(label,fn):
     attempt=0
     while True:
@@ -700,7 +720,8 @@ async def process(client,db,p,size,mtime):
             n=tmp.stat().st_size;b=await room(client,db,n)
             filename=p.name if total==1 else f'{p.name}.part{idx+1:04d}'
             checksum=sha256(tmp)
-            msg=await retry(filename,lambda:client.send_file(BIN,str(tmp),force_document=True,attributes=[DocumentAttributeFilename(file_name=filename)],caption=f'{rel} | {idx+1}/{total} | {pid}'))
+            msg = await retry(filename, lambda: send_original(
+                client, p, tmp, filename, f'{rel} | {idx+1}/{total} | {pid}', idx+1, total))
             db.execute('INSERT INTO parts VALUES(?,?,?,?,?,?,?,?,?,?)',(pid,rel,size,mtime,idx,total,n,checksum,msg.id,b));db.commit()
             print(f'PART uploaded: {rel} {idx+1}/{total} batch={b}',flush=True)
         finally:tmp.unlink(missing_ok=True)
@@ -1053,23 +1074,8 @@ async def health_check_and_repair(client, db):
 
                         checksum = sha256(tmp)
 
-                        msg = await retry(
-                            filename,
-                            lambda: client.send_file(
-                                BIN,
-                                str(tmp),
-                                force_document=True,
-                                attributes=[
-                                    DocumentAttributeFilename(
-                                        file_name=filename
-                                    )
-                                ],
-                                caption=(
-                                    f'{rel} | '
-                                    f'{idx+1}/{total} | {pid}'
-                                )
-                            )
-                        )
+                        msg = await retry(filename, lambda: send_original(
+                            client, p, tmp, filename, f'{rel} | {idx+1}/{total} | {pid}', idx+1, total))
 
                         db.execute(
                             'INSERT INTO parts '

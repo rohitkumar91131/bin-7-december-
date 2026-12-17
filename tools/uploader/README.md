@@ -11,7 +11,19 @@ Run this command on every supported platform to check for updates and scan selec
 python3 -I "$HOME/.bean-uploader/uploader.zip"
 ```
 
-In Gallery Settings, use **Copy Upload Status Command** and paste it in a second terminal.
+In Gallery Settings, use **Copy Current Upload Command** and paste it in a second terminal.
+
+```sh
+python3 -I "$HOME/.bean-uploader/uploader.zip" --current-upload
+```
+
+Version 16 shows the full local paths of original files being sent to Telegram, including
+both parallel workers and the updated standalone Ubuntu backup script. The view stays
+open between transfers. Scans, retry waits, previews and JSON are excluded. Press Ctrl+C
+to close it. A redirected command prints one snapshot. Very short transfers may finish
+between refreshes.
+
+For the full scan and queue dashboard, run
 
 ```sh
 python3 -I "$HOME/.bean-uploader/uploader.zip" --status

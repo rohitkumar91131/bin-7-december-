@@ -2448,7 +2448,7 @@ async function copyUploaderCommand(command, label) {
   }
 }
 const copyRunCommand = () => copyUploaderCommand(runCommand(), "Run");
-$("#copyStatusCommand").addEventListener("click", () => copyUploaderCommand(runCommand() + " --status", "Upload status"));
+$("#copyCurrentUploadCommand").addEventListener("click", () => copyUploaderCommand(runCommand() + " --current-upload", "Current upload"));
 $("#copyRunCommand").addEventListener("click", copyRunCommand);
 bindSettingsHold($("#settingsToggle"), () => {
   setSettingsMenuOpen($("#settingsMenu").classList.contains("hidden"));

@@ -149,15 +149,15 @@ async def midnight(site, current, now=datetime.now, sleep=asyncio.sleep, marker=
         await sleep(60 - moment.second - moment.microsecond / 1e6)
 
 
-def publish_status(marker, rows):
-    snapshot = {"owner": marker.decode(), "time": time.time(), "rows": rows}
+def publish_status(marker, rows, active=()):
+    snapshot = {"owner": marker.decode(), "time": time.time(), "rows": rows, "active": active}
     try:
         atomic_write(ROOT / "status.json", json.dumps(snapshot).encode())
     except OSError:
         pass  # A status display failure must not interrupt an upload.
 
 
-def status_lines():
+def status_lines(current=False):
     if not (ROOT / "running.lock").exists():
         return None
     try:
@@ -169,34 +169,69 @@ def status_lines():
         snapshot = json.loads((ROOT / "status.json").read_bytes())
         if snapshot["owner"].encode() == lock_owner():
             age = max(0, int(time.time() - snapshot["time"]))
-            rows = ["".join(c for c in row if c.isprintable()) for row in snapshot["rows"]]
+            if current:
+                return [printable(row) for row in snapshot.get("active", [])]
+            rows = [printable(row) for row in snapshot["rows"]]
             return [f"Bean Uploader · last update {age}s ago", *rows]
     except (OSError, ValueError, KeyError, TypeError):
         pass
+    if current:
+        return []
     return ["Uploader running. Waiting for progress from v15 or newer…"]
 
 
-def show_status():
+def printable(row):
+    return "".join(c for c in row if c.isprintable())
+
+
+def desktop_transfers():
+    # The independent Ubuntu backup script holds the file lock only during send_file.
+    if os.name != "posix":
+        return []
+    import fcntl
+    rows = []
+    for path in (ROOT.parent / "telegram-backup").glob(".sending-*.json"):
+        try:
+            with path.open("rb") as stream:
+                try:
+                    fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    row = json.load(stream)
+                    if isinstance(row, str):
+                        rows.append(printable(row))
+        except (OSError, ValueError):
+            continue
+    return rows
+
+
+def current_uploads():
+    return (status_lines(current=True) or []) + desktop_transfers()
+
+
+def show_status(current=False):
     live = sys.stdout.isatty()
     try:
         while True:
-            rows = status_lines()
+            rows = current_uploads() if current else status_lines()
             if live and os.name != "nt":
                 print("\033[2J\033[H", end="")
-            if not rows:
+            if current:
+                print("Sending to Telegram" if rows else "No desktop file is being sent to Telegram.", flush=True)
+            elif not rows:
                 print("No active desktop upload or scan.")
                 return
-            print(*rows, sep="\n", flush=True)
+            if rows:
+                print(*rows, sep="\n", flush=True)
             if not live:
                 return
-            time.sleep(1)
+            time.sleep(0.5 if current else 1)
     except KeyboardInterrupt:
         print("Status view closed. Uploader unchanged.")
 
 
 async def run(site, current, args, marker):
     import backup
-    backup.report_status = lambda rows: publish_status(marker, rows)
+    backup.report_status = lambda rows, active=(): publish_status(marker, rows, active)
     backup.report_status(["Connecting to Telegram or waiting for input…"])
     watcher = asyncio.create_task(midnight(site, current))
     try:
@@ -230,7 +265,10 @@ def main():
     parser.add_argument("--once", action="store_true", help="Exit after one scan")
     parser.add_argument("--check", action="store_true", help="Only check for updates")
     parser.add_argument("--status", action="store_true", help="View desktop upload progress without starting a backup")
+    parser.add_argument("--current-upload", action="store_true", help="Watch original files currently being sent to Telegram")
     args = parser.parse_args()
+    if args.current_upload:
+        return show_status(current=True)
     if args.status:
         return show_status()
     if sys.version_info < (3, 10):
