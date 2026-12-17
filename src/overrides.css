@@ -91,3 +91,18 @@ body.previews-hidden .media .thumb{visibility:hidden}body.previews-hidden .media
 .hljs-string,.hljs-regexp { color:#a7e6a2; }
 .hljs-number,.hljs-type,.hljs-attr { color:#ffc37a; }
 .hljs-title,.hljs-built_in,.hljs-tag { color:#7cc5ff; }
+
+#googleEditor { margin: 16px 0 8px; text-align: left; }
+#googleEditor > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#googleEditor .editor-link {
+  display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+  min-height: 42px; padding: 9px 15px; background: #fff; color: #202124;
+  text-decoration: none; border: 1px solid #dadce0; border-radius: 10px;
+  font: 600 14px/1.35 system-ui, sans-serif;
+}
+#googleEditor .editor-link:hover { background: #edf3ff; }
+#googleEditor .editor-link img { width: 24px; height: 24px; object-fit: contain; }
+#googleEditor p { margin: 9px 0 0; color: #bec9de; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  #googleEditor > div > * { width: 100%; }
+}

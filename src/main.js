@@ -1,3 +1,4 @@
+import { showGoogleEditor } from "./google-editors.js";
 import { audioTypes, canRebuild, isTransport, showDocument, thumbnail } from "./file-preview.js";
 import { bindUploads } from "./uploads.js";
 import { csvThumbnail, showCsv } from "./csv.js";
@@ -2320,6 +2321,8 @@ function showSummary(file) {
 }
 
 function resetViewers() {
+  $("#googleEditor").replaceChildren();
+  $("#googleEditor").classList.add("hidden");
   resetFileViewer();
   $("#fullCsv").replaceChildren();
   $("#fullCsv").classList.add("hidden");
@@ -2351,6 +2354,12 @@ async function openOriginal(file) {
     $("#modalWaiting").classList.add("hidden");
     $("#modalStatus").textContent = `${file.path} · ${formatSize(blob.size)} · cached for 7 days`;
     const link = $("#downloadOriginal"); link.href = url; link.download = file.display_name; link.classList.remove("hidden");
+    const destination = uploadDestination();
+    const folderId = state.folderAssignments[file.file_id] || null;
+    const label = folderId ? folderPath(folderId) : "Home / Bin";
+    const target = destination && label && ["gallery", "likes"].includes(state.activeTab)
+      ? { owner: destination.owner, folderId, label } : null;
+    showGoogleEditor($("#googleEditor"), { file, blob, download: link, target, save: uploads.enqueue });
     if (Object.hasOwn(audioTypes, file.extension)) {
       showSummary(file);
       $("#fullAudio").src = url;

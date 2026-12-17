@@ -74,3 +74,15 @@ Deploy the updated sources, `public/bean-uploader.zip` and `public/uploader-rele
 Clients accept only a higher version from the original HTTPS origin. SHA-256 detects inconsistent files.
 The same site provides both files, so anyone with deployment access can distribute executable updates.
 Protect deployment credentials. Never include local sessions, progress databases or user configuration in releases.
+
+## Google editors
+
+Open Excel, CSV, TSV or ODS files in Sheets, Word, ODT or RTF in Docs, and PowerPoint or ODP in Slides. The modal uses the corresponding Google product icon. By default the button downloads the original and opens the Google editor home page in a new tab. Use its folder icon and Upload to choose the downloaded file. Google may ask you to sign in. No Telegram link or login data is sent to Google.
+
+To bring edits back, download the edited document from Google and choose **Save edited copy to Telegram** in the gallery modal. Confirm the name and destination. The upload queue stores the copy in the original gallery folder or Home. The original stays unchanged. Saving from Hidden and Recycle Bin is disabled.
+
+### Optional one-click Drive import
+
+A deployment owner can enable direct conversion by enabling the Google Drive API, configuring the OAuth consent screen and creating a Web OAuth client with the site's exact JavaScript origin. Set the public client ID in `VITE_GOOGLE_CLIENT_ID` at build time and redeploy. Never set a client secret. See [Google's browser token model](https://developers.google.com/identity/oauth2/web/guides/use-token-model) and [Drive upload and conversion](https://developers.google.com/workspace/drive/api/guides/manage-uploads).
+
+Direct mode requests only `drive.file` on a button click. It uploads the selected document to the user's Drive, saves the new Drive ID locally for reopening, and keeps the access token in memory for the transfer. If a popup is blocked, click the editor link again. Unlink removes the local reference only. Google exports are subject to [Drive export limits](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/export). Legacy Office files return in modern Office formats. CSV and TSV export the first sheet only.

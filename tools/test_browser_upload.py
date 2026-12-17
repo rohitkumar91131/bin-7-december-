@@ -8,6 +8,8 @@ def test_browser_upload():
     with sync_playwright() as app:
         browser = app.chromium.launch(channel="chrome")
         page = browser.new_page()
+        page.context.route("https://docs.google.com/**", lambda route: route.fulfill(body="Google editor test"))
+        page.context.route("https://fonts.gstatic.com/**", lambda route: route.fulfill(status=204))
         page.set_default_timeout(10000)
         page.on("pageerror", lambda error: print(error))
 
@@ -115,8 +117,28 @@ def test_browser_upload():
         page.wait_for_function("gallery.files.length === 5")
         page.evaluate("openPreview(gallery.files.find(f=>f.extension==='docx'))")
         assert page.locator("#fullDocument pre").inner_text() == "Meeting minutes"
+        editor = page.locator("#googleEditor .editor-link")
+        assert editor.inner_text() == "Open in Google Docs"
+        assert "logo_docs_" in editor.locator("img").get_attribute("src")
+        with page.expect_download() as download, page.expect_popup() as popup:
+            editor.click()
+        assert download.value.suggested_filename == "notes.docx"
+        popup.value.wait_for_url("https://docs.google.com/document/u/0/")
+        popup.value.close()
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.locator("#googleEditor input").set_input_files({
+            "name": "notes.docx", "mimeType": "application/octet-stream", "buffer": archive.getvalue()
+        })
+        page.wait_for_function("gallery.files.some(file=>file.display_name==='notes (edited).docx')")
+        assert page.evaluate("gallery.files.filter(f=>f.extension==='docx').length") == 2
+        for ext, product, path in [("xlsx", "Sheets", "spreadsheets"), ("pptx", "Slides", "presentation")]:
+            page.evaluate("ext=>openPreview({...gallery.files.find(f=>f.extension==='docx'),extension:ext})", ext)
+            assert editor.inner_text() == "Open in Google " + product
+            assert editor.get_attribute("href") == f"https://docs.google.com/{path}/u/0/"
+            assert f"logo_{product.lower()}_" in editor.locator("img").get_attribute("src")
         page.click("#closeModal")
         page.evaluate("openPreview(gallery.files.find(f=>f.extension==='dat'))")
+        assert page.locator("#googleEditor").is_hidden()
         assert page.locator("#fileSummary").is_visible()
         page.click("#closeModal")
         page.evaluate("""async () => {

@@ -170,5 +170,10 @@ export function bindUploads({ destination, send, publish, digest, refresh, toast
   });
   cleanup();
   setInterval(cleanup, 60_000);
-  return { resume, hide: () => { panel.hidden = true; } };
+  async function enqueue(file, target) {
+    if (!target?.owner || target.owner !== destination()?.owner) throw new Error("Reconnect the original Telegram account.");
+    await stage(file, target);
+    resume();
+  }
+  return { resume, enqueue, hide: () => { panel.hidden = true; } };
 }
