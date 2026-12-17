@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="settings-action-icon" viewBox="0 0 52 54" aria-hidden="true">
+  <defs>
+    <linearGradient id="uploaderGold" x2="0" y2="1">
+      <stop stop-color="#fff593"/>
+      <stop offset=".52" stop-color="#ffda28"/>
+      <stop offset="1" stop-color="#ff9900"/>
+    </linearGradient>
+  </defs>
+  <path d="M13 35a11 11 0 0 1-1-22A15 15 0 0 1 41 14a10.6 10.6 0 0 1-1 21Z"
+        fill="url(#uploaderGold)" stroke="#281b0b" stroke-width="2.4"/>
+  <path d="M6 23q1-6 8-7Q17 5 27 5" stroke="#fffbe2" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+  <path d="M26 9 15 21h7v9h8v-9h7Z" fill="#fff" stroke="#3b290f" stroke-width="2.3" stroke-linejoin="round"/>
+  <rect x="3" y="30" width="46" height="23" rx="7" fill="#151b2a" stroke="#ffcb28" stroke-width="2"/>
+  <text data-version="" x="26" y="48" fill="#fff" font-family="Arial, sans-serif" font-size="18" font-weight="800" text-anchor="middle"/>
+</svg>

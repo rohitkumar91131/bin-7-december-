@@ -1,3 +1,4 @@
+import uploaderIcon from "./download-uploader-icon.svg?raw";
 import { showGoogleEditor } from "./google-editors.js";
 import { audioTypes, canRebuild, isTransport, showDocument, thumbnail } from "./file-preview.js";
 import { bindUploads } from "./uploads.js";
@@ -29,7 +30,7 @@ const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const CURRENT_FOLDER_STORAGE_KEY = "bean-gallery-current-folder";
 const PREVIEWS_VISIBLE_STORAGE_KEY = "bean-gallery-previews-visible";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
-const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "recycle-bin-icon.png", "show-preview-icon.png", "hide-preview-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "download-uploader-icon.png", "copy-run-command-icon.png", "upload-status-icon.png", "sort-new-files-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
+const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "recycle-bin-icon.png", "show-preview-icon.png", "hide-preview-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "download-uploader-icon.png", "download-uploader-icon.svg", "copy-run-command-icon.png", "upload-status-icon.png", "sort-new-files-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
 const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], newlyImportedFiles: [], selectedNewItemIds: new Set(), sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
 try { state.currentFolderId = localStorage.getItem(CURRENT_FOLDER_STORAGE_KEY) || null; } catch {}
@@ -2493,7 +2494,28 @@ $("#loginForm").addEventListener("submit", async (event) => {
   finally { $("#connect").disabled = false; }
 });
 $("#sync").addEventListener("click", syncHistory);
-$("#downloadUploader").addEventListener("click", () => {
+const downloadUploader = $("#downloadUploader");
+downloadUploader.insertAdjacentHTML("afterbegin", uploaderIcon);
+function showUploaderVersion(version) {
+  if (!Number.isSafeInteger(version) || version < 1) return;
+  const badge = downloadUploader.querySelector("[data-version]");
+  badge.textContent = "V" + version;
+  badge.setAttribute("font-size", String(Math.min(18, 60 / badge.textContent.length)));
+  downloadUploader.setAttribute("aria-label", "Download Uploader version " + version);
+  downloadUploader.title = "Download Uploader V" + version;
+}
+showUploaderVersion(__UPLOADER_RELEASE__.version);
+
+async function refreshUploaderVersion() {
+  try {
+    const response = await fetch("/uploader-release.json", { cache: "no-store" });
+    if (response.ok) showUploaderVersion((await response.json()).version);
+  } catch {
+    // Keep the last known release when offline.
+  }
+}
+
+downloadUploader.addEventListener("click", () => {
   closeSettingsMenu();
   window.location.assign("/download-uploader");
 });
@@ -2614,6 +2636,7 @@ $("#chooseFolders").addEventListener("click", async () => {
   } catch (error) { say(`Could not select backup folders: ${error.message}`); }
 });
 function setSettingsMenuOpen(open) {
+  if (open) refreshUploaderVersion();
   $("#settingsMenu").classList.toggle("hidden", !open);
   $("#settingsToggle").setAttribute("aria-expanded", String(open));
   $("#settingsIcon").src = open ? "/settings-open.png" : "/settings-closed.png";

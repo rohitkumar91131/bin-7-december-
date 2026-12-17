@@ -1,0 +1,8 @@
+# Bean Gallery release instructions
+
+## Download Uploader version
+
+- For every change to the packaged uploader, increment the integer in `tools/uploader/VERSION` before publishing. Never reuse a published version for a changed ZIP.
+- Run `python3 tools/build_uploader.py` with the pinned dependencies in `tools/uploader/requirements.txt`. Commit the updated sources, `public/bean-uploader.zip` and `public/uploader-release.json` together.
+- Run `python3 -I tools/test_uploader.py` and `npm run build`. Verify that the ZIP version, release JSON, download guide and Settings → Download Uploader SVG badge all agree.
+- The badge shows the latest downloadable version. Keep it driven by the release JSON. Never hardcode the number in the icon. Gallery-only changes leave the uploader version unchanged.
