@@ -11,6 +11,16 @@ Run this command on every supported platform to check for updates and scan selec
 python3 -I "$HOME/.bean-uploader/uploader.zip"
 ```
 
+In Gallery Settings, use **Copy Upload Status Command** and paste it in a second terminal.
+
+```sh
+python3 -I "$HOME/.bean-uploader/uploader.zip" --status
+```
+
+Uploader v15+ shows scan progress, active filenames, percentages and remaining bytes.
+Ctrl+C closes only the status view. Redirecting output prints one snapshot.
+An older installation needs a normal update and a fresh run to report progress.
+
 Use --folders to change folders, --once to exit after a scan or --check to check for updates only.
 The picker lists visible folders in your home and available Android shared storage.
 Enter numbers like 1,3,5 or 2-4. Type all to select every folder in the current list and its subfolders. Use open 2 to browse a folder, back to return and clear to reset.

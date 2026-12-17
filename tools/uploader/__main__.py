@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zipfile
 from contextlib import contextmanager
@@ -43,10 +44,10 @@ def lock_owner():
 
 
 @contextmanager
-def single_instance():
+def single_instance(probe=False):
     path = ROOT / "running.lock"
     try:
-        lock = path.open("a+b")
+        lock = path.open("rb" if probe and os.name != "nt" else "a+b")
     except OSError as error:
         raise SystemExit(f"Cannot open {path}: {error}") from error
     with lock:
@@ -57,7 +58,7 @@ def single_instance():
                 msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
             else:
                 import fcntl
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(lock, (fcntl.LOCK_SH if probe else fcntl.LOCK_EX) | fcntl.LOCK_NB)
         except OSError as error:
             busy = (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES) if os.name == "nt" else (errno.EAGAIN, errno.EWOULDBLOCK)
             if error.errno not in busy:
@@ -68,13 +69,22 @@ def single_instance():
                 f"Uploader lock is busy{hint}. A background process may still be running. "
                 "Wait for it to finish or stop it with Ctrl+C. Do not delete running.lock."
             ) from error
+        if probe:
+            yield None
+            return
         # Only the OS lock determines ownership. This marker lets an old idle
         # watcher retire when a newer launch takes over, even if a PID is reused.
         marker = f"{os.getpid()}:{os.urandom(12).hex()}".encode()
         lock.truncate(0)
         lock.write(marker)
         lock.flush()
-        yield marker
+        try:
+            yield marker
+        finally:
+            try:
+                (ROOT / "status.json").unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def atomic_write(path, data):
@@ -139,11 +149,58 @@ async def midnight(site, current, now=datetime.now, sleep=asyncio.sleep, marker=
         await sleep(60 - moment.second - moment.microsecond / 1e6)
 
 
-async def run(site, current, args):
-    from backup import upload
+def publish_status(marker, rows):
+    snapshot = {"owner": marker.decode(), "time": time.time(), "rows": rows}
+    try:
+        atomic_write(ROOT / "status.json", json.dumps(snapshot).encode())
+    except OSError:
+        pass  # A status display failure must not interrupt an upload.
+
+
+def status_lines():
+    if not (ROOT / "running.lock").exists():
+        return None
+    try:
+        with single_instance(probe=True):
+            return None
+    except UploaderBusy:
+        pass
+    try:
+        snapshot = json.loads((ROOT / "status.json").read_bytes())
+        if snapshot["owner"].encode() == lock_owner():
+            age = max(0, int(time.time() - snapshot["time"]))
+            rows = ["".join(c for c in row if c.isprintable()) for row in snapshot["rows"]]
+            return [f"Bean Uploader · last update {age}s ago", *rows]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return ["Uploader running. Waiting for progress from v15 or newer…"]
+
+
+def show_status():
+    live = sys.stdout.isatty()
+    try:
+        while True:
+            rows = status_lines()
+            if live and os.name != "nt":
+                print("\033[2J\033[H", end="")
+            if not rows:
+                print("No active desktop upload or scan.")
+                return
+            print(*rows, sep="\n", flush=True)
+            if not live:
+                return
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print("Status view closed. Uploader unchanged.")
+
+
+async def run(site, current, args, marker):
+    import backup
+    backup.report_status = lambda rows: publish_status(marker, rows)
+    backup.report_status(["Connecting to Telegram or waiting for input…"])
     watcher = asyncio.create_task(midnight(site, current))
     try:
-        await upload(ROOT, args.folders, watcher.done, args.credentials)
+        await backup.upload(ROOT, args.folders, watcher.done, args.credentials)
         if watcher.done():
             return watcher.result()
     finally:
@@ -172,7 +229,10 @@ def main():
     parser.add_argument("--folders", action="store_true", help="Choose folders again")
     parser.add_argument("--once", action="store_true", help="Exit after one scan")
     parser.add_argument("--check", action="store_true", help="Only check for updates")
+    parser.add_argument("--status", action="store_true", help="View desktop upload progress without starting a backup")
     args = parser.parse_args()
+    if args.status:
+        return show_status()
     if sys.version_info < (3, 10):
         raise SystemExit("Python 3.10 or newer required")
     os.umask(0o077)
@@ -193,9 +253,10 @@ def main():
         else:
             site = origin(SITE.read_text())
             current = version(APP.read_bytes())
+            publish_status(marker, ["Checking for uploader updates…"])
             data = check(site, current)
             if not data and not args.check:
-                data = asyncio.run(run(site, current, args))
+                data = asyncio.run(run(site, current, args, marker))
                 args.folders = args.credentials = False
             if data:
                 atomic_write(APP, data)

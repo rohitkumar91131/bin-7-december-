@@ -20,6 +20,10 @@ from pathlib import Path
 
 from telethon import TelegramClient, errors, functions, utils
 
+def report_status(rows):
+    """The launcher supplies a local status sink while the worker owns the lock."""
+
+
 CHUNK = 10 * 1024 * 1024
 STABLE_SECONDS = 30
 DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".partial", ".download", ".opdownload",
@@ -321,10 +325,12 @@ async def scan_pending(db, folders, root, history, denied, updating):
 
     def report(label):
         elapsed = int(time.monotonic() - started)
-        print(f"{label} {elapsed}s | Checked {checked} | Already backed up {backed_up} | "
-              f"Pending {len(pending)} ({amount(pending_bytes)})", flush=True)
+        rows = [f"{label} {elapsed}s | Checked {checked} | Already backed up {backed_up} | "
+                f"Pending {len(pending)} ({amount(pending_bytes)})"]
         if label == "Scanning":
-            print(f"Folder: {status['folder']}", flush=True)
+            rows.append(f"Folder: {status['folder']}")
+        report_status(rows)
+        print("\n".join(rows), flush=True)
 
     async def heartbeat():
         while True:
@@ -438,12 +444,13 @@ class Dashboard:
             return
         self.last = now
         rows = self.lines()
+        report_status(rows)
         width, height = shutil.get_terminal_size()
         if tty and width > 1:
             rows = [row[i:i + width - 1] for row in rows for i in range(0, len(row), width - 1)]
         if self.live_rows:
             print(f"\033[{self.live_rows}A\033[J", end="")
-        print(*rows, sep="\n", flush=True)
+        print("\n".join(rows), flush=True)
         self.live_rows = len(rows) if tty and width > 1 and len(rows) < height else 0
 
 
@@ -774,6 +781,7 @@ async def upload(root, reselect, updating, credentials=False):
             manifests = await channel(client, "JSON", json_id)
             save(owner=owner, bin_id=utils.get_peer_id(media), json_id=utils.get_peer_id(manifests))
             # Observe all pending files together so the quiet period costs one wait per scan.
+            report_status(["Scanning folders for pending files…"])
             print("Scanning folders for pending files…", flush=True)
             denied = set(config.get("denied_paths", []))
             pending = await scan_pending(db, config["folders"], root, history, denied, updating)
@@ -789,6 +797,7 @@ async def upload(root, reselect, updating, credentials=False):
                 for remaining in range(STABLE_SECONDS, 0, -5):
                     if updating():
                         return
+                    report_status([f"{len(pending)} pending · Download stability check: {remaining}s left"])
                     print(f"Download stability check: {remaining}s left", flush=True)
                     await asyncio.sleep(min(5, remaining))
             await upload_queues(client, db, media, manifests, pending, updating, history)

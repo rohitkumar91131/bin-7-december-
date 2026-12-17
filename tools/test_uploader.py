@@ -70,6 +70,32 @@ class ReleaseTests(unittest.TestCase):
                 launcher.main()
                 waiter.assert_awaited_once()
 
+    def test_status_tracks_only_current_owner(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(launcher, "ROOT", Path(tmp)):
+            self.assertIsNone(launcher.status_lines())
+            with launcher.single_instance() as marker:
+                launcher.publish_status(b"old", ["stale.jpg"])
+                self.assertNotIn("stale.jpg", launcher.status_lines())
+                with patch.object(backup, "report_status", lambda rows: launcher.publish_status(marker, rows)), patch("builtins.print"):
+                    lane = backup.UploadProgress(1, 100, "Small")
+                    lane.start(Path("photo.webp"), 100)
+                    lane.display("Uploading", 50, force=True)
+                rows = launcher.status_lines()
+                self.assertIn("Small [0/1] photo.webp", rows)
+                self.assertIn("50.0%", rows[-1])
+                self.assertEqual(launcher.lock_owner(), marker)
+            self.assertIsNone(launcher.status_lines())
+            self.assertFalse((Path(tmp) / "status.json").exists())
+            self.assertEqual(launcher.lock_owner(), marker)
+
+    def test_status_does_not_start_upload_or_update(self):
+        with patch.object(sys, "argv", [str(APP), "--status"]), patch.object(launcher, "show_status") as show, \
+                patch.object(launcher, "single_instance") as lock, patch.object(launcher, "check") as check:
+            launcher.main()
+            show.assert_called_once()
+            lock.assert_not_called()
+            check.assert_not_called()
+
     def test_artifacts(self):
         meta = json.loads((ROOT / "public/uploader-release.json").read_bytes())
         self.assertEqual(meta["sha256"], hashlib.sha256(APP.read_bytes()).hexdigest())
