@@ -119,6 +119,27 @@ def test_browser_upload():
         page.evaluate("openPreview(gallery.files.find(f=>f.extension==='dat'))")
         assert page.locator("#fileSummary").is_visible()
         page.click("#closeModal")
+        page.evaluate("""async () => {
+          gallery.previewsVisible = false;
+          for (const [i, name] of ["older.map","newer.map","demo.pdf","demo.html","demo.mp4","demo.csv"].entries()) {
+            const path = "/Desktop/" + name;
+            await saveTest({schema:"ubuntu-linked-backup-v1", batch_id:name, parts:[{
+              path, original_size:20, mtime_ns:String(500-i), part_id:name, total_parts:1,
+              part_number:1, size_bytes:20, telegram_message_id:700+i
+            }]}, {id:700-i, date:1700000000+i});
+          }
+          await refresh();
+        }""")
+        names = page.locator("#grid .name")
+        assert set(names.all_text_contents()) == {"pic.webp", "demo.pdf", "demo.html", "demo.mp4"}
+        page.fill("#query", ".map")
+        assert names.all_text_contents() == ["newer.map", "older.map"]
+        page.fill("#query", ".ts")
+        assert names.all_text_contents() == ["example.ts"]
+        page.fill("#query", "csv")
+        assert names.all_text_contents() == ["demo.csv"]
+        page.fill("#query", "")
+        assert names.count() == 4
         browser.close()
 
 

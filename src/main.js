@@ -1143,6 +1143,7 @@ async function syncLikes() {
   }
 }
 
+const homeTypes = new Set(["photo", "video", "pdf", "html"]);
 const videoExtensions = new Set(["mp4", "mov", "mkv", "webm", "avi", "m4v", "3gp", "mpeg", "mpg", "m2ts", "flv", "wmv", "ogv"]);
 
 function isVideoFile(file) {
@@ -1168,6 +1169,7 @@ function filteredFiles() {
     if (onHome && state.hiddenFromHome.has(item.file_id)) return false;
     if (state.activeTab === "gallery" && state.currentFolderId && state.folderAssignments[item.file_id] !== state.currentFolderId) return false;
     const type = typeOf(item);
+    if (onHome && !query && !homeTypes.has(type)) return false;
     return (!requestedTypes.size || requestedTypes.has(type)) && (!textQuery || `${item.display_name} ${item.path}`.toLowerCase().includes(textQuery));
   });
 }
