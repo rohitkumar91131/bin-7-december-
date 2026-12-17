@@ -47,23 +47,102 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def storage_roots():
+    home = Path.home()
+    roots = []
+    for base in (home / "storage/shared", Path("/sdcard"), Path("/storage/emulated/0"), home):
+        try:
+            if base.is_dir() and base.resolve() not in roots:
+                roots.append(base.resolve())
+        except (OSError, RuntimeError):
+            continue
+    return roots
+
+
+def discover_folders(bases, root):
+    folders = {}
+    for base in bases:
+        try:
+            with os.scandir(base) as entries:
+                for entry in entries:
+                    path = Path(entry.path)
+                    try:
+                        if (entry.name.startswith(".") or temporary(path)
+                                or not entry.is_dir(follow_symlinks=False)
+                                or getattr(path, "is_junction", lambda: False)()
+                                or not os.access(path, os.R_OK | os.X_OK)):
+                            continue
+                        target = path.resolve()
+                        if target != root and root not in target.parents:
+                            folders[target] = None
+                    except (OSError, RuntimeError):
+                        continue
+        except OSError as error:
+            print(f"Cannot list {base}: {error}")
+    return sorted(folders, key=lambda p: (p.name.casefold(), str(p)))
+
+
+def folder_numbers(raw, count):
+    numbers = []
+    for token in raw.replace(",", " ").split():
+        start, dash, end = token.partition("-")
+        first = int(start)
+        last = int(end) if dash else first
+        if not 1 <= first <= last <= count:
+            raise ValueError
+        numbers.extend(range(first - 1, last))
+    if not numbers:
+        raise ValueError
+    return list(dict.fromkeys(numbers))
+
+
 def choose_folders(root):
+    root = root.resolve()
+    bases = storage_roots()
+    menus = [discover_folders(bases, root)]
     folders = []
-    print("Enter one absolute folder path per line. Blank line finishes selection.")
+    print("Select by number (1,3,5 or 2-4). Use open 2 to browse, back to return.")
+    print("You can also paste an absolute path. Type clear to reset or press Enter to finish.")
     while True:
-        raw = input("Folder: ").strip().strip('"')
+        options = menus[-1]
+        for number, path in enumerate(options, 1):
+            print(f"{number}. {path}")
+        if not options:
+            print("No visible folders here. Check storage permissions or enter a path.")
+        if folders:
+            print("Selected:", *folders, sep="\n  ")
+        raw = input("Folders: ").strip().strip('"')
         if not raw:
             break
-        path = Path(raw).expanduser()
-        if not path.is_absolute() or not path.is_dir():
-            print("Choose an existing absolute directory.")
+        if raw.lower() == "clear":
+            folders.clear()
             continue
-        path = path.resolve()
-        if path == root or root in path.parents or path == Path(path.anchor) or path == Path.home():
-            print("Select a specific data folder outside the uploader directory.")
+        if raw.lower() == "back":
+            if len(menus) > 1:
+                menus.pop()
             continue
-        if str(path) not in folders:
-            folders.append(str(path))
+        try:
+            if raw.lower().startswith("open "):
+                index, = folder_numbers(raw[5:], len(options))
+                menus.append(discover_folders([options[index]], root))
+                continue
+            manual = Path(raw).expanduser()
+            if manual.is_absolute():
+                selected = [manual.resolve()]
+            else:
+                selected = [options[i] for i in folder_numbers(raw, len(options))]
+            for path in selected:
+                if (not path.is_dir() or not os.access(path, os.R_OK | os.X_OK)
+                        or path.resolve() != path or path in bases or path == Path(path.anchor)
+                        or path == root or root in path.parents):
+                    raise ValueError
+        except (ValueError, OSError, RuntimeError):
+            print("Choose valid numbers or an accessible absolute folder path.")
+            continue
+        for path in selected:
+            if path not in folders and not any(parent in folders for parent in path.parents):
+                folders = [old for old in folders if path not in old.parents]
+                folders.append(path)
     if not folders:
         raise SystemExit("No folders selected.")
     print("Upload files and paths recursively to private Telegram cloud channels Bin and JSON.")
@@ -71,7 +150,7 @@ def choose_folders(root):
     print(*folders, sep="\n")
     if input("Save selection and upload now? [y/N] ").strip().lower() != "y":
         raise SystemExit("Cancelled.")
-    return folders
+    return [str(path) for path in folders]
 
 
 def files(folders, root):

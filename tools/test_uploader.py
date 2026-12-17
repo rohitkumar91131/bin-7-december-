@@ -81,6 +81,42 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(session.read_bytes(), b"example")
 
 
+class FolderPickerTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name).resolve()
+        self.root = self.base / "state"
+        for name in ("Videos", "DCIM/Camera", "Music", ".hidden", "partial.download", "state"):
+            (self.base / name).mkdir(parents=True)
+
+    def choose(self, *answers):
+        with patch.object(backup, "storage_roots", return_value=[self.base]), \
+                patch("builtins.input", side_effect=answers), patch("builtins.print"):
+            return backup.choose_folders(self.root)
+
+    def test_sorted_visible_and_multiple(self):
+        self.assertEqual([p.name for p in backup.discover_folders([self.base], self.root)],
+                         ["DCIM", "Music", "Videos"])
+        self.assertEqual(self.choose("1,3,1", "", "y"),
+                         [str(self.base / "DCIM"), str(self.base / "Videos")])
+
+    def test_invalid_range_and_clear(self):
+        self.assertEqual(self.choose("1", "clear", "0", "1,7", "3-2", "2-3", "", "y"),
+                         [str(self.base / "Music"), str(self.base / "Videos")])
+
+    def test_browse_manual_and_parent(self):
+        camera = self.base / "DCIM/Camera"
+        self.assertEqual(self.choose("open 1", "1", "back", str(camera), "", "y"), [str(camera)])
+        self.assertEqual(self.choose(str(camera), "1", "", "y"), [str(camera.parent)])
+
+    def test_cancel_and_protected_paths(self):
+        with self.assertRaisesRegex(SystemExit, "Cancelled"):
+            self.choose("1 2", "", "n")
+        with self.assertRaisesRegex(SystemExit, "No folders"):
+            self.choose(str(self.root), str(self.base), "")
+
+
 class UploadTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

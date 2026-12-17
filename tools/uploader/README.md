@@ -7,6 +7,10 @@ On Windows use py -3 instead of python3. Only install from a host you trust to d
 
 Run python3 -I ~/.bean-uploader/uploader.zip to scan your selected folders.
 Use --folders to change folders, --once to exit after a scan or --check to check for updates only.
+The picker lists visible folders in your home and available Android shared storage.
+Enter numbers like 1,3,5 or 2-4. Use open 2 to browse a folder, back to return and clear to reset.
+You can also enter an absolute path. Press Enter on a blank line and confirm with y.
+Selecting a parent includes its subfolders. Only confirmed folders are scanned for uploads.
 Default mode stays open for local midnight updates. Restart to scan for new files. Ctrl+C stops.
 Keep ~/.bean-uploader private. It stores credentials, Telegram session and upload progress.
 Use one Telegram account per install. Never share this folder or add it to a backup.
