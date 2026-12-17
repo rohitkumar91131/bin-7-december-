@@ -54,3 +54,17 @@ body.previews-hidden .media .thumb{visibility:hidden}body.previews-hidden .media
 .csv-scroll th { position:sticky; top:0; background:#185347; color:white }
 .csv-scroll tr:nth-child(even) { background:#232832 }
 @media(max-width:480px) { .csv-controls { font-size:11px } .csv-controls button { padding:6px; font-size:12px } }
+
+#dropOverlay:not([hidden]) {
+  position: fixed; inset: 12px; z-index: 1000; display: grid; place-items: center;
+  pointer-events: none; background: #12131deb; color: white; text-align: center;
+  border: 3px dashed #a699ff; border-radius: 20px; padding: 24px;
+  font-size: clamp(20px, 4vw, 36px); font-weight: 700; overflow-wrap: anywhere;
+}
+#uploadPanel:not([hidden]) {
+  position: fixed; right: 16px; bottom: 18px; z-index: 9; max-width: min(440px, 90vw);
+  display: flex; align-items: center; gap: 12px; padding: 14px 18px;
+  border-radius: 14px; background: var(--panel); border: 1px solid var(--accent);
+  box-shadow: 0 8px 30px #0007; overflow-wrap: anywhere;
+}
+#uploadPanel button[hidden] { display: none; }

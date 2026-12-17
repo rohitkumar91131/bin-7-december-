@@ -1,3 +1,4 @@
+import { bindUploads } from "./uploads.js";
 import { csvThumbnail, showCsv } from "./csv.js";
 import { bindSettingsHold, runCommand } from "./run-command.js";
 import { TelegramClient } from "teleproto";
@@ -496,7 +497,8 @@ async function persistFolderState() {
   if (state.client && state.foldersPeer) {
     const file = new File([JSON.stringify(next, null, 2)], "folders.json", { type: "application/json" });
     const message = await state.client.sendFile(state.foldersPeer, { file, caption: `Bean Gallery folders revision ${next.revision}` });
-    if (message?.id) await setMeta("folderState", { ...next, telegram_message_id: Number(message.id) });
+    if (!message?.id) throw new Error("Telegram did not confirm the folder update.");
+    await setMeta("folderState", { ...next, telegram_message_id: Number(message.id) });
   }
   renderFolders();
   if (!$("#folderIconsModal").classList.contains("hidden")) renderFolderIconSettings();
@@ -910,6 +912,53 @@ async function connectTelegram(apiIdValue, apiHashValue, phoneValue, restore = f
   }
 }
 
+let uploadAccount = null;
+function uploadDestination() {
+  if (!uploadAccount || !state.client || !state.binPeer || !state.jsonPeer) return null;
+  const folderId = state.currentFolderId;
+  const owner = [uploadAccount, peerId(state.binPeer), peerId(state.jsonPeer), peerId(state.foldersPeer)].join(":");
+  const label = state.activeTab === "gallery" ? (folderId ? folderPath(folderId) : "Home / Bin") : "";
+  return { owner, folderId, label };
+}
+function checkUpload(job) {
+  if (job.owner !== uploadDestination()?.owner) throw new Error("Telegram account or backup channels changed.");
+  if (job.folderId && !rootFolderFor(job.folderId)) throw new Error("Destination folder is unavailable.");
+}
+const uploads = bindUploads({
+  destination: uploadDestination, digest, toast: showActionToast, refresh: loadLocalFiles,
+  async send(job, blob, name, progressCallback) {
+    checkUpload(job);
+    const file = new File([blob], name, { type: blob.type || "application/octet-stream" });
+    const message = await state.client.sendFile(state.binPeer, { file, forceDocument: true, progressCallback, caption: name.replace(/\.[^.]+$/, "") });
+    if (!message?.id) throw new Error("Telegram did not confirm the file.");
+    return Number(message.id);
+  },
+  async publish(job, manifest, checkpoint) {
+    checkUpload(job);
+    const peer = job.folderId ? await ensureRootChannel(rootFolderFor(job.folderId)) : state.jsonPeer;
+    const id = await fileId(job.entry.path, job.entry.original_size, job.entry.mtime_ns);
+    checkUpload(job);
+    if (job.message && job.message.chat !== peerId(peer)) throw new Error("Destination channel changed.");
+    if (job.folderId && !job.message) {
+      state.folderAssignments[id] = job.folderId;
+      state.hiddenFromHome.add(id);
+      await persistFolderState();
+    }
+    checkUpload(job);
+    if (!job.message) {
+      const file = new File([JSON.stringify(manifest)], "media-manifest.json", { type: "application/json" });
+      const message = await state.client.sendFile(peer, { file, caption: "Bean Gallery browser upload" });
+      if (!message?.id) throw new Error("Telegram did not confirm the manifest.");
+      job.message = { id: Number(message.id), date: manifestTimestamp(message), chat: peerId(peer) };
+      await checkpoint(job);
+    }
+    checkUpload(job);
+    await saveManifest(manifest, job.message, peer);
+    const message_id = job.folderId ? "folder:" + peerId(peer) + ":" + job.message.id : job.message.id;
+    await dbRequest("processed", "readwrite", "put", { message_id, parser_version: PARSER_VERSION });
+  },
+});
+
 async function activateTelegram(user) {
   $("#login").classList.add("hidden");
   $("#toolbar").classList.remove("hidden");
@@ -924,6 +973,8 @@ async function activateTelegram(user) {
   try { await syncFoldersChannel(); }
   catch (error) { console.warn("Folder-channel sync failed; keeping the Telegram session active", error); }
   await loadLocalFiles();
+  uploadAccount = String(user.id);
+  uploads.resume();
   say(`Connected as ${user.firstName || user.username || "Telegram user"}. New JSON check runs every 5 minutes.`);
   await pollNewJson();
   if (state.liveTimer) clearInterval(state.liveTimer);
@@ -965,7 +1016,7 @@ async function loadLocalFiles() {
   state.hiddenFiles = [...hiddenById.values()].map((file) => ({ ...file, _peer: file.hidden_storage === "json" || file.hidden_message_id ? state.binPeer : state.hiddenPeer }));
   const currentFiles = files.filter((file) => !retiredFileIds.has(file.file_id));
   state.backedUpFiles = [...currentFiles, ...state.hiddenFiles];
-  state.files = currentFiles.filter((file) => !APP_UI_ASSET_NAMES.has((file.display_name || file.path.split("/").pop() || "").toLowerCase()));
+  state.files = currentFiles.filter((file) => file.path.startsWith("browser/") || !APP_UI_ASSET_NAMES.has((file.display_name || file.path.split("/").pop() || "").toLowerCase()));
   if (state.historyComplete) updateStorageSummary();
   const validLikedIds = [...new Set(likedFileIds || [])];
   state.likedFileIds = new Set(validLikedIds);
@@ -1112,7 +1163,7 @@ function filteredFiles() {
     if (onHome && state.hiddenFromHome.has(item.file_id)) return false;
     if (state.activeTab === "gallery" && state.currentFolderId && state.folderAssignments[item.file_id] !== state.currentFolderId) return false;
     const type = typeOf(item);
-    if (onHome && !query && (type === "other" || type === "csv")) return false;
+    if (onHome && !query && !item.path.startsWith("browser/") && (type === "other" || type === "csv")) return false;
     return (!requestedTypes.size || requestedTypes.has(type)) && (!textQuery || `${item.display_name} ${item.path}`.toLowerCase().includes(textQuery));
   });
 }
@@ -2415,6 +2466,7 @@ $("#chooseFolders").addEventListener("click", async () => {
     state.binPeer = chosen.bin.entity; state.jsonPeer = chosen.json.entity;
     for (const child of $("#loginForm").children) child.classList.remove("hidden");
     $("#login").classList.add("hidden");
+    uploads.resume();
     say("Backup folders saved in this browser.");
   } catch (error) { say(`Could not select backup folders: ${error.message}`); }
 });
@@ -2484,6 +2536,8 @@ $("#clear").addEventListener("click", async () => {
   await refreshPwaControls();
 });
 $("#logout").addEventListener("click", async () => {
+  uploadAccount = null;
+  uploads.hide();
   if (state.liveTimer) clearInterval(state.liveTimer);
   if (state.likesTimer) clearInterval(state.likesTimer);
   if (pwaRegistration?.periodicSync) await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG).catch(() => {});
