@@ -1094,6 +1094,7 @@ const videoExtensions = new Set(["mp4", "mov", "mkv", "webm", "avi", "m4v", "3gp
 
 function filteredFiles() {
   const query = $("#query").value.toLowerCase().trim();
+  const onHome = state.activeTab === "gallery" && !state.currentFolderId;
   const tokens = query.split(/\s+/).filter(Boolean);
   const aliases = new Map([
     ["photo", "photo"], ["photos", "photo"], ["image", "photo"], ["images", "photo"], ["picture", "photo"], ["pictures", "photo"], ["pic", "photo"], ["pics", "photo"],
@@ -1101,15 +1102,16 @@ function filteredFiles() {
   ]);
   const requestedTypes = new Set(tokens.map((token) => aliases.get(token)).filter(Boolean));
   const textQuery = tokens.filter((token) => !aliases.has(token)).join(" ");
-  const photoExtensions = new Set(["jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "heic", "heif", "tif", "tiff"]);
-  const typeOf = (item) => photoExtensions.has(item.extension) ? "photo" : videoExtensions.has(item.extension) ? "video" : item.extension === "pdf" ? "pdf" : ["html", "htm"].includes(item.extension) ? "html" : "other";
+  const photoExtensions = new Set(["jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "heic", "heif", "tif", "tiff", "svg", "ico", "jpe", "jxl"]);
+  const typeOf = (item) => photoExtensions.has(item.extension) ? "photo" : videoExtensions.has(item.extension) ? "video" : item.extension === "pdf" ? "pdf" : ["html", "htm", "xhtml"].includes(item.extension) ? "html" : "other";
   const source = state.activeTab === "hidden" ? state.hiddenFiles
     : state.activeTab === "recycleBin" ? state.recycleFiles
       : state.activeTab === "likes" ? state.files.filter((item) => state.likedFileIds.has(item.file_id)) : state.files;
   return source.filter((item) => {
-    if (state.activeTab === "gallery" && !state.currentFolderId && state.hiddenFromHome.has(item.file_id)) return false;
+    if (onHome && state.hiddenFromHome.has(item.file_id)) return false;
     if (state.activeTab === "gallery" && state.currentFolderId && state.folderAssignments[item.file_id] !== state.currentFolderId) return false;
     const type = typeOf(item);
+    if (onHome && !query && type === "other") return false;
     return (!requestedTypes.size || requestedTypes.has(type)) && (!textQuery || `${item.display_name} ${item.path}`.toLowerCase().includes(textQuery));
   });
 }
