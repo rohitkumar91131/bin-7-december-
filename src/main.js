@@ -25,7 +25,7 @@ const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const CURRENT_FOLDER_STORAGE_KEY = "bean-gallery-current-folder";
 const PREVIEWS_VISIBLE_STORAGE_KEY = "bean-gallery-previews-visible";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
-const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "recycle-bin-icon.png", "show-preview-icon.png", "hide-preview-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "download-uploader-icon.png", "copy-run-command-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
+const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "recycle-bin-icon.png", "show-preview-icon.png", "hide-preview-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "download-uploader-icon.png", "copy-run-command-icon.png", "sort-new-files-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
 const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], newlyImportedFiles: [], selectedNewItemIds: new Set(), sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
 try { state.currentFolderId = localStorage.getItem(CURRENT_FOLDER_STORAGE_KEY) || null; } catch {}
@@ -144,7 +144,28 @@ function say(message) {
   $("#waiting").classList.toggle("hidden", !loading);
   $(".activity").classList.toggle("is-loading", loading);
 }
+const SORT_NEW_FILES_KEY = "bean-gallery-sort-new-files";
+const sortNewFiles = $("#sortNewFiles");
+function renderSortPreference() {
+  sortNewFiles.setAttribute("aria-checked", String(state.sortNewFiles));
+  $("#sortNewFilesStatus").textContent = state.sortNewFiles ? "On" : "Off";
+}
+state.sortNewFiles = false;
+try { state.sortNewFiles = localStorage.getItem(SORT_NEW_FILES_KEY) === "true"; } catch {}
+renderSortPreference();
+sortNewFiles.addEventListener("click", () => {
+  state.sortNewFiles = !state.sortNewFiles;
+  renderSortPreference();
+  if (!state.sortNewFiles) {
+    state.newlyImportedFiles = [];
+    updateNewItemsSuggestion();
+  }
+  try { localStorage.setItem(SORT_NEW_FILES_KEY, String(state.sortNewFiles)); }
+  catch { showActionToast("This preference could only be changed for this tab.", "error"); }
+});
+
 function showNewItemsSuggestion(previousIds) {
+  if (!state.sortNewFiles) return;
   const fresh = state.files.filter((file) => !previousIds.has(file.file_id));
   if (!fresh.length) return;
   state.newlyImportedFiles = [...new Map([...state.newlyImportedFiles, ...fresh].map((file) => [file.file_id, file])).values()];
@@ -171,7 +192,7 @@ function updateNewItemsSuggestion() {
   $("#newItemsSuggestion").classList.remove("hidden");
 }
 function openNewItemsModal() {
-  if (!state.newlyImportedFiles.length) return;
+  if (!state.sortNewFiles || !state.newlyImportedFiles.length) return;
   const count = state.newlyImportedFiles.length;
   $("#newItemsModalTitle").textContent = state.sortingNewItems
     ? `${count.toLocaleString()} ${count === 1 ? "item" : "items"} left to sort`
