@@ -13,9 +13,11 @@ python3 -I "$HOME/.bean-uploader/uploader.zip"
 
 ## Automatic desktop backup on Linux
 
-On Ubuntu and other systemd desktops, the first interactive setup in v17 asks
-whether to always back up selected folders after Telegram sign-in. Press Enter
-for manual mode or type y for background uploads. The service waits for any
+On Ubuntu and other systemd desktops, v18 defaults to automatic backup.
+After Telegram sign-in, press Enter to accept or type n for manual uploads.
+Existing accounts with no service get automatic backup on the first normal run
+after upgrading. An existing service keeps its ON or OFF state. The --check
+and --once commands never enable a service. The service waits for any
 manual scan to finish, then checks again 60 seconds after each run.
 
 Turn automatic backup on after setup with

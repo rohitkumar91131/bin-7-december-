@@ -771,6 +771,7 @@ async def upload(root, reselect, updating, credentials=False, setup=None):
                                [(k, json.dumps(v)) for k, v in values.items()])
             config.update(values)
 
+        first_setup = not (config.get("owner") and config.get("folders"))
         if reselect or not config.get("folders"):
             save(folders=choose_folders(root), denied_paths=[])
         client, owner = await sign_in(root, db, config, save, credentials)
@@ -791,7 +792,7 @@ async def upload(root, reselect, updating, credentials=False, setup=None):
             media = await channel(client, "Bin", bin_id)
             manifests = await channel(client, "JSON", json_id)
             save(owner=owner, bin_id=utils.get_peer_id(media), json_id=utils.get_peer_id(manifests))
-            if setup and setup():
+            if setup and setup(first_setup=first_setup):
                 return
             # Observe all pending files together so the quiet period costs one wait per scan.
             report_status(["Scanning folders for pending files…"])

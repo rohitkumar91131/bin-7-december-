@@ -230,14 +230,15 @@ def show_status(current=False):
         print("Status view closed. Uploader unchanged.")
 
 
-def offer_automatic_backup():
+def offer_automatic_backup(*, first_setup):
     """Set up the Linux user unit once, after validating the account and folders."""
-    if (sys.platform != "linux" or not sys.stdin.isatty() or os.getenv("TERMUX_VERSION")
+    if (sys.platform != "linux" or os.getenv("TERMUX_VERSION")
             or not Path("/run/systemd/system").is_dir()
             or not all(shutil.which(name) for name in ("systemctl", "loginctl", "flock"))):
         return False
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     unit = config / "systemd/user/bean-uploader.service"
+    # A disabled unit records a previous No or OFF. Updates must preserve it.
     if unit.exists() or unit.is_symlink():
         return False
     try:
@@ -252,10 +253,11 @@ def offer_automatic_backup():
         subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
         print("Automatic backup sends new and changed files in all selected folders to Telegram.")
         print("It runs in the background after restart, even before login, and checks again 60 seconds after each scan.")
-        choice = input("Always back up automatically on this desktop? [y/N] ")
-        if choice.strip().lower() not in ("y", "yes"):
-            print("Automatic backup is OFF. You can enable it later from Gallery Settings.")
-            return False
+        if first_setup and sys.stdin.isatty():
+            choice = input("Always back up automatically on this desktop? [Y/n] ")
+            if choice.strip().lower() not in ("", "y", "yes"):
+                print("Automatic backup is OFF. You can enable it later from Gallery Settings.")
+                return False
         subprocess.run(["loginctl", "enable-linger"], check=True)
         # The service waits for this process to disconnect and release running.lock.
         subprocess.run(["systemctl", "--user", "enable", "--now", "--no-block", unit.name], check=True)
@@ -272,8 +274,8 @@ async def run(site, current, args, marker):
     backup.report_status(["Connecting to Telegram or waiting for input…"])
     watcher = asyncio.create_task(midnight(site, current))
     try:
-        def setup():
-            if args.once or not offer_automatic_backup():
+        def setup(*, first_setup):
+            if args.once or not offer_automatic_backup(first_setup=first_setup):
                 return False
             args.once = True  # Release the lock instead of starting an idle watcher.
             return True
