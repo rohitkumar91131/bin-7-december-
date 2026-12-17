@@ -1,6 +1,4 @@
-import release from "../public/uploader-release.json?raw";
-
-const { version, sha256 } = JSON.parse(release);
+const { version, sha256 } = __UPLOADER_RELEASE__;
 const $ = (selector) => document.querySelector(selector);
 const site = location.origin;
 const systems = {

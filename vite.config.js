@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -5,6 +6,7 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL(".", import.meta.url));
 
 export default defineConfig({
+  define: { __UPLOADER_RELEASE__: readFileSync(resolve(root, "public/uploader-release.json"), "utf8") },
   build: {
     rollupOptions: {
       input: {
