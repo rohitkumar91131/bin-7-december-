@@ -516,15 +516,23 @@ async def retry(request, updating, guard, progress=None):
         try:
             return await request()
         except errors.FloodWaitError as error:
+            reason = "Telegram rate limit"
             wait = error.seconds + 1
         except (OSError, asyncio.TimeoutError, errors.ServerError):
+            reason = "Network or Telegram error"
             wait = delay
             delay = min(60, delay * 2)
-        if progress:
-            progress.display(f"Retry in {wait}s", progress.offset, force=True)
-        else:
-            print(f"Telegram unavailable. Retrying in {wait}s.", flush=True)
-        await asyncio.sleep(wait)
+        if not progress:
+            print(f"{reason}. Retrying in {wait}s.", flush=True)
+            await asyncio.sleep(wait)
+            continue
+        stage = progress.stage
+        for remaining in range(wait, 0, -5):
+            minutes, seconds = divmod(remaining, 60)
+            progress.display(f"{reason} · auto-retry in {minutes}:{seconds:02d}",
+                             progress.offset, force=True)
+            await asyncio.sleep(min(5, remaining))
+        progress.display(stage, progress.offset, force=True)
 
 
 async def send(client, peer, data, name, tag, updating, guard, progress=None, stage=""):

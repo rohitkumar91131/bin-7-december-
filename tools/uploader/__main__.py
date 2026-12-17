@@ -217,11 +217,17 @@ def show_status(current=False):
             if live and os.name != "nt":
                 print("\033[2J\033[H", end="")
             if current:
-                print("Sending to Telegram" if rows else "No desktop file is being sent to Telegram.", flush=True)
+                if rows:
+                    print("Sending to Telegram", flush=True)
+                else:
+                    rows = status_lines()
+                    print("No original file in transit." if rows else "No desktop file is being sent to Telegram.", flush=True)
             elif not rows:
                 print("No active desktop upload or scan.")
                 return
             if rows:
+                if live:
+                    print("Status only · Ctrl+C closes this view. Backup continues.")
                 print(*rows, sep="\n", flush=True)
             if not live:
                 return
@@ -332,6 +338,16 @@ def main():
     os.umask(0o077)
     ROOT.mkdir(mode=0o700, exist_ok=True)
     source = Path(sys.argv[0]).resolve()
+    try:
+        launch(args, source)
+    except UploaderBusy:
+        # Explicit operations (including systemd --once) still need exclusive access.
+        if any(vars(args).values()):
+            raise
+        show_status()
+
+
+def launch(args, source):
     idle = False
     with single_instance() as marker:
         if args.install:

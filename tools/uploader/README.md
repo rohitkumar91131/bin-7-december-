@@ -75,6 +75,11 @@ open between transfers. Scans, retry waits, previews and JSON are excluded. Pres
 to close it. A redirected command prints one snapshot. Very short transfers may finish
 between refreshes.
 
+In V20, launching again without options opens the existing backup dashboard.
+When no original file is in transit, --current-upload also shows the dashboard.
+Queue countdowns refresh every five seconds during rate limits and network retries.
+Leave the backup running to resume automatically.
+
 For the full scan and queue dashboard, run
 
 ```sh

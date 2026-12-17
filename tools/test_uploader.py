@@ -70,6 +70,23 @@ class ReleaseTests(unittest.TestCase):
                 launcher.main()
                 waiter.assert_awaited_once()
 
+    def test_busy_launch_watches_without_starting_a_second_backup(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(launcher, "ROOT", Path(tmp)), \
+                patch.object(sys, "argv", [str(APP)]), patch.object(launcher.os, "umask"), \
+                patch.object(sys.stdout, "isatty", return_value=False), patch("builtins.print") as output:
+            with launcher.single_instance() as marker:
+                launcher.publish_status(marker, ["Telegram rate limit"])
+                launcher.main()
+                self.assertIn("Telegram rate limit", output.call_args.args)
+                sys.argv.append("--current-upload")
+                output.reset_mock()
+                launcher.main()
+                self.assertIn("Telegram rate limit", output.call_args.args)
+                sys.argv[-1] = "--once"
+                with self.assertRaises(launcher.UploaderBusy):
+                    launcher.main()
+                self.assertEqual(launcher.lock_owner(), marker)
+
     def test_status_tracks_only_current_owner(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(launcher, "ROOT", Path(tmp)):
             self.assertIsNone(launcher.status_lines())
@@ -587,6 +604,18 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.db.execute("SELECT * FROM finished").fetchone())
         await self.upload()
         self.assertEqual(self.sent[-1][0], "JSON")
+
+    async def test_rate_limit_countdown_respects_full_wait(self):
+        request = AsyncMock(side_effect=[backup.errors.FloodWaitError(None, capture=11), 42])
+        lane = backup.UploadProgress(1, 10)
+        lane.stage = "Saving JSON"
+        with patch.object(asyncio, "sleep") as sleep, patch.object(lane, "display") as display:
+            result = await backup.retry(request, lambda: False, Mock(), lane)
+        self.assertEqual(result, 42)
+        self.assertEqual([c.args[0] for c in sleep.await_args_list], [5, 5, 2])
+        self.assertEqual([c.args[0] for c in display.call_args_list],
+                         [f"Telegram rate limit · auto-retry in {t}" for t in ("0:12", "0:07", "0:02")]
+                         + ["Saving JSON"])
 
     async def test_network_retry_for_media_and_json(self):
         real_send = self.send_file
