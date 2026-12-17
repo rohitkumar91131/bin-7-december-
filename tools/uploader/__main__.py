@@ -130,7 +130,7 @@ def check(site, current):
         with zipfile.ZipFile(BytesIO(data)) as archive:
             if archive.testzip():
                 raise ValueError("Corrupt ZIP")
-            for name in ("__main__.py", "backup.py", "previews.py"):
+            for name in ("__main__.py", "backup.py", "previews.py", "file_cards.py"):
                 compile(archive.read(name), name, "exec")
         return data
     except Exception as error:
@@ -280,7 +280,7 @@ async def run(site, current, args, marker):
             args.once = True  # Release the lock instead of starting an idle watcher.
             return True
 
-        await backup.upload(ROOT, args.folders, watcher.done, args.credentials, setup)
+        await backup.upload(ROOT, args.folders, watcher.done, args.credentials, setup, redo=getattr(args, 'redo_thumbnails', False))
         if watcher.done():
             return watcher.result()
     finally:
@@ -311,7 +311,18 @@ def main():
     parser.add_argument("--check", action="store_true", help="Only check for updates")
     parser.add_argument("--status", action="store_true", help="View desktop upload progress without starting a backup")
     parser.add_argument("--current-upload", action="store_true", help="Watch original files currently being sent to Telegram")
+    parser.add_argument("--redo-thumbnails", action="store_true", help="Repair missing thumbnails for existing backups only")
     args = parser.parse_args()
+    if args.redo_thumbnails:
+        if args.install or args.check or args.folders or args.credentials or args.status or args.current_upload:
+            parser.error("Use --redo-thumbnails on its own.")
+        args.once = True
+        if not APP.exists() or not SITE.exists():
+            raise SystemExit("Finish uploader setup before repairing thumbnails.")
+        if status_lines() is not None:
+            atomic_write(ROOT / "redo-thumbnails", b"1")
+            print("Thumbnail repair queued for the next uploader run.")
+            return
     if args.current_upload:
         return show_status(current=True)
     if args.status:
@@ -352,8 +363,8 @@ def main():
                 return
     if idle and not asyncio.run(idle_updates(site, current, marker)):
         return
-    flags = [flag for flag in ("once", "folders", "credentials") if getattr(args, flag)]
-    command = [sys.executable, "-I", str(APP), *("--" + f for f in flags)]
+    flags = [flag for flag in ("once", "folders", "credentials", "redo_thumbnails") if getattr(args, flag)]
+    command = [sys.executable, "-I", str(APP), *("--" + f.replace("_", "-") for f in flags)]
     if os.name == "nt":
         # execv on Windows can lose the terminal and mishandle spaces in paths.
         raise SystemExit(subprocess.call(command))

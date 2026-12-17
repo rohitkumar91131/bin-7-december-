@@ -1,4 +1,6 @@
 """Run with Python Playwright and Vite on localhost:5186. No Telegram access."""
+import io
+import zipfile
 from playwright.sync_api import sync_playwright
 
 
@@ -20,11 +22,13 @@ def test_browser_upload():
                   state.rootFolderPeers = {root:{id:4}};
                   state.folders = [{id:"root", name:"Root"}, {id:"child", name:"Child", parentId:"root"}];
                   state.previewsVisible = false;
-                  window.sent = [];
+                  window.sent = []; window.media = {};
                   state.client = {sendFile: async (peer, {file}) => {
                     if (window.fail && file.name.endsWith("-2.bin")) throw Error("offline");
                     sent.push([peer.id, file.name, file.size, file.name.endsWith(".json") ? JSON.parse(await file.text()) : null]);
-                    return {id: Number(sessionStorage.seq = String(Number(sessionStorage.seq || 100) + 1)), date:Date.now()};
+                    const id = Number(sessionStorage.seq = String(Number(sessionStorage.seq || 100) + 1));
+                    media[id] = file;
+                    return {id, date:Date.now()};
                   }};
                   window.dropFiles = (files, folder) => {
                     state.currentFolderId = folder;
@@ -34,9 +38,9 @@ def test_browser_upload():
                     state.currentFolderId = null;
                   };
                   state.client.getMessages = async (peer, {ids}) => [{id:ids[0]}];
-                  state.client.downloadMedia = async m => new Blob([new Uint8Array(m.id === 101 ? 10485760 : 3)]);
+                  state.client.downloadMedia = async m => media[m.id] || new Blob([new Uint8Array(m.id === 101 ? 10485760 : 3)]);
                   window.download = () => fetchOriginalOnce(state.files[0]).then(blob => blob.size);
-                  window.gallery = state;
+                  window.gallery = state; window.openPreview = openOriginal; window.saveTest = saveManifest; window.refresh = loadLocalFiles;
                   window.resume = uploads.resume;
                   window.rows = async store => {
                     const db = await new Promise(r => indexedDB.open("bean-browser-uploads").onsuccess = e => r(e.target.result));
@@ -60,7 +64,7 @@ def test_browser_upload():
         page.reload()
         page.wait_for_function("!!window.setup")
         page.evaluate("async () => {await setup(); await resume()}")
-        assert page.evaluate("sent.map(s=>s[0])") == [1, 3, 4]
+        assert page.evaluate("sent.map(s=>s[0])") == [1, 1, 3, 4]
         assert page.evaluate("sent[0][2]") == 3
         assert page.evaluate("download()") == 10485763
         assert page.evaluate("gallery.folderAssignments[gallery.files[0].file_id]") == "child"
@@ -70,8 +74,8 @@ def test_browser_upload():
           dropFiles([new File([image], "pic.webp"), new File(["test"],"test.txt")], null);
         }""")
         page.wait_for_function("gallery.files.length === 3")
-        assert page.evaluate("sent.slice(3).map(s=>s[0])") == [1, 1, 2, 1, 2]
-        assert page.evaluate("sent[5][3].assets[0].kind") == "thumbnail"
+        assert page.evaluate("sent.slice(4).map(s=>s[0])") == [1, 1, 2, 1, 1, 2]
+        assert page.evaluate("sent[6][3].assets[0].kind") == "thumbnail"
         assert page.evaluate("""async () => {
           const {pruneUploads} = await import("/src/uploads.js");
           const jobs = await rows("jobs");
@@ -81,6 +85,40 @@ def test_browser_upload():
           await pruneUploads(Date.now()+86400000);
           return !(await rows("payloads")).length && !(await rows("jobs")).length && gallery.files.length===3;
         }""")
+        page.evaluate("""() => {
+          gallery.previewsVisible = true;
+          dropFiles([new File(['const example: string = "<script>alert(1)</script>";'], "example.ts")], null);
+        }""")
+        page.wait_for_function("gallery.files.length === 4")
+        page.wait_for_selector('#grid img[data-preview-ready="true"]')
+        page.evaluate("openPreview(gallery.files.find(f=>f.extension==='ts'))")
+        assert "const" in page.locator("#fullDocument .hljs-keyword").first.inner_text()
+        assert page.locator("#fullDocument script").count() == 0
+        assert page.locator("#fullDocument").is_visible()
+        page.click("#closeModal")
+        page.evaluate("""async () => {
+          const file = gallery.files.find(f=>f.extension==='ts');
+          const stamp = file.uploaded_at;
+          const manifest = sent.at(-1)[3];
+          await saveTest({...manifest, parts:[], thumbnail_for:123, assets:[{...manifest.assets[0], asset_id:"fixed"}]}, {id:998,date:Date.now()+5000});
+          await refresh();
+          const after = gallery.files.find(f=>f.file_id===file.file_id);
+          if (after.uploaded_at!==stamp || after.assets.length!==2 || after.parts.length!==1) throw Error("Repair merge failed");
+          await openPreview({...file,original_size:600000000});
+        }""")
+        assert page.locator("#fileSummary").is_visible()
+        page.click("#closeModal")
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as office:
+            office.writestr("word/document.xml", "<doc><p>Meeting minutes</p></doc>")
+        page.evaluate("data => dropFiles([new File([new Uint8Array(data)], 'notes.docx')], null)", list(archive.getvalue()))
+        page.wait_for_function("gallery.files.length === 5")
+        page.evaluate("openPreview(gallery.files.find(f=>f.extension==='docx'))")
+        assert page.locator("#fullDocument pre").inner_text() == "Meeting minutes"
+        page.click("#closeModal")
+        page.evaluate("openPreview(gallery.files.find(f=>f.extension==='dat'))")
+        assert page.locator("#fileSummary").is_visible()
+        page.click("#closeModal")
         browser.close()
 
 

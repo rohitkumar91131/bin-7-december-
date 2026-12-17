@@ -1,5 +1,6 @@
 """Local preview generation. Never run HTML scripts or load linked resources."""
 import csv
+import file_cards
 import html
 import io
 from itertools import islice
@@ -10,13 +11,13 @@ import textwrap
 from html.parser import HTMLParser
 from pathlib import Path
 
-IMAGES = set("jpg jpeg png webp gif bmp tif tiff avif heic heif jpe ico jxl".split())
+IMAGES = set("jpg jpeg png webp gif bmp tif tiff avif heic heif jpe ico jxl psd".split())
 VIDEOS = set("mp4 mov mkv webm avi m4v 3gp mpeg mpg ts m2ts flv wmv ogv".split())
-TEXT = set("html htm xhtml txt md json log xml".split())
+TEXT = set("html htm xhtml".split())
 # Limit FFmpeg to local media demuxers. In particular, exclude playlists and concat.
 INPUT = ["-protocol_whitelist", "file", "-format_whitelist",
          "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpeg,mpegts,flv,asf,ogg,"
-         "image2,jpeg_pipe,mjpeg,png_pipe,webp_pipe,bmp_pipe,tiff_pipe,gif,ico,jpegxl_pipe"]
+         "image2,jpeg_pipe,mjpeg,png_pipe,webp_pipe,bmp_pipe,tiff_pipe,gif,ico,jpegxl_pipe,psd_pipe,mp3,wav,flac,aac"]
 
 
 class PageText(HTMLParser):
@@ -97,12 +98,30 @@ def run(*args):
 
 def generate(path):
     ext = path.suffix.lower()[1:]
+    if ext in IMAGES and path.stat().st_size <= 64 * 1024 * 1024:
+        # Pillow also handles the first frame of animated WebP stickers.
+        try:
+            from PIL import Image, ImageOps
+            try:
+                image = Image.open(path)
+            except Image.DecompressionBombError as error:
+                raise ValueError("Image exceeds preview size limit") from error
+            with image:
+                if image.width * image.height <= 32_000_000:
+                    image.thumbnail((640, 640))
+                    out = io.BytesIO()
+                    ImageOps.exif_transpose(image).convert("RGBA").save(out, format="WEBP", quality=86)
+                    return [("thumbnail", "webp", out.getvalue())]
+        except (ImportError, OSError, SyntaxError, KeyError):
+            pass
     if ext == "csv":
         return [csv_card(path)]
     if ext in TEXT:
         return [text_card(path, ext)]
-    if ext not in IMAGES | VIDEOS | {"pdf"}:
-        return []
+    if ext == "ts" and not file_cards.transport_stream(file_cards.read_start(path)):
+        return [file_cards.generate_card(path, ext)]
+    if ext not in IMAGES | VIDEOS | file_cards.AUDIO | {"pdf"}:
+        return [file_cards.generate_card(path, ext)]
     with tempfile.TemporaryDirectory(prefix="bean-preview-") as folder:
         base = Path(folder) / "thumb"
         if ext == "pdf":
@@ -110,6 +129,12 @@ def generate(path):
                 "-png", str(path), str(base))
             return [("pdf_thumbnail", "png", base.with_suffix(".png").read_bytes())]
 
+        if ext in file_cards.AUDIO:
+            wave = base.with_suffix(".webp")
+            run("ffmpeg", "-nostdin", "-v", "error", *INPUT, "-t", "60", "-i", str(path),
+                "-filter_complex", "aformat=channel_layouts=mono,showwavespic=s=640x320:colors=0x72e4c2",
+                "-frames:v", "1", str(wave))
+            return [("thumbnail", "webp", wave.read_bytes())]
         video = ext in VIDEOS
         seek = []
         if video:

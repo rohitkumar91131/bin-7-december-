@@ -565,6 +565,109 @@ async def verify_parts(client, media, parts, updating, guard, captions, progress
     return missing
 
 
+async def send_assets(client, media, path, initial, generated, updating, guard, progress=None):
+    size, stamp = initial[2], str(initial[3])
+    key = file_key(path, size, stamp)
+    assets = []
+    for kind, extension, payload in generated:
+        checksum = digest(payload)
+        aid = digest(f"{key}:{kind}:{checksum}".encode())
+        message_id = await send(client, media, payload, f"{aid}.{extension}", aid, updating, guard, progress)
+        if message_id is None:
+            return
+        assets.append(dict(path=path.as_posix(), original_size=size, mtime_ns=stamp,
+                           asset_id=aid, kind=kind, size_bytes=len(payload), sha256=checksum,
+                           telegram_message_id=message_id))
+    return assets
+
+
+async def repair_thumbnail(client, db, media, manifests, path, initial, updating):
+    size, stamp = initial[2], str(initial[3])
+    key = file_key(path, size, stamp)
+    saved = db.execute("SELECT message FROM finished WHERE id=?", (key,)).fetchone()
+    if not saved:
+        return False
+
+    def guard():
+        check_source(path, initial)
+
+    async def lookup(peer, mid):
+        messages = await retry(lambda: client.get_messages(peer, ids=[mid]), updating, guard)
+        return next((m for m in messages or [] if m and m.id == mid and m.document), None)
+
+    # Only repair a live manifest from this installation, never a moved/deleted record.
+    source = await lookup(manifests, saved[0])
+    if not source or source.raw_text != key or source.document.size > 8 * 1024 * 1024:
+        return False
+    previous = db.execute("SELECT asset, notice FROM thumbnail_repairs WHERE id=?", (key,)).fetchone()
+    if previous and await lookup(media, previous[0]) and await lookup(manifests, previous[1]):
+        return False
+    raw = await retry(lambda: client.download_media(source, file=bytes), updating, guard)
+    if not raw:
+        return False
+    record = json.loads(raw)
+    if not isinstance(record, dict) or record.get("schema") != "ubuntu-linked-backup-v1" or record.get("batch_id") != key:
+        return False
+    for asset in record.get("assets", []):
+        if asset["kind"].endswith("thumbnail"):
+            existing = await lookup(media, asset["telegram_message_id"])
+            if existing and existing.document.size == asset["size_bytes"]:
+                return False
+    parts = sorted(record["parts"], key=lambda part: part["part_number"])
+    if not parts or len(parts) != parts[0]["total_parts"]:
+        return False
+    # Match the actual bytes as well as size and modification time.
+    with path.open("rb") as stream:
+        for number, part in enumerate(parts, 1):
+            n = part["size_bytes"]
+            if (updating() or part["path"] != path.as_posix() or part["part_number"] != number
+                    or not 0 < n <= CHUNK or digest(stream.read(n)) != part["sha256"]):
+                return False
+        if stream.read(1):
+            return False
+    guard()
+    generated = await asyncio.to_thread(previews.generate, path)
+    stills = [item for item in generated if item[0].endswith("thumbnail")]
+    if not stills:
+        return False
+    assets = await send_assets(client, media, path, initial, stills[:1], updating, guard)
+    if not assets:
+        return False
+    # Do not let a historical sync replace a repaired message with a deleted one.
+    assets[0]["asset_id"] = digest(f"{assets[0]['asset_id']}:{assets[0]['telegram_message_id']}".encode())
+    # A small, new JSON message is visible to incremental sync on every device.
+    notice = dict(schema="ubuntu-linked-backup-v1", batch_id=key, thumbnail_for=source.id,
+                  parts=[], assets=assets)
+    mid = await send(client, manifests, json.dumps(notice).encode(), f"{key}.thumb.json",
+                     key, updating, guard)
+    if not mid:
+        return False
+    with db:
+        db.execute("INSERT OR REPLACE INTO thumbnail_repairs VALUES (?,?,?)",
+                   (key, assets[0]["telegram_message_id"], mid))
+    return True
+
+
+async def repair_thumbnails(client, db, media, manifests, folders, root, denied, updating):
+    db.execute("CREATE TABLE IF NOT EXISTS thumbnail_repairs(id TEXT PRIMARY KEY, asset INTEGER, notice INTEGER)")
+    checked = repaired = failed = 0
+    for path, initial in scan_entries(folders, root, denied, {}, threading.Event()):
+        if updating():
+            return
+        if not finished(db, file_key(path, initial[2], str(initial[3]))):
+            continue
+        checked += 1
+        report_status([f"Checking thumbnails · {checked} checked · {repaired} repaired", path.name])
+        try:
+            if await repair_thumbnail(client, db, media, manifests, path, initial, updating):
+                repaired += 1
+                print(f"Thumbnail repaired: {path.name}", flush=True)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError, errors.RPCError) as error:
+            failed += 1
+            print(f"Skipped {path.name}: {error}", flush=True)
+    print(f"Checked {checked} backups · repaired {repaired} thumbnails · {failed} errors", flush=True)
+
+
 async def upload_file(client, db, media, manifests, path, updating, initial=None, history=None, progress=None):
     if temporary(path):
         return
@@ -655,16 +758,9 @@ async def upload_file(client, db, media, manifests, path, updating, initial=None
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         progress.dashboard.log(f"Preview unavailable for {path.name} ({type(error).__name__}). Keeping original.")
         generated = []
-    assets = []
-    for kind, extension, payload in generated:
-        checksum = digest(payload)
-        aid = digest(f"{key}:{kind}:{checksum}".encode())
-        message_id = await send(client, media, payload, f"{aid}.{extension}", aid, updating, guard, progress)
-        if message_id is None:
-            return
-        assets.append(dict(path=path.as_posix(), original_size=size, mtime_ns=stamp,
-                           asset_id=aid, kind=kind, size_bytes=len(payload), sha256=checksum,
-                           telegram_message_id=message_id))
+    assets = await send_assets(client, media, path, initial, generated, updating, guard, progress)
+    if assets is None:
+        return
     manifest = dict(schema="ubuntu-linked-backup-v1", batch_id=key, parts=parts, assets=assets)
     progress.display("Saving JSON", size, force=True)
     mid = await send(client, manifests, json.dumps(manifest).encode(), f"{key}.json", key, updating, guard, progress)
@@ -755,7 +851,7 @@ async def sign_in(root, db, config, save, replace=False):
     raise SystemExit("Sign-in stopped. Check your API credentials and run again. Backup history is intact.")
 
 
-async def upload(root, reselect, updating, credentials=False, setup=None):
+async def upload(root, reselect, updating, credentials=False, setup=None, redo=False):
     with closing(sqlite3.connect(root / "progress.sqlite3", uri=True)) as db:
         db.executescript("""
             CREATE TABLE IF NOT EXISTS chunks(id TEXT PRIMARY KEY, message INTEGER NOT NULL);
@@ -771,6 +867,8 @@ async def upload(root, reselect, updating, credentials=False, setup=None):
                                [(k, json.dumps(v)) for k, v in values.items()])
             config.update(values)
 
+        if redo and not (config.get("folders") and config.get("owner") and config.get("bin_id") and config.get("json_id")):
+            raise SystemExit("Finish uploader setup before repairing thumbnails.")
         first_setup = not (config.get("owner") and config.get("folders"))
         if reselect or not config.get("folders"):
             save(folders=choose_folders(root), denied_paths=[])
@@ -792,6 +890,14 @@ async def upload(root, reselect, updating, credentials=False, setup=None):
             media = await channel(client, "Bin", bin_id)
             manifests = await channel(client, "JSON", json_id)
             save(owner=owner, bin_id=utils.get_peer_id(media), json_id=utils.get_peer_id(manifests))
+            request = root / "redo-thumbnails"
+            if redo or request.exists():
+                await repair_thumbnails(client, db, media, manifests, config["folders"], root,
+                                        set(config.get("denied_paths", [])), updating)
+                if not updating():
+                    request.unlink(missing_ok=True)
+                if redo or updating():
+                    return
             if setup and setup(first_setup=first_setup):
                 return
             # Observe all pending files together so the quiet period costs one wait per scan.

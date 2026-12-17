@@ -113,7 +113,7 @@ async function parseMessage(client, message, source = "json", sourcePeer = null)
     return false;
   }
 
-  const uploadedAt = toTimestamp(message.date);
+  const uploadedAt = manifest.thumbnail_for ? 0 : toTimestamp(message.date);
   const records = new Map();
   const ensureFile = async (entry) => {
     const path = String(entry.path || "");
@@ -151,7 +151,7 @@ async function parseMessage(client, message, source = "json", sourcePeer = null)
       .sort((a, b) => Number(b.uploaded_at || 0) - Number(a.uploaded_at || 0)
         || Math.max(0, ...(b.parts || []).map((part) => Number(part.manifest_message_id || 0)))
         - Math.max(0, ...(a.parts || []).map((part) => Number(part.manifest_message_id || 0))))[0];
-    if (previousVersion && (!previousVersion.uploaded_at || !uploadedAt || uploadedAt >= previousVersion.uploaded_at)) {
+    if (!manifest.thumbnail_for && previousVersion && (!previousVersion.uploaded_at || !uploadedAt || uploadedAt >= previousVersion.uploaded_at)) {
       const changed = differences(previousVersion, record);
       if (changed.length && (previousVersion.file_id !== record.file_id || fileSignature(previousVersion) !== fileSignature(record))) {
         await saveChange({

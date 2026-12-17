@@ -131,7 +131,7 @@ class ReleaseTests(unittest.TestCase):
                                     "bean-uploader.service"], check=True)
 
     def test_once_never_enables_automatic_backup(self):
-        async def upload(root, folders, updating, credentials, setup):
+        async def upload(root, folders, updating, credentials, setup, redo=False):
             self.assertFalse(setup(first_setup=False))
 
         args = SimpleNamespace(once=True, folders=False, credentials=False)
@@ -140,12 +140,21 @@ class ReleaseTests(unittest.TestCase):
             asyncio.run(launcher.run("https://example.org", 18, args, b"test"))
             offer.assert_not_called()
 
+    def test_busy_repair_queues_without_starting_second_upload(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.multiple(launcher, ROOT=Path(tmp), APP=APP, SITE=APP), \
+                patch.object(sys, "argv", [str(APP), "--redo-thumbnails"]), patch.object(launcher, "run") as run:
+            with launcher.single_instance() as marker:
+                launcher.main()
+                self.assertTrue((Path(tmp) / "redo-thumbnails").is_file())
+                self.assertEqual(launcher.lock_owner(), marker)
+                run.assert_not_called()
+
     def test_artifacts(self):
         meta = json.loads((ROOT / "public/uploader-release.json").read_bytes())
         self.assertEqual(meta["sha256"], hashlib.sha256(APP.read_bytes()).hexdigest())
         with zipfile.ZipFile(APP) as archive:
             self.assertEqual(int(archive.read("VERSION")), meta["version"])
-            for name in ("backup.py", "previews.py", "__main__.py", "VERSION", "requirements.txt", "README.md", "bean-uploader.service"):
+            for name in ("backup.py", "previews.py", "file_cards.py", "__main__.py", "VERSION", "requirements.txt", "README.md", "bean-uploader.service"):
                 self.assertEqual(archive.read(name), (ROOT / "tools/uploader" / name).read_bytes())
             self.assertFalse(any(n.endswith((".session", ".sqlite3", ".env")) for n in archive.namelist()))
 
@@ -397,7 +406,7 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         await backup.upload_file(*args, lambda: bool(self.sent), history=history)
         self.assertFalse(history.done(self.path, 8, stamp))
         await backup.upload_file(*args, lambda: False, history=history)
-        self.assertEqual(self.sent[:-1], [("Bin", b"efgh")])
+        self.assertEqual(self.sent[:-2], [("Bin", b"efgh")])
         self.assertEqual(json.loads(self.sent[-1][1])["parts"][0]["telegram_message_id"], 99)
         self.assertTrue(history.done(self.path, 8, stamp))
 
@@ -525,7 +534,7 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
 
         async def transfer(peer, document, **kwargs):
             self.assertEqual(progress.completed, 0)
-            if peer == "Bin":
+            if peer == "Bin" and kwargs["progress_callback"]:
                 callback = kwargs["progress_callback"]
                 n = len(document.getvalue())
                 callback(min(2, n), n)
@@ -552,20 +561,20 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.sent), 1)
         await self.upload()
         await self.upload()
-        self.assertEqual([s[0] for s in self.sent], ["Bin", "Bin", "Bin", "JSON"])
+        self.assertEqual([s[0] for s in self.sent], ["Bin", "Bin", "Bin", "Bin", "JSON"])
         manifest = json.loads(self.sent[-1][1])
         self.assertEqual(manifest["schema"], "ubuntu-linked-backup-v1")
         self.assertEqual([p["part_number"] for p in manifest["parts"]], [1, 2, 3])
         for part in manifest["parts"]:
             data = self.sent[part["telegram_message_id"] - 1][1]
             self.assertEqual(part["sha256"], hashlib.sha256(data).hexdigest())
-        self.assertEqual(b"".join(s[1] for s in self.sent[:-1]), self.path.read_bytes())
+        self.assertEqual(b"".join(s[1] for s in self.sent[:-2]), self.path.read_bytes())
 
     async def test_missing_middle_chunk_repaired_before_json(self):
         await self.upload(lambda: len(self.sent) == 2)
         del self.remote[2]
         await self.upload()
-        self.assertEqual([s[1] for s in self.sent[:-1]], [b"1234", b"5678", b"9", b"5678"])
+        self.assertEqual([s[1] for s in self.sent[:-2]], [b"1234", b"5678", b"9", b"5678"])
         manifest = json.loads(self.sent[-1][1])
         self.assertEqual([p["telegram_message_id"] for p in manifest["parts"]], [1, 4, 3])
 
@@ -593,7 +602,7 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self, "send_file", flaky), patch.object(asyncio, "sleep") as sleep:
             await self.upload(initial=initial)
             self.assertEqual([call.args[0] for call in sleep.await_args_list], [5, 5])
-        self.assertEqual(len(self.sent), 4)
+        self.assertEqual(len(self.sent), 5)
 
     async def test_download_markers_and_growth(self):
         folder = self.path.parent
@@ -625,6 +634,55 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self, "send_file", grow), self.assertRaisesRegex(OSError, "Download"):
             await self.upload()
         self.assertEqual(self.sent, [("Bin", b"1234")])
+
+    async def test_repair_skips_existing_and_never_resends_original(self):
+        self.path = self.path.with_suffix(".ts")
+        self.path.write_text("const value: number = 6;")
+        await self.upload()
+        original = len(self.sent)
+        manifest = json.loads(self.sent[-1][1])
+        asset, = manifest["assets"]
+        self.get_messages = AsyncMock(side_effect=lambda peer, ids: [self.remote.get(i) for i in ids])
+        self.download_media = AsyncMock(return_value=self.sent[-1][1])
+
+        async def redo():
+            await backup.repair_thumbnails(self, self.db, "Bin", "JSON", [str(self.path.parent)],
+                                           self.path.parent / "config", set(), lambda: False)
+
+        await redo()
+        self.assertEqual(len(self.sent), original)
+        del self.remote[asset["telegram_message_id"]]
+        await redo()
+        self.assertEqual(len(self.sent), original + 2)
+        notice = json.loads(self.sent[-1][1])
+        self.assertEqual(notice["thumbnail_for"], original)
+        self.assertEqual(notice["parts"], [])
+        self.assertEqual(notice["assets"][0]["kind"], "thumbnail")
+        await redo()
+        self.assertEqual(len(self.sent), original + 2)
+        self.assertEqual(self.db.execute("SELECT message FROM finished").fetchone()[0], original)
+
+    def test_document_cards_and_transport_detection(self):
+        cards = backup.previews.file_cards
+        self.assertTrue(cards.transport_stream((bytes([71]) + bytes(187)) * 3))
+        self.assertFalse(cards.transport_stream(b"export interface A {}"))
+        path = self.path.with_suffix(".docx")
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("word/document.xml", "<doc><p>Report</p></doc>")
+        self.assertEqual(cards.content(path, "docx"), ["Report"])
+        self.assertIn("word/document.xml", cards.content(path, "zip"))
+        self.assertEqual(backup.previews.generate(path)[0][0], "thumbnail")
+        path = self.path.with_suffix(".sqlite")
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE TABLE accounts(id)")
+        db.close()
+        self.assertIn("accounts", cards.content(path, "sqlite"))
+        path = self.path.with_suffix(".tsx")
+        path.write_text('const title = "<script>नमस्ते</script>"')
+        kind, ext, data = backup.previews.generate(path)[0]
+        self.assertEqual((kind, ext), ("thumbnail", "svg"))
+        self.assertNotIn(b"<script>", data)
+        self.assertIn(b"&lt;script&gt;", data)
 
     async def test_csv_thumbnail_manifest(self):
         self.path = self.path.with_suffix(".CSV")
@@ -676,7 +734,7 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreater(blue, 200)
             self.assertLess(red, 30)
             if kind == "thumbnail":
-                self.assertTrue(backup.previews.generate(output)[0][2].startswith(b"\xff\xd8"))
+                self.assertTrue(backup.previews.generate(output)[0][2].startswith((b"\xff\xd8", b"RIFF")))
 
     @unittest.skipUnless(shutil.which("pdftoppm"), "Poppler required")
     def test_pdf_page(self):

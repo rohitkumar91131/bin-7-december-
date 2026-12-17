@@ -11,6 +11,31 @@ Run this command on every supported platform to check for updates and scan selec
 python3 -I "$HOME/.bean-uploader/uploader.zip"
 ```
 
+## File previews and repair
+
+V19 generates source-code cards, text extracts, Office previews, archive lists,
+SQLite table names, audio waveforms and file information cards. Pillow with
+WebP support and DejaVu Sans Mono enables raster text cards. The portable
+fallback is an escaped SVG. FFmpeg handles supported audio and video formats,
+Poppler renders PDFs and 7z is optional for RAR and 7z listings. File previews
+can show private text from the file. They go to the same Bin as the original.
+
+Use **Copy Repair Thumbnails Command** in Gallery Settings on the original
+uploader device, or run
+
+```sh
+python3 -I "$HOME/.bean-uploader/uploader.zip" --redo-thumbnails
+```
+
+An idle uploader runs this once. If the uploader is busy, the next launch
+handles the queued request. The check can take time on large backups.
+It uses this installation's completed records, selected folders and original
+JSON channel. It skips missing or changed local files, moved or deleted
+manifests and existing thumbnails. For eligible files it verifies part hashes,
+then sends a still thumbnail and a small JSON update. It never resends the
+original. Use **Sync latest + history** to see repairs in Gallery.
+This command does not cover browser uploads or unrelated backup databases.
+
 ## Automatic desktop backup on Linux
 
 On Ubuntu and other systemd desktops, v18 defaults to automatic backup.
@@ -85,7 +110,7 @@ V4 previews apply to new uploads. Install FFmpeg (ffprobe and libx264) and Poppl
 on PATH before scanning to enable image, midpoint video and first-page PDF thumbnails.
 The Termux setup command installs these dependencies. Availability depends on installed codecs.
 HTML and plain text use built-in escaped text cards. Missing tools or unsupported media do not
-prevent the original upload. Completed files are not rescanned to generate previews.
+prevent the original upload. Ordinary scans skip completed files. Use the repair command above for old previews.
 
 Termux migration
 Stop the old script and use the shared command above. Install only if the ZIP is missing.

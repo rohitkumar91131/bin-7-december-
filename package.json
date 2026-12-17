@@ -11,6 +11,8 @@
     "build": "vite build"
   },
   "dependencies": {
+    "@zip.js/zip.js": "^2.27.0",
+    "highlight.js": "^11.11.1",
     "pdfjs-dist": "6.5.438",
     "teleproto": "1.236.0"
   },

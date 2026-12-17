@@ -1,3 +1,4 @@
+import { thumbnail } from "./file-preview.js";
 const PART_SIZE = 10 * 1024 * 1024;
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -53,19 +54,6 @@ async function stage(file, target) {
   });
 }
 
-async function thumbnail(file) {
-  if (!file.type.startsWith("image/") && !/\.(webp|png|jpe?g|gif|avif|bmp)$/i.test(file.name)) return null;
-  const image = await createImageBitmap(file);
-  try {
-    const scale = Math.min(1, 640 / Math.max(image.width, image.height));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(image.width * scale));
-    canvas.height = Math.max(1, Math.round(image.height * scale));
-    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
-    return await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.85));
-  } finally { image.close(); }
-}
-
 async function upload(job, { send, publish, digest, progress }) {
   const file = await transaction("readonly", (_, payloads) => payloads.get(job.id));
   const count = Math.ceil(file.size / PART_SIZE);
@@ -81,11 +69,12 @@ async function upload(job, { send, publish, digest, progress }) {
     await checkpoint(job);
   }
   if (!job.assets.length && !job.message) {
-    const preview = await thumbnail(file).catch(() => null);
+    const ext = job.name.split(".").pop().toLowerCase();
+    const preview = await thumbnail(file, job.name, ext).catch(() => null);
     if (preview) {
       const sha256 = await digest(preview);
-      const telegram_message_id = await send(job, preview, job.id + ".jpg");
-      job.assets.push({ ...job.entry, kind: "thumbnail", asset_id: job.id,
+      const telegram_message_id = await send(job, preview, job.id + (preview.type === "image/webp" ? ".webp" : ".png"));
+      job.assets.push({ ...job.entry, kind: ext === "csv" ? "csv_thumbnail" : "thumbnail", asset_id: job.id,
         size_bytes: preview.size, sha256, telegram_message_id });
       await checkpoint(job);
     }
