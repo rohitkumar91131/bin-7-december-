@@ -1,3 +1,4 @@
+import { platform, runCommand } from "./run-command.js";
 const { version, sha256 } = __UPLOADER_RELEASE__;
 const $ = (selector) => document.querySelector(selector);
 const site = location.origin;
@@ -47,7 +48,7 @@ function render(os) {
     command("#repairCommands", "Verify FFmpeg", "ffmpeg -version && ffprobe -version");
   }
   const prefix = os === "android" ? "pkg update -y && pkg install -y python libjxl ffmpeg poppler && ffmpeg -version && ffprobe -version && termux-setup-storage && " : "";
-  const run = os === "android" ? "python ~/telegram-backup/backup.py" : python + ' -I "$HOME/.bean-uploader/uploader.zip"';
+  const run = runCommand(os);
   if (os === "android") {
     $("#scheduleHelp").textContent = "Termux cannot guarantee an exact midnight wake-up. Keep the session running or relaunch it to check for updates.";
   } else if (os === "windows") {
@@ -84,5 +85,4 @@ $("#release").textContent = "BEAN UPLOADER  /  V" + version;
 $("#hash").textContent = sha256;
 if (location.protocol !== "https:") $("#status").textContent = "Preview only. Open the deployed HTTPS site to install.";
 for (const button of document.querySelectorAll("[data-os]")) button.onclick = () => render(button.dataset.os);
-const ua = navigator.userAgent;
-render(/Android/i.test(ua) ? "android" : /Windows/i.test(ua) ? "windows" : /Mac/i.test(ua) ? "mac" : "linux");
+render(platform());
