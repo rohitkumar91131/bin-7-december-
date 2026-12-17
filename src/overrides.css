@@ -106,3 +106,8 @@ body.previews-hidden .media .thumb{visibility:hidden}body.previews-hidden .media
 @media (max-width: 560px) {
   #googleEditor > div > * { width: 100%; }
 }
+
+#telegramActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+#viewTelegram { display: inline-flex; align-items: center; gap: 8px; padding: 9px 13px; border-radius: 10px; background: #193649; color: #b6e5ff; font-size: 14px; font-weight: 600; text-decoration: none; }
+#viewTelegram:hover, #viewTelegram:focus-visible { background: #224962; color: white; }
+#telegramPart { width: auto; max-width: 100%; padding: 9px; border-radius: 10px; font-size: 14px; }

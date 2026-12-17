@@ -97,6 +97,11 @@ def test_browser_upload():
         assert "const" in page.locator("#fullDocument .hljs-keyword").first.inner_text()
         assert page.locator("#fullDocument script").count() == 0
         assert page.locator("#fullDocument").is_visible()
+        telegram = page.locator("#viewTelegram")
+        picker = page.locator("#telegramPart")
+        message = page.evaluate("gallery.files.find(f=>f.extension==='ts').parts[0].telegram_message_id")
+        assert telegram.is_visible() and picker.is_hidden()
+        assert telegram.get_attribute("href") == f"https://t.me/c/1/{message}"
         page.click("#closeModal")
         page.evaluate("""async () => {
           const file = gallery.files.find(f=>f.extension==='ts');
@@ -109,6 +114,18 @@ def test_browser_upload():
           await openPreview({...file,original_size:600000000});
         }""")
         assert page.locator("#fileSummary").is_visible()
+        assert telegram.is_visible()
+        page.evaluate("""() => openPreview({...gallery.files[0], original_size:600000000,
+          _peer:{id:"-1001234567890"}, parts:[
+            {batch_id:"old",manifest_message_id:1,part_number:1,total_parts:1,telegram_message_id:99},
+            {batch_id:"new",manifest_message_id:2,part_number:2,total_parts:2,telegram_message_id:42},
+            {batch_id:"new",manifest_message_id:2,part_number:1,total_parts:2,telegram_message_id:40}]})""")
+        assert picker.is_visible() and picker.locator("option").count() == 2
+        assert telegram.get_attribute("href") == "https://t.me/c/1234567890/40"
+        picker.select_option(index=1)
+        assert telegram.get_attribute("href") == "https://t.me/c/1234567890/42"
+        page.evaluate("openPreview({...gallery.files[0],original_size:600000000,parts:[]})")
+        assert telegram.is_hidden() and telegram.get_attribute("href") is None
         page.click("#closeModal")
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as office:

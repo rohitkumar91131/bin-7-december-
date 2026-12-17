@@ -2250,13 +2250,7 @@ async function fetchOriginalOnce(file) {
     return cached.blob;
   }
   if (cached) await dbRequest("originals", "readwrite", "delete", file.file_id);
-  const batches = new Map();
-  for (const part of file.parts) {
-    const batch = batches.get(part.batch_id) || { manifestId: 0, parts: [] };
-    batch.manifestId = Math.max(batch.manifestId, part.manifest_message_id);
-    batch.parts.push(part); batches.set(part.batch_id, batch);
-  }
-  const selected = [...batches.values()].sort((a, b) => b.manifestId - a.manifestId)[0];
+  const selected = latestFileBatch(file);
   if (!selected?.parts.length) throw new Error("No original-file parts were found in the saved manifests.");
   selected.parts.sort((a, b) => a.part_number - b.part_number);
   if (selected.parts.length !== selected.parts[0].total_parts) throw new Error("Some original-file parts are missing from the manifest.");
@@ -2320,7 +2314,30 @@ function showSummary(file) {
   }
 }
 
+function showTelegramLink(file) {
+  const channel = normId(peerId(file._peer || state.binPeer));
+  if (!/^[1-9]\d*$/.test(channel)) return;
+  const parts = latestFileBatch(file)?.parts.filter(part =>
+    Number.isSafeInteger(part.telegram_message_id) && part.telegram_message_id > 0
+  ).sort((a, b) => a.part_number - b.part_number);
+  if (!parts?.length) return;
+
+  const picker = $("#telegramPart");
+  const link = $("#viewTelegram");
+  for (const part of parts) {
+    picker.add(new Option(`Part ${part.part_number} of ${part.total_parts}`, part.telegram_message_id));
+  }
+  picker.classList.toggle("hidden", parts.length === 1 && parts[0].total_parts <= 1);
+  picker.onchange = () => { link.href = `https://t.me/c/${channel}/${picker.value}`; };
+  picker.onchange();
+  $("#telegramActions").classList.remove("hidden");
+}
+
 function resetViewers() {
+  $("#telegramActions").classList.add("hidden");
+  $("#viewTelegram").removeAttribute("href");
+  $("#telegramPart").replaceChildren();
+  $("#telegramPart").onchange = null;
   $("#googleEditor").replaceChildren();
   $("#googleEditor").classList.add("hidden");
   resetFileViewer();
@@ -2337,6 +2354,7 @@ async function openOriginal(file) {
   video.removeAttribute("src");
   video.load();
   $("#modalTitle").textContent = file.display_name;
+  showTelegramLink(file);
   $("#modalStatus").textContent = "Fetching original from Telegram…";
   $("#modalWaiting").classList.remove("hidden");
   $("#fullImage").classList.add("hidden"); video.classList.add("hidden"); $("#fullPdf").classList.add("hidden"); $("#fullHtml").classList.add("hidden"); $("#fullHtml").srcdoc = ""; $("#downloadOriginal").classList.add("hidden"); $("#modal").classList.remove("hidden");

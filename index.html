@@ -54,6 +54,13 @@
 
   <div id="modal" class="veil hidden"><section class="modalbox">
     <div class="modalbar"><strong id="modalTitle"></strong><button id="closeModal" class="secondary">Close</button></div>
+    <div id="telegramActions" class="hidden">
+      <a id="viewTelegram" target="_blank" rel="noopener noreferrer">
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#29a9eb"/><path fill="white" d="M5 11.5 18 6q1-.4.8.8l-2.1 10.6q-.2 1-1.2.4l-4.3-3.2q-.6-.5 0-1l4.6-4.4q.4-.5-.2-.2l-6.1 4q-.6.4-1.4.2L5 12.3q-.9-.3 0-.8"/></svg>
+        View in Telegram
+      </a>
+      <select id="telegramPart" aria-label="File part to view in Telegram"></select>
+    </div>
     <div id="googleEditor" class="hidden"></div>
     <div id="modalStatus" class="status"></div><img id="modalWaiting" class="waiting modal-waiting hidden" src="/waiting.gif" alt="Loading"><img id="fullImage" class="full hidden" alt="Original file"><video id="fullVideo" class="full full-video hidden" controls playsinline preload="metadata"></video><div id="fullPdf" class="full pdf-viewer hidden" aria-label="PDF viewer"><div id="pdfPages" class="pdf-pages"></div></div><div id="fullCsv" class="full csv-viewer hidden" aria-label="CSV viewer"></div><iframe id="fullHtml" class="full html-viewer hidden" title="HTML preview" sandbox="" referrerpolicy="no-referrer"></iframe>
     <div id="fileSummary" class="hidden"></div>
