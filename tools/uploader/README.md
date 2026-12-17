@@ -32,3 +32,13 @@ on PATH before scanning to enable image, midpoint video and first-page PDF thumb
 The Termux setup command installs these dependencies. Availability depends on installed codecs.
 HTML and plain text use built-in escaped text cards. Missing tools or unsupported media do not
 prevent the original upload. Completed files are not rescanned to generate previews.
+
+V6 Termux migration
+Stop the original uploader and install once in the same Termux home. The installer preserves
+~/telegram-backup/backup.py as backup.py.pre-bean and creates a launcher for the old command.
+Run python ~/telegram-backup/backup.py. Keep both ~/.bean-uploader and ~/telegram-backup/data.
+The original mobile channels must be accessible to the signed-in account. For shared storage,
+the old files table (status done) is read only. The continuous database's completed table is
+checked by relative path, size and exact mtime_ns and updated after JSON confirmation.
+Existing partial chunks are checked against the original hash, Telegram caption and size.
+V5 progress, configuration and session remain in ~/.bean-uploader. No old login is imported.

@@ -50,6 +50,70 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+# The original mobile script used this channel pair and paths relative to shared storage.
+MOBILE_CHANNELS = (-1005959711219, -1005818508537)
+
+
+class MobileHistory:
+    def __init__(self, db, directory, storage):
+        self.db = db
+        self.storage = storage.resolve()
+        current = directory / "backup_continuous.sqlite3"
+        old = directory / "backup.sqlite3"
+        self.old = old.is_file()
+        self.active = storage.is_dir() and (current.is_file() or self.old)
+        self.parts = False
+        if not self.active:
+            return
+        if self.old:
+            db.execute("ATTACH DATABASE ? AS legacy", (old.resolve().as_uri() + "?mode=ro",))
+            db.execute("SELECT path, size, mtime_ns, status FROM legacy.files LIMIT 0")
+        db.execute("ATTACH DATABASE ? AS mobile", (str(current),))
+        db.execute("""CREATE TABLE IF NOT EXISTS mobile.completed(
+            path TEXT NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL,
+            PRIMARY KEY(path,size,mtime_ns))""")
+        db.execute("SELECT path, size, mtime_ns FROM mobile.completed LIMIT 0")
+        self.parts = bool(db.execute(
+            "SELECT 1 FROM mobile.sqlite_master WHERE type='table' AND name='parts'").fetchone())
+        print(f"Using mobile backup history in {directory}", flush=True)
+
+    def relative(self, path):
+        if self.active and path.is_relative_to(self.storage):
+            return path.relative_to(self.storage).as_posix()
+        return None
+
+    def done(self, path, size, stamp):
+        relative = self.relative(path)
+        if not relative:
+            return False
+        args = relative, size, int(stamp)
+        if self.db.execute("SELECT 1 FROM mobile.completed WHERE path=? AND size=? AND mtime_ns=?",
+                           args).fetchone():
+            return True
+        return self.old and bool(self.db.execute(
+            "SELECT 1 FROM legacy.files WHERE path=? AND size=? AND mtime_ns=? AND status='done'",
+            args).fetchone())
+
+    def record(self, path, size, stamp):
+        relative = self.relative(path)
+        if relative:
+            self.db.execute("INSERT OR IGNORE INTO mobile.completed(path,size,mtime_ns) VALUES(?,?,?)",
+                            (relative, size, int(stamp)))
+
+    def part(self, path, size, stamp, index, total, checksum):
+        relative = self.relative(path)
+        if not relative or not self.parts:
+            return None
+        fields = (relative, size, int(stamp), index)
+        pid = digest(json.dumps(fields, ensure_ascii=False).encode())[:32]
+        row = self.db.execute("""SELECT message_id FROM mobile.parts WHERE part_id=?
+            AND path=? AND file_size=? AND mtime_ns=? AND part_index=? AND total_parts=? AND sha256=?""",
+            (pid, *fields, total, checksum)).fetchone()
+        if row:
+            caption = f"BACKUP {relative}\npart {index+1}/{total}\nid {pid}\nsha256 {checksum}"
+            return row[0], caption
+
+
 def storage_roots():
     home = Path.home()
     roots = []
@@ -60,6 +124,11 @@ def storage_roots():
         except (OSError, RuntimeError):
             continue
     return roots
+
+
+def private_folder(path, root):
+    mobile = root.parent / "telegram-backup"
+    return path == root or root in path.parents or path == mobile or mobile in path.parents
 
 
 def discover_folders(bases, root):
@@ -76,7 +145,7 @@ def discover_folders(bases, root):
                                 or not os.access(path, os.R_OK | os.X_OK)):
                             continue
                         target = path.resolve()
-                        if target != root and root not in target.parents:
+                        if not private_folder(target, root):
                             folders[target] = None
                     except (OSError, RuntimeError):
                         continue
@@ -141,7 +210,7 @@ def choose_folders(root):
             for path in selected:
                 if (not path.is_dir() or not os.access(path, os.R_OK | os.X_OK)
                         or path.resolve() != path or path in bases or path == Path(path.anchor)
-                        or path == root or root in path.parents):
+                        or private_folder(path, root)):
                     raise ValueError
         except (ValueError, OSError, RuntimeError):
             print("Choose valid numbers or an accessible absolute folder path.")
@@ -164,7 +233,7 @@ def files(folders, root):
     def allowed(path):
         return (not path.name.startswith(".") and not temporary(path) and not path.is_symlink()
                 and not getattr(path, "is_junction", lambda: False)()
-                and path.resolve() != root and root not in path.resolve().parents)
+                and not private_folder(path.resolve(), root))
 
     for folder in folders:
         if not Path(folder).is_dir() or Path(folder).resolve() != Path(folder):
@@ -226,7 +295,7 @@ async def send(client, peer, data, name, tag, updating, guard):
     return await retry(request, updating, guard)
 
 
-async def verify_parts(client, media, parts, updating, guard):
+async def verify_parts(client, media, parts, updating, guard, captions):
     missing = []
     for start in range(0, len(parts), 100):
         batch = parts[start:start + 100]
@@ -238,12 +307,12 @@ async def verify_parts(client, media, parts, updating, guard):
         for part in batch:
             msg = by_id.get(part["telegram_message_id"])
             if (not msg or not msg.document or msg.document.size != part["size_bytes"]
-                    or msg.raw_text != part["part_id"]):
+                    or msg.raw_text != captions.get(msg.id, part["part_id"])):
                 missing.append(part)
     return missing
 
 
-async def upload_file(client, db, media, manifests, path, updating, initial=None):
+async def upload_file(client, db, media, manifests, path, updating, initial=None, history=None):
     if temporary(path):
         return
     if initial is None:
@@ -256,10 +325,11 @@ async def upload_file(client, db, media, manifests, path, updating, initial=None
     guard()
     size, stamp = initial[2], str(initial[3])
     key = file_key(path, size, stamp)
-    if not size or finished(db, key):
+    if not size or finished(db, key) or (history and history.done(path, size, stamp)):
         return
     count = (size + CHUNK - 1) // CHUNK
     parts = []
+    captions = {}
     with path.open("rb") as stream:
         for number in range(1, count + 1):
             if updating():
@@ -271,6 +341,11 @@ async def upload_file(client, db, media, manifests, path, updating, initial=None
             checksum = digest(data)
             pid = digest(f"{key}:{number}:{checksum}".encode())
             cached = db.execute("SELECT message FROM chunks WHERE id=?", (pid,)).fetchone()
+            if not cached and history:
+                previous = history.part(path, size, stamp, number - 1, count, checksum)
+                if previous:
+                    cached = (previous[0],)
+                    captions[previous[0]] = previous[1]
             if cached:
                 mid = cached[0]
             else:
@@ -286,7 +361,7 @@ async def upload_file(client, db, media, manifests, path, updating, initial=None
                               sha256=checksum, telegram_message_id=mid))
         # Recheck Telegram before publishing the index. Re-read only missing ranges.
         for attempt in range(4):
-            missing = await verify_parts(client, media, parts, updating, guard)
+            missing = await verify_parts(client, media, parts, updating, guard, captions)
             if missing is None:
                 return
             if not missing:
@@ -334,16 +409,19 @@ async def upload_file(client, db, media, manifests, path, updating, initial=None
     if mid is not None:
         with db:
             db.execute("INSERT INTO finished VALUES (?,?)", (key, mid))
+            if history:
+                history.record(path, size, stamp)
         print(f"JSON confirmed: {path.name} (message {mid})", flush=True)
 
 
 async def upload(root, reselect, updating):
-    with closing(sqlite3.connect(root / "progress.sqlite3")) as db:
+    with closing(sqlite3.connect(root / "progress.sqlite3", uri=True)) as db:
         db.executescript("""
             CREATE TABLE IF NOT EXISTS chunks(id TEXT PRIMARY KEY, message INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS finished(id TEXT PRIMARY KEY, message INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS settings(id TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
+        history = MobileHistory(db, root.parent / "telegram-backup/data", Path("/storage/emulated/0"))
         config = {k: json.loads(v) for k, v in db.execute("SELECT * FROM settings")}
 
         def save(**values):
@@ -362,22 +440,41 @@ async def upload(root, reselect, updating):
             owner = (await client.get_me()).id
             if config.get("owner", owner) != owner:
                 raise SystemExit("Account changed. Use the original Telegram account.")
-            media = await channel(client, "Bin", config.get("bin_id"))
-            manifests = await channel(client, "JSON", config.get("json_id"))
+            bin_id, json_id = config.get("bin_id"), config.get("json_id")
+            if history.active:
+                if (bin_id, json_id) not in ((None, None), MOBILE_CHANNELS):
+                    raise SystemExit("Mobile history belongs to different channels. Stopping before upload.")
+                bin_id, json_id = MOBILE_CHANNELS
+                # A fresh session may not have cached the old channels' access hashes yet.
+                remaining = {bin_id, json_id}
+                async for dialog in client.iter_dialogs():
+                    remaining.discard(dialog.id)
+                    if not remaining:
+                        break
+                if remaining:
+                    raise SystemExit("Original mobile channels unavailable. Check your Telegram account.")
+            media = await channel(client, "Bin", bin_id)
+            manifests = await channel(client, "JSON", json_id)
             save(owner=owner, bin_id=utils.get_peer_id(media), json_id=utils.get_peer_id(manifests))
             # Observe all pending files together so the quiet period costs one wait per scan.
             pending = {}
+            skipped = 0
             for path in files(config["folders"], root):
                 await asyncio.sleep(0)
                 if updating():
                     return
                 try:
                     initial = snapshot(path)
+                    if history.done(path, initial[2], initial[3]):
+                        skipped += 1
+                        continue
                     if initial[2] and not finished(db, file_key(path, initial[2], initial[3])):
                         check_source(path, initial)
                         pending[path] = initial
                 except OSError as error:
                     print(f"Skipped {path}: {error}. Retry on next launch.")
+            if history.active:
+                print(f"Skipped {skipped} files already in mobile history.", flush=True)
             if pending:
                 print(f"Checking {len(pending)} files for changes over {STABLE_SECONDS}s.", flush=True)
                 await asyncio.sleep(STABLE_SECONDS)
@@ -385,7 +482,7 @@ async def upload(root, reselect, updating):
                 if updating():
                     break
                 try:
-                    await upload_file(client, db, media, manifests, path, updating, initial)
+                    await upload_file(client, db, media, manifests, path, updating, initial, history)
                 except OSError as error:
                     print(f"Skipped {path}: {error}. Retry on next launch.")
         finally:

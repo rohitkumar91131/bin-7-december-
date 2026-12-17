@@ -25,6 +25,11 @@
         <button data-os="android">Android · Termux</button><button data-os="windows">Windows</button><button data-os="mac">macOS</button><button data-os="linux">Linux</button>
       </div>
       <p id="requirements"></p>
+      <details>
+        <summary>Upgrading an existing Termux backup</summary>
+        <p>Stop your old script first. Keep the same Termux installation and its <code>~/telegram-backup/data</code> folder. Run setup once to save the old script as <code>backup.py.pre-bean</code> and enable <code>python ~/telegram-backup/backup.py</code>. Sign in with the same account and choose your folders.</p>
+        <p>For the original mobile channels, unchanged files recorded in backup_continuous.sqlite3 or marked done in backup.sqlite3 are skipped. Check the skipped count in the terminal. A missing database cannot supply its history.</p>
+      </details>
       <div id="install"></div>
       <details>
         <summary>Enable thumbnails before your first upload</summary>

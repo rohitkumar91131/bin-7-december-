@@ -25,6 +25,17 @@ spec.loader.exec_module(launcher)
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_mobile_launcher_preserves_original(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            script = home / "telegram-backup/backup.py"
+            script.parent.mkdir()
+            script.write_bytes(b"old code")
+            launcher.install_mobile_launcher(home)
+            launcher.install_mobile_launcher(home)
+            self.assertEqual(script.read_bytes(), launcher.MOBILE_LAUNCHER)
+            self.assertEqual(script.with_name("backup.py.pre-bean").read_bytes(), b"old code")
+
     def test_artifacts(self):
         meta = json.loads((ROOT / "public/uploader-release.json").read_bytes())
         self.assertEqual(meta["sha256"], hashlib.sha256(APP.read_bytes()).hexdigest())
@@ -131,7 +142,7 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / "test.bin"
         self.path.write_bytes(b"123456789")
-        self.db = sqlite3.connect(":memory:")
+        self.db = sqlite3.connect(":memory:", uri=True)
         self.addCleanup(self.db.close)
         self.db.executescript("CREATE TABLE chunks(id TEXT PRIMARY KEY,message INTEGER);"
                               "CREATE TABLE finished(id TEXT PRIMARY KEY,message INTEGER);")
@@ -155,6 +166,59 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
 
     async def upload(self, updating=lambda: False, initial=None):
         await backup.upload_file(self, self.db, "Bin", "JSON", self.path, updating, initial)
+
+    def make_history(self):
+        directory = self.path.parent / "telegram-backup/data"
+        directory.mkdir(parents=True)
+        old = sqlite3.connect(directory / "backup.sqlite3")
+        old.execute("CREATE TABLE files(path TEXT, size INTEGER, mtime_ns INTEGER, status TEXT)")
+        old.execute("INSERT INTO files VALUES(?,?,?,?)",
+                    (self.path.name, 9, self.path.stat().st_mtime_ns, "done"))
+        old.commit()
+        old.close()
+        mobile = sqlite3.connect(directory / "backup_continuous.sqlite3")
+        mobile.execute("""CREATE TABLE parts(part_id TEXT PRIMARY KEY, path TEXT, file_size INTEGER,
+            mtime_ns INTEGER, part_index INTEGER, total_parts INTEGER, sha256 TEXT, message_id INTEGER)""")
+        mobile.close()
+        return backup.MobileHistory(self.db, directory, self.path.parent)
+
+    async def test_mobile_history_skip_and_changes(self):
+        history = self.make_history()
+        stamp = self.path.stat().st_mtime_ns
+        args = self, self.db, "Bin", "JSON", self.path, lambda: False
+        await backup.upload_file(*args, history=history)
+        self.assertFalse(self.sent)
+        self.assertFalse(history.done(self.path, 9, stamp + 1))
+        self.assertFalse(history.done(self.path, 10, stamp))
+        with self.assertRaises(sqlite3.OperationalError):
+            self.db.execute("DELETE FROM legacy.files")
+        self.db.rollback()
+        self.path.write_bytes(b"changed")
+        await backup.upload_file(*args, history=history)
+        self.assertEqual(self.sent[-1][0], "JSON")
+        self.db.execute("DELETE FROM finished")
+        self.sent.clear()
+        await backup.upload_file(*args, history=history)
+        self.assertFalse(self.sent)
+
+    async def test_mobile_partial_reuse_and_no_early_completion(self):
+        history = self.make_history()
+        self.path = self.path.with_name("अधूरा.bin")
+        self.path.write_bytes(b"abcdefgh")
+        stamp = self.path.stat().st_mtime_ns
+        fields = [self.path.name, 8, stamp, 0]
+        pid = hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode()).hexdigest()[:32]
+        sha = hashlib.sha256(b"abcd").hexdigest()
+        self.db.execute("INSERT INTO mobile.parts VALUES(?,?,?,?,?,?,?,?)", (pid, *fields, 2, sha, 99))
+        self.remote[99] = SimpleNamespace(id=99, document=SimpleNamespace(size=4),
+            raw_text=f"BACKUP {self.path.name}\npart 1/2\nid {pid}\nsha256 {sha}")
+        args = self, self.db, "Bin", "JSON", self.path
+        await backup.upload_file(*args, lambda: bool(self.sent), history=history)
+        self.assertFalse(history.done(self.path, 8, stamp))
+        await backup.upload_file(*args, lambda: False, history=history)
+        self.assertEqual(self.sent[:-1], [("Bin", b"efgh")])
+        self.assertEqual(json.loads(self.sent[-1][1])["parts"][0]["telegram_message_id"], 99)
+        self.assertTrue(history.done(self.path, 8, stamp))
 
     async def test_interruption_resume_and_manifest(self):
         await self.upload(lambda: len(self.sent) == 1)
