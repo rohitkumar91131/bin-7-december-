@@ -9,6 +9,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(root, "index.html"),
+        uploader: resolve(root, "download-uploader.html"),
         sw: resolve(root, "src/sw.js"),
       },
       output: {

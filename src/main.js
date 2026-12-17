@@ -2261,6 +2261,10 @@ $("#loginForm").addEventListener("submit", async (event) => {
   finally { $("#connect").disabled = false; }
 });
 $("#sync").addEventListener("click", syncHistory);
+$("#downloadUploader").addEventListener("click", () => {
+  closeSettingsMenu();
+  window.location.assign("/download-uploader");
+});
 $("#showChanges").addEventListener("click", () => {
   closeSettingsMenu();
   showChanges().catch((error) => say(`Could not load change history: ${error.message}`));

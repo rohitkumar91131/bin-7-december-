@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#111318">
+  <title>Download Uploader · Bean Gallery</title>
+  <link rel="icon" href="/favicon.png">
+  <link rel="stylesheet" href="/src/uploader.css">
+</head>
+<body>
+  <header><nav><a href="/"><img src="/favicon.png" alt="" width="30" height="30">Bean Gallery</a><a href="/">← Back to gallery</a></nav></header>
+  <main>
+    <section class="hero">
+      <div><small id="release">BEAN UPLOADER</small>
+        <h1>Download Uploader</h1>
+        <p>Back up folders from your device to your own Telegram channels. Resume interrupted uploads in 10 MiB chunks and keep the originals on your device.</p>
+      </div>
+      <a class="primary" download href="/bean-uploader.zip">↓ &nbsp; Download ZIP</a>
+    </section>
+    <section class="panel">
+      <h2>One-command setup</h2>
+      <p>The command downloads the same ZIP, verifies its SHA-256 and starts setup. You can skip the manual download.</p>
+      <div id="platforms" role="group" aria-label="Operating system">
+        <button data-os="android">Android · Termux</button><button data-os="windows">Windows</button><button data-os="mac">macOS</button><button data-os="linux">Linux</button>
+      </div>
+      <p id="requirements"></p>
+      <div id="install"></div>
+      <details><summary>Already have the ZIP?</summary>
+        <p>Open your terminal in the download folder. Check the ZIP against this SHA-256 before running it.</p>
+        <code id="hash"></code><div id="manual"></div>
+      </details>
+      <p id="status" role="status"></p>
+    </section>
+    <section>
+      <h2>Connect Telegram</h2>
+      <ol>
+        <li>Open <a href="https://my.telegram.org/" target="_blank" rel="noopener noreferrer">my.telegram.org ↗</a>, sign in and choose <b>API development tools</b>. Create an application if needed. Keep the API ID and hash private.</li>
+        <li>Enter one absolute folder path per line in your terminal, for example <code id="example"></code>. Press Enter on a blank line, review the list and type <code>y</code> to confirm. Only select folders you have permission to copy.</li>
+        <li>Enter your API ID, hash, phone number, login code and two-step password if prompted in the terminal. Upload starts immediately. Never share your session or login codes.</li>
+        <li>Wait for <b>JSON confirmed</b>. In Bean Gallery select <b>Bin</b> and <b>JSON</b> under Settings and sync. Open a file to verify it. Files without thumbnails can still be opened. The gallery currently opens originals up to 450 MiB.</li>
+      </ol>
+      <aside>Use a trusted installation site. It supplies executable updates. Files and paths go to private Telegram cloud channels, which are not end-to-end encrypted. Keep <code>~/.bean-uploader</code> private. It holds your credentials, session and progress.</aside>
+    </section>
+    <section>
+      <h2>Run and manage</h2>
+      <p>Each launch checks for updates and scans once. Leave the terminal open for automatic updates at midnight in your device’s time zone. A sleeping device checks on wake, a stopped uploader checks on next launch. Restart to scan for new files.</p>
+      <div id="commands"></div>
+      <p>Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop. Stop the running instance before using another command.</p>
+      <details>
+        <summary>Optional midnight check while the terminal is closed</summary>
+        <p id="scheduleHelp"></p><div id="schedule"></div>
+        <p>These checks only update the uploader. They do not start an upload. A running uploader handles its own midnight check.</p>
+      </details>
+      <details><summary>Troubleshooting and supported systems</summary>
+        <p>Use Python 3.10+ with SSL and SQLite. The ZIP includes its Telegram libraries. iOS and iPadOS have no supported native setup. Android may suspend Termux in the background.</p>
+        <p>If a channel check fails, make sure Bin and JSON are unique private broadcast channels you own with no other subscribers or linked groups. Missing channels are created automatically.</p>
+        <p>Empty files, dot-prefixed entries and symbolic links are skipped. A stop just after sending can cause a duplicate. Updates preserve the local database. If an update fails verification, the installed version stays in use.</p>
+      </details>
+    </section>
+  </main>
+  <script type="module" src="/src/uploader.js"></script>
+</body>
+</html>

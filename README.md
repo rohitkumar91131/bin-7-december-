@@ -37,3 +37,27 @@ npm run dev
 ```
 
 Use HTTPS (the Vercel URL) for reliable browser storage and Telegram WebSocket access.
+
+## Bean Uploader
+
+Settings → Download Uploader opens the public `/download-uploader` guide.
+The guide uses the current HTTPS origin for both installation and updates. Use a stable production domain.
+The executable ZIP includes Python sources and dependencies. It creates separate private state in
+`~/.bean-uploader` and writes one `ubuntu-linked-backup-v1` manifest per completed file.
+The uploader preserves originals and does not generate previews. The older desktop script is independent.
+Existing archives from Telegram Backup Resume are not converted by this installer.
+
+To publish changes, increment the integer in `tools/uploader/VERSION` and build in a clean Python 3.10+ environment.
+
+```sh
+python3 -m venv .venv
+.venv/bin/python -m pip install -r tools/uploader/requirements.txt
+.venv/bin/python tools/build_uploader.py
+.venv/bin/python -I tools/test_uploader.py
+npm run build
+```
+
+Deploy the updated sources, `public/bean-uploader.zip` and `public/uploader-release.json` together.
+Clients accept only a higher version from the original HTTPS origin. SHA-256 detects inconsistent files.
+The same site provides both files, so anyone with deployment access can distribute executable updates.
+Protect deployment credentials. Never include local sessions, progress databases or user configuration in releases.
