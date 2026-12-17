@@ -1,0 +1,22 @@
+[Unit]
+Description=Bean Gallery automatic Telegram backup of selected folders
+ConditionPathExists=%h/.bean-uploader/uploader.zip
+ConditionPathExists=%h/.bean-uploader/progress.sqlite3
+ConditionPathExists=%h/.bean-uploader/account.session
+
+[Service]
+Type=simple
+TimeoutStartSec=infinity
+ExecStartPre=/usr/bin/flock --shared %h/.bean-uploader/running.lock /usr/bin/true
+ExecStart=/usr/bin/python3 -I -u %h/.bean-uploader/uploader.zip --once
+Restart=always
+RestartSec=60s
+TimeoutStopSec=45s
+KillSignal=SIGINT
+UMask=0077
+Nice=10
+StandardOutput=null
+StandardError=journal
+
+[Install]
+WantedBy=default.target

@@ -13,7 +13,7 @@ PUBLIC = ROOT / "public"
 def build():
     output = PUBLIC / "bean-uploader.zip"
     files = {name: (SOURCE / name).read_bytes() for name in
-             ("__main__.py", "backup.py", "previews.py", "README.md", "VERSION", "requirements.txt")}
+             ("__main__.py", "backup.py", "previews.py", "README.md", "bean-uploader.service", "VERSION", "requirements.txt")}
     for line in files["requirements.txt"].decode().splitlines():
         name, version = line.split("==")
         package = distribution(name)

@@ -5,6 +5,7 @@ import errno
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -229,13 +230,55 @@ def show_status(current=False):
         print("Status view closed. Uploader unchanged.")
 
 
+def offer_automatic_backup():
+    """Set up the Linux user unit once, after validating the account and folders."""
+    if (sys.platform != "linux" or not sys.stdin.isatty() or os.getenv("TERMUX_VERSION")
+            or not Path("/run/systemd/system").is_dir()
+            or not all(shutil.which(name) for name in ("systemctl", "loginctl", "flock"))):
+        return False
+    config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    unit = config / "systemd/user/bean-uploader.service"
+    if unit.exists() or unit.is_symlink():
+        return False
+    try:
+        with zipfile.ZipFile(APP) as archive:
+            service = archive.read(unit.name)
+        if not Path("/usr/bin/python3").exists():
+            service = service.replace(b"/usr/bin/python3", b"/usr/bin/env python3")
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        # Install disabled so the Settings ON command also works after a No.
+        with unit.open("xb") as output:
+            output.write(service)
+        subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
+        print("Automatic backup sends new and changed files in all selected folders to Telegram.")
+        print("It runs in the background after restart, even before login, and checks again 60 seconds after each scan.")
+        choice = input("Always back up automatically on this desktop? [y/N] ")
+        if choice.strip().lower() not in ("y", "yes"):
+            print("Automatic backup is OFF. You can enable it later from Gallery Settings.")
+            return False
+        subprocess.run(["loginctl", "enable-linger"], check=True)
+        # The service waits for this process to disconnect and release running.lock.
+        subprocess.run(["systemctl", "--user", "enable", "--now", "--no-block", unit.name], check=True)
+        print("Automatic backup is ON. You can close this terminal. Use --current-upload to watch transfers.")
+        return True
+    except (OSError, EOFError, subprocess.CalledProcessError) as error:
+        print(f"Could not finish automatic setup ({error}). Continuing this scan in the terminal.", file=sys.stderr)
+        return False
+
+
 async def run(site, current, args, marker):
     import backup
     backup.report_status = lambda rows, active=(): publish_status(marker, rows, active)
     backup.report_status(["Connecting to Telegram or waiting for input…"])
     watcher = asyncio.create_task(midnight(site, current))
     try:
-        await backup.upload(ROOT, args.folders, watcher.done, args.credentials)
+        def setup():
+            if args.once or not offer_automatic_backup():
+                return False
+            args.once = True  # Release the lock instead of starting an idle watcher.
+            return True
+
+        await backup.upload(ROOT, args.folders, watcher.done, args.credentials, setup)
         if watcher.done():
             return watcher.result()
     finally:

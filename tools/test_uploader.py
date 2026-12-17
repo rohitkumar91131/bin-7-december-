@@ -96,12 +96,40 @@ class ReleaseTests(unittest.TestCase):
             lock.assert_not_called()
             check.assert_not_called()
 
+    def test_linux_setup_is_opt_in_and_does_not_override_existing_service(self):
+        for choice, enabled in (("", False), ("n", False), ("yes", True)):
+            with self.subTest(choice=choice), tempfile.TemporaryDirectory() as tmp, (
+                patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp, "TERMUX_VERSION": ""})
+            ), patch.object(launcher, "APP", APP), patch.object(sys, "platform", "linux"), \
+                    patch.object(sys.stdin, "isatty", return_value=True), patch.object(Path, "is_dir", return_value=True), \
+                    patch.object(shutil, "which", return_value="/usr/bin/tool"), \
+                    patch("builtins.input", return_value=choice) as prompt, patch.object(launcher.subprocess, "run") as run:
+                self.assertEqual(launcher.offer_automatic_backup(), enabled)
+                unit = Path(tmp) / "systemd/user/bean-uploader.service"
+                self.assertIn("uploader.zip --once", unit.read_text())
+                self.assertIn("RestartSec=60s", unit.read_text())
+                calls = [item.args[0] for item in run.call_args_list]
+                expected = [["systemctl", "--user", "daemon-reload"]]
+                if enabled:
+                    expected.extend([["loginctl", "enable-linger"],
+                                     ["systemctl", "--user", "enable", "--now", "--no-block", unit.name]])
+                self.assertEqual(calls, expected)
+                unit.write_text("custom service")
+                self.assertFalse(launcher.offer_automatic_backup())
+                self.assertEqual(unit.read_text(), "custom service")
+                prompt.assert_called_once()
+
+    def test_no_automatic_setup_in_background(self):
+        with patch.object(sys.stdin, "isatty", return_value=False), patch("builtins.input") as prompt:
+            self.assertFalse(launcher.offer_automatic_backup())
+            prompt.assert_not_called()
+
     def test_artifacts(self):
         meta = json.loads((ROOT / "public/uploader-release.json").read_bytes())
         self.assertEqual(meta["sha256"], hashlib.sha256(APP.read_bytes()).hexdigest())
         with zipfile.ZipFile(APP) as archive:
             self.assertEqual(int(archive.read("VERSION")), meta["version"])
-            for name in ("backup.py", "previews.py", "__main__.py", "VERSION", "requirements.txt", "README.md"):
+            for name in ("backup.py", "previews.py", "__main__.py", "VERSION", "requirements.txt", "README.md", "bean-uploader.service"):
                 self.assertEqual(archive.read(name), (ROOT / "tools/uploader" / name).read_bytes())
             self.assertFalse(any(n.endswith((".session", ".sqlite3", ".env")) for n in archive.namelist()))
 

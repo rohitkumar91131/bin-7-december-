@@ -1,4 +1,4 @@
-import { platform, runCommand } from "./run-command.js";
+import { autoBackupOn, autoBackupOff, platform, runCommand } from "./run-command.js";
 const { version, sha256 } = __UPLOADER_RELEASE__;
 const $ = (selector) => document.querySelector(selector);
 const site = location.origin;
@@ -41,6 +41,13 @@ function render(os) {
   $("#requirements").textContent = requirements;
   $("#example").textContent = example;
   for (const id of ["#install", "#manual", "#commands", "#schedule", "#repairCommands"]) $(id).replaceChildren();
+  $("#automaticBackup").hidden = os !== "linux";
+  $("#automaticCommands").replaceChildren();
+  if (os === "linux") {
+    command("#automaticCommands", "Automatic backup ON", autoBackupOn);
+    command("#automaticCommands", "Automatic backup OFF", autoBackupOff);
+    command("#automaticCommands", "Watch current uploads", runCommand() + " --current-upload");
+  }
   $("#termuxRepair").hidden = os !== "android";
   if (os === "android") {
     command("#repairCommands", "Update Termux packages", "pkg update && pkg upgrade");

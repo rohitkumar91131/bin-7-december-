@@ -11,6 +11,31 @@ Run this command on every supported platform to check for updates and scan selec
 python3 -I "$HOME/.bean-uploader/uploader.zip"
 ```
 
+## Automatic desktop backup on Linux
+
+On Ubuntu and other systemd desktops, the first interactive setup in v17 asks
+whether to always back up selected folders after Telegram sign-in. Press Enter
+for manual mode or type y for background uploads. The service waits for any
+manual scan to finish, then checks again 60 seconds after each run.
+
+Turn automatic backup on after setup with
+
+```sh
+loginctl enable-linger && systemctl --user enable --now --no-block bean-uploader.service
+```
+
+This enables your user service manager at boot, including before login.
+Stop automatic backup and disable it on restart with
+
+```sh
+systemctl --user disable --now bean-uploader.service
+```
+
+OFF leaves manual transfers, other user services, login lingering and uploaded files intact.
+To change folders, turn automatic backup off, run with --folders and enable it again.
+
+## Watch uploads
+
 In Gallery Settings, use **Copy Current Upload Command** and paste it in a second terminal.
 
 ```sh

@@ -1,6 +1,6 @@
 import { bindUploads } from "./uploads.js";
 import { csvThumbnail, showCsv } from "./csv.js";
-import { bindSettingsHold, runCommand } from "./run-command.js";
+import { autoBackupOn, autoBackupOff, bindSettingsHold, platform, runCommand } from "./run-command.js";
 import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import * as pdfjsLib from "pdfjs-dist";
@@ -2449,6 +2449,15 @@ async function copyUploaderCommand(command, label) {
 }
 const copyRunCommand = () => copyUploaderCommand(runCommand(), "Run");
 $("#copyCurrentUploadCommand").addEventListener("click", () => copyUploaderCommand(runCommand() + " --current-upload", "Current upload"));
+if (platform() === "linux") {
+  for (const [id, command, label] of [
+    ["#copyAutoOn", autoBackupOn, "Auto backup ON"],
+    ["#copyAutoOff", autoBackupOff, "Auto backup OFF"],
+  ]) {
+    $(id).classList.remove("hidden");
+    $(id).addEventListener("click", () => copyUploaderCommand(command, label));
+  }
+}
 $("#copyRunCommand").addEventListener("click", copyRunCommand);
 bindSettingsHold($("#settingsToggle"), () => {
   setSettingsMenuOpen($("#settingsMenu").classList.contains("hidden"));

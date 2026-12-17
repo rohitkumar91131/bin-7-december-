@@ -755,7 +755,7 @@ async def sign_in(root, db, config, save, replace=False):
     raise SystemExit("Sign-in stopped. Check your API credentials and run again. Backup history is intact.")
 
 
-async def upload(root, reselect, updating, credentials=False):
+async def upload(root, reselect, updating, credentials=False, setup=None):
     with closing(sqlite3.connect(root / "progress.sqlite3", uri=True)) as db:
         db.executescript("""
             CREATE TABLE IF NOT EXISTS chunks(id TEXT PRIMARY KEY, message INTEGER NOT NULL);
@@ -791,6 +791,8 @@ async def upload(root, reselect, updating, credentials=False):
             media = await channel(client, "Bin", bin_id)
             manifests = await channel(client, "JSON", json_id)
             save(owner=owner, bin_id=utils.get_peer_id(media), json_id=utils.get_peer_id(manifests))
+            if setup and setup():
+                return
             # Observe all pending files together so the quiet period costs one wait per scan.
             report_status(["Scanning folders for pending files…"])
             print("Scanning folders for pending files…", flush=True)

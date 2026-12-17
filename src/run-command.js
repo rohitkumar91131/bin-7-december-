@@ -4,6 +4,9 @@ export function platform(ua = navigator.userAgent) {
   return /Mac/i.test(ua) ? "mac" : "linux";
 }
 
+export const autoBackupOn = "loginctl enable-linger && systemctl --user enable --now --no-block bean-uploader.service";
+export const autoBackupOff = "systemctl --user disable --now bean-uploader.service";
+
 export function runCommand() {
   return 'python3 -I "$HOME/.bean-uploader/uploader.zip"';
 }
