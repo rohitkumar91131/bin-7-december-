@@ -2454,11 +2454,18 @@ async function openOriginal(file, view = null) {
     $("#modalWaiting").classList.add("hidden");
     const details = `${file.path} · ${formatSize(blob.size)}`;
     $("#modalStatus").textContent = `${details} · cached for 7 days`;
-    function showAspectRatio(width, height) {
+    function showMediaDimensions(width, height) {
       if (request !== viewerRequest || !width || !height) return;
       let a = width, b = height;
       while (b) [a, b] = [b, a % b];
-      $("#modalStatus").textContent = `${details} · Aspect ratio ${width / a}:${height / a} · cached for 7 days`;
+      const longSide = Math.max(width, height);
+      const shortSide = Math.min(width, height);
+      let ratio = `${width / a}:${height / a}`;
+      if (longSide / a > 21) {
+        const scale = Number((longSide / shortSide).toFixed(2));
+        ratio = width > height ? `≈ ${scale}:1` : `≈ 1:${scale}`;
+      }
+      $("#modalStatus").textContent = `${details} · Aspect ratio ${ratio} · Dimensions ${width} × ${height} px · cached for 7 days`;
       restoreModalScroll();
     }
     const link = $("#downloadOriginal"); link.href = url; link.download = file.display_name; link.classList.remove("hidden");
@@ -2475,7 +2482,7 @@ async function openOriginal(file, view = null) {
     }
     else if (file.extension === "csv") showCsv($("#fullCsv"), blob);
     else if (file.extension === "svg") {
-      const raster = await thumbnail(blob, file.display_name, "svg", showAspectRatio);
+      const raster = await thumbnail(blob, file.display_name, "svg", showMediaDimensions);
       if (request !== viewerRequest) return;
       if (raster) {
         const bitmap = await createImageBitmap(raster);
@@ -2492,7 +2499,7 @@ async function openOriginal(file, view = null) {
     }
     else if (blob.type.startsWith("image/")) {
       const image = $("#fullImage");
-      image.onload = () => showAspectRatio(image.naturalWidth, image.naturalHeight);
+      image.onload = () => showMediaDimensions(image.naturalWidth, image.naturalHeight);
       image.onerror = () => {
         if (request !== viewerRequest) return;
         image.classList.add("hidden");
@@ -2502,7 +2509,7 @@ async function openOriginal(file, view = null) {
       image.classList.remove("hidden");
     }
     else if (blob.type.startsWith("video/")) {
-      video.onloadedmetadata = () => showAspectRatio(video.videoWidth, video.videoHeight);
+      video.onloadedmetadata = () => showMediaDimensions(video.videoWidth, video.videoHeight);
       video.onerror = () => { if (request === viewerRequest) showSummary(file); };
       video.src = url; video.classList.remove("hidden"); video.load(); }
     else if (file.extension === "pdf" || blob.type === "application/pdf") {
