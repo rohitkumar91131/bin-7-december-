@@ -112,7 +112,7 @@ async function videoFrame(blob) {
   }
 }
 
-export async function thumbnail(blob, name, ext) {
+export async function thumbnail(blob, name, ext, onSvgDimensions) {
   if (ext === "csv") return csvThumbnail(blob);
   if (ext === "svg") {
     const url = URL.createObjectURL(blob.slice(0, blob.size, "image/svg+xml"));
@@ -120,6 +120,7 @@ export async function thumbnail(blob, name, ext) {
       const image = new Image();
       image.src = url;
       await image.decode();
+      onSvgDimensions?.(image.naturalWidth, image.naturalHeight);
       return await drawFrame(image, image.naturalWidth, image.naturalHeight);
     } finally { URL.revokeObjectURL(url); }
   }

@@ -2388,7 +2388,14 @@ async function openOriginal(file) {
     if (request !== viewerRequest) return;
     const url = setModalUrl(blob);
     $("#modalWaiting").classList.add("hidden");
-    $("#modalStatus").textContent = `${file.path} · ${formatSize(blob.size)} · cached for 7 days`;
+    const details = `${file.path} · ${formatSize(blob.size)}`;
+    $("#modalStatus").textContent = `${details} · cached for 7 days`;
+    function showAspectRatio(width, height) {
+      if (request !== viewerRequest || !width || !height) return;
+      let a = width, b = height;
+      while (b) [a, b] = [b, a % b];
+      $("#modalStatus").textContent = `${details} · Aspect ratio ${width / a}:${height / a} · cached for 7 days`;
+    }
     const link = $("#downloadOriginal"); link.href = url; link.download = file.display_name; link.classList.remove("hidden");
     const destination = uploadDestination();
     const folderId = state.folderAssignments[file.file_id] || null;
@@ -2403,7 +2410,7 @@ async function openOriginal(file) {
     }
     else if (file.extension === "csv") showCsv($("#fullCsv"), blob);
     else if (file.extension === "svg") {
-      const raster = await thumbnail(blob, file.display_name, "svg");
+      const raster = await thumbnail(blob, file.display_name, "svg", showAspectRatio);
       if (request !== viewerRequest) return;
       if (raster) {
         const bitmap = await createImageBitmap(raster);
@@ -2420,6 +2427,7 @@ async function openOriginal(file) {
     }
     else if (blob.type.startsWith("image/")) {
       const image = $("#fullImage");
+      image.onload = () => showAspectRatio(image.naturalWidth, image.naturalHeight);
       image.onerror = () => {
         if (request !== viewerRequest) return;
         image.classList.add("hidden");
@@ -2429,6 +2437,7 @@ async function openOriginal(file) {
       image.classList.remove("hidden");
     }
     else if (blob.type.startsWith("video/")) {
+      video.onloadedmetadata = () => showAspectRatio(video.videoWidth, video.videoHeight);
       video.onerror = () => { if (request === viewerRequest) showSummary(file); };
       video.src = url; video.classList.remove("hidden"); video.load(); }
     else if (file.extension === "pdf" || blob.type === "application/pdf") {
