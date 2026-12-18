@@ -964,21 +964,77 @@ const uploads = bindUploads({
   },
 });
 
+const RELOAD_VIEW_KEY = "bean-gallery-reload-view";
+history.scrollRestoration = "manual";
+window.addEventListener("pagehide", () => {
+  if (!uploadAccount) return;
+  const card = [...document.querySelectorAll("#grid [data-card-file-id]")].find(item => {
+    const rect = item.getBoundingClientRect();
+    return rect.bottom > 0 && rect.top < window.innerHeight;
+  });
+  try {
+    sessionStorage.setItem(RELOAD_VIEW_KEY, JSON.stringify({
+      account: uploadAccount, tab: state.activeTab, folder: state.currentFolderId,
+      query: $("#query").value, scrollY: window.scrollY,
+      anchor: card?.dataset.cardFileId, top: card?.getBoundingClientRect().top,
+      fileId: $("#modal").dataset.fileId, modalTop: $("#modal .modalbox").scrollTop,
+      pdfTop: $("#fullPdf").scrollTop,
+    }));
+  } catch (error) { console.warn("Could not save gallery position", error); }
+});
+
+function readReloadView(account) {
+  if (performance.getEntriesByType("navigation")[0]?.type !== "reload") return;
+  try {
+    const view = JSON.parse(sessionStorage.getItem(RELOAD_VIEW_KEY));
+    if (view?.account === account && ["gallery", "likes", "hidden", "recycleBin"].includes(view.tab)) return view;
+  } catch (error) { console.warn("Could not read gallery position", error); }
+}
+
+async function restoreGalleryView(view) {
+  if (view.tab === "recycleBin") await loadRecycleBin();
+  if (state.activeTab !== view.tab || state.currentFolderId !== view.folder || $("#query").value !== view.query) return;
+  // Recalculate virtual spacers using the actual card height before scrolling.
+  render(false, true);
+  const first = $("#grid .card");
+  const index = view.anchor ? cachedMatches.findIndex(file => file.file_id === view.anchor) : -1;
+  let y = view.scrollY;
+  if (first && index >= 0 && y > 0) {
+    const grid = getComputedStyle($("#grid"));
+    const columns = grid.gridTemplateColumns.split(" ").length;
+    const rect = first.getBoundingClientRect();
+    const rowHeight = rect.height + (parseFloat(grid.rowGap) || 0);
+    const firstRowTop = rect.top - first.previousElementSibling.getBoundingClientRect().height;
+    y = window.scrollY + firstRowTop + Math.floor(index / columns) * rowHeight - view.top;
+  }
+  window.scrollTo(0, y);
+  render(false, true, true);
+  const file = view.fileId && cachedMatches.find(item => item.file_id === view.fileId);
+  if (file) await openOriginal(file, view);
+}
+
 async function activateTelegram(user) {
   $("#login").classList.add("hidden");
   $("#toolbar").classList.remove("hidden");
   $("#accountActions").classList.remove("hidden");
   await pruneExpiredCaches();
   $("#apiHash").value = ""; $("#phone").value = "";
+  const view = readReloadView(String(user.id));
+  if (view) {
+    state.activeTab = view.tab;
+    setCurrentFolder(view.folder);
+    $("#query").value = view.query;
+  }
   await syncLikes();
   const historyComplete = Boolean(await getMeta("historyComplete"));
   state.historyComplete = historyComplete;
   if (!historyComplete) $("#storageSummaryText").textContent = "Storage · parsing JSON…";
   await loadLocalFiles();
+  uploadAccount = String(user.id);
+  if (view) restoreGalleryView(view).catch(error => console.warn("Could not restore gallery view", error));
   try { await syncFoldersChannel(); }
   catch (error) { console.warn("Folder-channel sync failed; keeping the Telegram session active", error); }
   await loadLocalFiles();
-  uploadAccount = String(user.id);
   uploads.resume();
   say(`Connected as ${user.firstName || user.username || "Telegram user"}. New JSON check runs every 5 minutes.`);
   await pollNewJson();
@@ -2346,6 +2402,7 @@ function showTelegramLink(file) {
 }
 
 function resetViewers() {
+  delete $("#modal").dataset.fileId;
   $("#saveLargeFile").classList.add("hidden");
   $("#saveLargeFile").onclick = null;
   $("#telegramActions").classList.add("hidden");
@@ -2360,8 +2417,14 @@ function resetViewers() {
   return ++viewerRequest;
 }
 
-async function openOriginal(file) {
+async function openOriginal(file, view = null) {
   const request = resetViewers();
+  $("#modal").dataset.fileId = file.file_id;
+  function restoreModalScroll() {
+    if (!view || request !== viewerRequest) return;
+    $("#modal .modalbox").scrollTop = view.modalTop;
+    $("#fullPdf").scrollTop = view.pdfTop;
+  }
   resetPdfViewer();
   const video = $("#fullVideo");
   video.pause();
@@ -2381,6 +2444,7 @@ async function openOriginal(file) {
       save.onclick = () => downloadFullHd(file, save, request);
       save.classList.remove("hidden");
       showSummary(file);
+      restoreModalScroll();
       return;
     }
     let blob = await fetchOriginal(file);
@@ -2395,6 +2459,7 @@ async function openOriginal(file) {
       let a = width, b = height;
       while (b) [a, b] = [b, a % b];
       $("#modalStatus").textContent = `${details} · Aspect ratio ${width / a}:${height / a} · cached for 7 days`;
+      restoreModalScroll();
     }
     const link = $("#downloadOriginal"); link.href = url; link.download = file.display_name; link.classList.remove("hidden");
     const destination = uploadDestination();
@@ -2466,6 +2531,7 @@ async function openOriginal(file) {
         $("#fullDocument").classList.remove("hidden");
       } else showSummary(file);
     }
+    restoreModalScroll();
   } catch (error) {
     if (request !== viewerRequest) return;
     $("#modalWaiting").classList.add("hidden");
@@ -2788,6 +2854,7 @@ $("#clear").addEventListener("click", async () => {
 });
 $("#logout").addEventListener("click", async () => {
   uploadAccount = null;
+  try { sessionStorage.removeItem(RELOAD_VIEW_KEY); } catch {}
   uploads.hide();
   if (state.liveTimer) clearInterval(state.liveTimer);
   if (state.likesTimer) clearInterval(state.likesTimer);
