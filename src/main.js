@@ -501,7 +501,7 @@ async function persistFolderState() {
   await setMeta("folderState", next);
   if (state.client && state.foldersPeer) {
     const file = new File([JSON.stringify(next, null, 2)], "folders.json", { type: "application/json" });
-    const message = await state.client.sendFile(state.foldersPeer, { file, caption: `Bean Gallery folders revision ${next.revision}` });
+    const message = await state.client.sendFile(state.foldersPeer, { file, caption: `Mr. bean folders revision ${next.revision}` });
     if (!message?.id) throw new Error("Telegram did not confirm the folder update.");
     await setMeta("folderState", { ...next, telegram_message_id: Number(message.id) });
   }
@@ -567,13 +567,13 @@ async function relocateFileManifests(file, destinationPeer) {
         const movedAssets = (manifest.assets || []).filter(matches);
         if (!movedParts.length && !movedAssets.length) continue;
         const moving = { ...manifest, parts: movedParts, assets: movedAssets, gallery_operations: [] };
-        await postManifestToPeer(destinationPeer, moving, "Bean Gallery moved file manifest");
+        await postManifestToPeer(destinationPeer, moving, "Mr. bean moved file manifest");
         movedEntries += movedParts.length + movedAssets.length;
         const remainderParts = (manifest.parts || []).filter((row) => !matches(row));
         const remainderAssets = (manifest.assets || []).filter((row) => !matches(row));
         const remainder = { ...manifest, parts: remainderParts, assets: remainderAssets };
         if (remainderParts.length || remainderAssets.length || (manifest.gallery_operations || []).length) {
-          await postManifestToPeer(sourcePeer, remainder, "Bean Gallery remaining file records");
+          await postManifestToPeer(sourcePeer, remainder, "Mr. bean remaining file records");
         }
         deletePlans.push({ peer: sourcePeer, id: Number(message.id) });
       }
@@ -605,7 +605,7 @@ async function ensureRootChannel(root) {
   const savedId = state.rootChannelIds[root.id];
   let dialog = savedId ? dialogs.find((item) => matchingDialog(item, savedId)) : null;
   let peer = dialog?.entity || null;
-  if (!peer) peer = await state.client.createChannel({ title: root.name, about: "Bean Gallery folder " + root.id, megagroup: false });
+  if (!peer) peer = await state.client.createChannel({ title: root.name, about: "Mr. bean folder " + root.id, megagroup: false });
   const id = String(dialog?.id ?? dialog?.entity?.id ?? peer?.id ?? peer?.channelId ?? "");
   if (!id || id === "undefined") throw new Error("Could not identify the Telegram channel for “" + root.name + "”.");
   state.rootChannelIds[root.id] = id;
@@ -619,7 +619,7 @@ async function ensureDeleteChannel() {
   let dialog = savedId ? dialogs.find((item) => matchingDialog(item, savedId)) : null;
   if (!dialog) dialog = dialogs.find((item) => String(item.title || item.entity?.title || "").trim().toLowerCase() === "delete");
   let peer = dialog?.entity || null;
-  if (!peer) peer = await state.client.createChannel({ title: "Delete", about: "Bean Gallery deleted JSON manifests; original media is kept", megagroup: false });
+  if (!peer) peer = await state.client.createChannel({ title: "Delete", about: "Mr. bean deleted JSON manifests; original media is kept", megagroup: false });
   const id = String(dialog?.id ?? dialog?.entity?.id ?? peer?.id ?? peer?.channelId ?? "");
   if (!id || id === "undefined") throw new Error("Could not identify the Telegram Delete channel.");
   state.deletePeer = peer;
@@ -817,7 +817,7 @@ async function findPeers(client) {
   let foldersDialog = foldersChannelId ? dialogs.find((dialog) => matchingDialog(dialog, foldersChannelId)) : null;
   if (!foldersDialog) foldersDialog = dialogs.find((dialog) => String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === "folders");
   let foldersPeer = foldersDialog?.entity || null;
-  if (!foldersPeer) foldersPeer = await client.createChannel({ title: "Folders", about: "Bean Gallery folder tree and file locations", megagroup: false });
+  if (!foldersPeer) foldersPeer = await client.createChannel({ title: "Folders", about: "Mr. bean folder tree and file locations", megagroup: false });
   const foldersPeerId = String(foldersDialog?.id ?? foldersDialog?.entity?.id ?? foldersPeer?.id ?? foldersPeer?.channelId ?? "");
   if (foldersPeerId && foldersPeerId !== "undefined") await setMeta("foldersChatId", foldersPeerId);
   const likesId = await getMeta("likesChatId");
@@ -830,7 +830,7 @@ async function findPeers(client) {
   if (likesDialog) {
     likesPeer = likesDialog.entity;
   } else {
-    const channel = await client.createChannel({ title: LIKES_CHANNEL_TITLE, about: "Bean Gallery likes sync", megagroup: false });
+    const channel = await client.createChannel({ title: LIKES_CHANNEL_TITLE, about: "Mr. bean likes sync", megagroup: false });
     likesPeer = channel;
   }
   const likesPeerId = String(likesDialog?.id ?? likesDialog?.entity?.id ?? likesPeer?.id ?? likesPeer?.channelId);
@@ -839,7 +839,7 @@ async function findPeers(client) {
   let hiddenDialog = hiddenId ? dialogs.find((dialog) => matchingDialog(dialog, hiddenId)) : null;
   if (!hiddenDialog) hiddenDialog = dialogs.find((dialog) => String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === "hidden");
   let hiddenPeer = hiddenDialog?.entity || null;
-  if (!hiddenPeer) hiddenPeer = await client.createChannel({ title: "Hidden", about: "Private hidden JSON records for Bean Gallery; original media stays in Bin", megagroup: false });
+  if (!hiddenPeer) hiddenPeer = await client.createChannel({ title: "Hidden", about: "Private hidden JSON records for Mr. bean; original media stays in Bin", megagroup: false });
   const hiddenPeerId = String(hiddenDialog?.id ?? hiddenDialog?.entity?.id ?? hiddenDialog?.entity?.channelId ?? "");
   const resolvedHiddenPeerId = hiddenPeerId || String(hiddenPeer?.id ?? hiddenPeer?.channelId ?? hiddenPeer?.chatId ?? "");
   if (resolvedHiddenPeerId && resolvedHiddenPeerId !== "undefined") await setMeta("hiddenChatId", resolvedHiddenPeerId);
@@ -952,7 +952,7 @@ const uploads = bindUploads({
     checkUpload(job);
     if (!job.message) {
       const file = new File([JSON.stringify(manifest)], "media-manifest.json", { type: "application/json" });
-      const message = await state.client.sendFile(peer, { file, caption: "Bean Gallery browser upload" });
+      const message = await state.client.sendFile(peer, { file, caption: "Mr. bean browser upload" });
       if (!message?.id) throw new Error("Telegram did not confirm the manifest.");
       job.message = { id: Number(message.id), date: manifestTimestamp(message), chat: peerId(peer) };
       await checkpoint(job);
@@ -1225,7 +1225,7 @@ async function syncLikes() {
     pending = await getMeta("pendingLikeEvents") || [];
     for (const event of [...pending]) {
       const jsonFile = new File([JSON.stringify({ schema: "bean-gallery-like-v1", event }, null, 2)], `like-${event.file_id.slice(0, 12)}-${event.updated_at}.json`, { type: "application/json" });
-      await state.client.sendFile(state.likesPeer, { file: jsonFile, caption: "Bean Gallery like update" });
+      await state.client.sendFile(state.likesPeer, { file: jsonFile, caption: "Mr. bean like update" });
       pending = await getMeta("pendingLikeEvents") || [];
       pending = pending.filter((item) => item.file_id !== event.file_id || item.updated_at !== event.updated_at);
       await setMeta("pendingLikeEvents", pending);
@@ -1315,7 +1315,7 @@ function downloadJsonFiles(files) {
 }
 async function postGalleryManifest(manifest, actionLabel, onPosted = () => {}) {
   const jsonFile = new File([JSON.stringify(manifest)], `bean-gallery-${Date.now()}.json`, { type: "application/json" });
-  const message = await state.client.sendFile(state.jsonPeer, { file: jsonFile, caption: `Bean Gallery ${actionLabel}: ${manifest.parts[0]?.path || "file update"}` });
+  const message = await state.client.sendFile(state.jsonPeer, { file: jsonFile, caption: `Mr. bean ${actionLabel}: ${manifest.parts[0]?.path || "file update"}` });
   onPosted(message);
   await saveManifest(manifest, message);
   await dbRequest("processed", "readwrite", "put", { message_id: Number(message.id), parser_version: PARSER_VERSION, synced_at: Date.now() });
@@ -1323,7 +1323,7 @@ async function postGalleryManifest(manifest, actionLabel, onPosted = () => {}) {
 }
 async function ensureHiddenPeer() {
   if (state.hiddenPeer) return state.hiddenPeer;
-  const channel = await state.client.createChannel({ title: "Hidden", about: "Private hidden media for Bean Gallery", megagroup: false });
+  const channel = await state.client.createChannel({ title: "Hidden", about: "Private hidden media for Mr. bean", megagroup: false });
   state.hiddenPeer = channel;
   await setMeta("hiddenChatId", String(channel.id));
   return channel;
@@ -2733,7 +2733,7 @@ window.addEventListener("beforeinstallprompt", (event) => {
 window.addEventListener("appinstalled", () => {
   deferredInstallPrompt = null;
   $("#installApp").classList.add("hidden");
-  say("Bean Gallery installed. You can enable background sync now.");
+  say("Mr. bean installed. You can enable background sync now.");
 });
 $("#installApp").addEventListener("click", async () => {
   closeSettingsMenu();
@@ -2760,7 +2760,7 @@ $("#backgroundSync").addEventListener("click", async () => {
     }
     await refreshPwaControls();
   } catch (error) {
-    say(`Could not enable background sync. Install Bean Gallery as an app first, then retry: ${error.message}`);
+    say(`Could not enable background sync. Install Mr. bean as an app first, then retry: ${error.message}`);
   }
 });
 $("#changesList").addEventListener("click", async (event) => {

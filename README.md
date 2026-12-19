@@ -1,4 +1,4 @@
-# Bean Gallery (browser-only)
+# Mr. bean (browser-only)
 
 The deployed app is a static Vite site. It connects from the user's browser to Telegram with MTProto, reads the two backup chats, parses `ubuntu-linked-backup-v1` JSON manifests, and fetches thumbnail/original messages from the Bin chat.
 
@@ -10,7 +10,7 @@ The deployed app is a static Vite site. It connects from the user's browser to T
 - The signed-in Telegram account must be able to access the Bin and JSON backup chats. The app finds chats named **Bin** and **JSON**, and lets you choose them from Settings if needed. The selected chat IDs are saved in IndexedDB on that browser; existing installs automatically migrate the previous IDs without asking you to choose again.
 - The app creates or reuses a private **Folders** channel for the complete folder tree and sync metadata. Each top-level folder gets its own private Telegram channel, named after the folder; nested folders share that top-level folder channel. Channel IDs and optional custom folder icons are stored in the folder manifest so another device can find and scan the same channels and show the same icons.
 - Click **Sync latest + history** to check recent manifests and import older ones. If the history scan is interrupted, it resumes after the next automatic Telegram reconnect. New JSON posts are checked every 5 minutes while the gallery stays open; the optional PWA sync can also run while it is closed.
-- The site can be installed as a PWA. In a supported browser, install Bean Gallery, connect Telegram, then choose **Enable 2–3h sync**. Periodic Background Sync is best effort: the browser and operating system choose when to run it, and they may delay or skip a run. It reuses the Telegram session and IndexedDB data already stored for this site; logging out or clearing the local index disables it.
+- The site can be installed as a PWA. In a supported browser, install Mr. bean, connect Telegram, then choose **Enable 2–3h sync**. Periodic Background Sync is best effort: the browser and operating system choose when to run it, and they may delay or skip a run. It reuses the Telegram session and IndexedDB data already stored for this site; logging out or clearing the local index disables it.
 - The card grid loads more files as you scroll. Dates appear on the cards; there is no date-range filter. Tapping a thumbnail opens the original, and **Full HD download** downloads it.
 - Search file names and folder paths. Add `photo`, `video`, `pdf`, or `html` to filter by type; the last search is saved in this browser and restored when the app is reopened.
 - Search `csv` or `.csv` for CSV files. Open a card for a paginated UTF-8 table with the first row as headers. V13 saves table thumbnails for new CSVs. For older CSVs the gallery may download the first part to build a browser-cached thumbnail.

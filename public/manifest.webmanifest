@@ -1,6 +1,6 @@
 {
-  "name": "Bean Gallery",
-  "short_name": "Bean Gallery",
+  "name": "Mr. bean",
+  "short_name": "Mr. bean",
   "description": "Private Telegram backup gallery",
   "start_url": "/",
   "scope": "/",
