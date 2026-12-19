@@ -28,7 +28,8 @@ python3 -I "$HOME/.bean-uploader/uploader.zip" --redo-thumbnails
 ```
 
 An idle uploader runs this once. If the uploader is busy, the next launch
-handles the queued request. The check can take time on large backups.
+handles the queued request after normal uploads. From V22, automatic runs check
+up to 50 files per run and save progress after each check across restarts. The check can take time on large backups.
 It uses this installation's completed records, selected folders and original
 JSON channel. It skips missing or changed local files, moved or deleted
 manifests and existing thumbnails. For eligible files it verifies part hashes,

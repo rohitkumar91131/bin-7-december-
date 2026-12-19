@@ -170,7 +170,8 @@ class ReleaseTests(unittest.TestCase):
                                     "bean-uploader.service"], check=True)
 
     def test_once_never_enables_automatic_backup(self):
-        async def upload(root, folders, updating, credentials, setup, redo=False):
+        async def upload(root, folders, updating, credentials, setup, redo=False, repair_batch=None):
+            self.assertEqual(repair_batch, 50)
             self.assertFalse(setup(first_setup=False))
 
         args = SimpleNamespace(once=True, folders=False, credentials=False)
@@ -685,6 +686,27 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self, "send_file", grow), self.assertRaisesRegex(OSError, "Download"):
             await self.upload()
         self.assertEqual(self.sent, [("Bin", b"1234")])
+
+    async def test_thumbnail_batch_resumes_by_file_and_clears_after_completion(self):
+        folder = self.path.parent
+        other = folder / "other.bin"
+        other.write_bytes(b"other")
+        entries = [(p, backup.snapshot(p)) for p in (self.path, other)]
+        for path, info in entries:
+            key = backup.file_key(path, info[2], str(info[3]))
+            self.db.execute("INSERT INTO finished VALUES (?,1)", (key,))
+
+        async def run():
+            return await backup.repair_thumbnails(self, self.db, "Bin", "JSON", [str(folder)],
+                                                  folder / "config", set(), lambda: False, batch_size=1)
+
+        with patch.object(backup, "repair_thumbnail", AsyncMock(return_value=False)) as check, \
+                patch.object(backup, "scan_entries", side_effect=[entries, entries[::-1], entries]):
+            self.assertFalse(await run())
+            self.assertTrue(await run())
+            self.assertEqual([call.args[4] for call in check.await_args_list], [self.path, other])
+            self.assertFalse(await run())
+            self.assertEqual(check.await_count, 3)
 
     async def test_repair_skips_existing_and_never_resends_original(self):
         self.path = self.path.with_suffix(".ts")

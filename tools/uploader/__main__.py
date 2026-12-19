@@ -286,7 +286,8 @@ async def run(site, current, args, marker):
             args.once = True  # Release the lock instead of starting an idle watcher.
             return True
 
-        await backup.upload(ROOT, args.folders, watcher.done, args.credentials, setup, redo=getattr(args, 'redo_thumbnails', False))
+        await backup.upload(ROOT, args.folders, watcher.done, args.credentials, setup,
+                            redo=getattr(args, 'redo_thumbnails', False), repair_batch=50 if args.once else None)
         if watcher.done():
             return watcher.result()
     finally:

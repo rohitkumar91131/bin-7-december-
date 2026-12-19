@@ -656,16 +656,24 @@ async def repair_thumbnail(client, db, media, manifests, path, initial, updating
     return True
 
 
-async def repair_thumbnails(client, db, media, manifests, folders, root, denied, updating):
+async def repair_thumbnails(client, db, media, manifests, folders, root, denied, updating, *, batch_size=None):
     db.execute("CREATE TABLE IF NOT EXISTS thumbnail_repairs(id TEXT PRIMARY KEY, asset INTEGER, notice INTEGER)")
+    # Directory order can change across restarts. Track file versions, not scan offsets.
+    db.execute("CREATE TABLE IF NOT EXISTS thumbnail_checks(id TEXT PRIMARY KEY)")
+    resumed = db.execute("SELECT COUNT(*) FROM thumbnail_checks").fetchone()[0]
     checked = repaired = failed = 0
     for path, initial in scan_entries(folders, root, denied, {}, threading.Event()):
         if updating():
             return
-        if not finished(db, file_key(path, initial[2], str(initial[3]))):
+        key = file_key(path, initial[2], str(initial[3]))
+        if not finished(db, key) or db.execute("SELECT 1 FROM thumbnail_checks WHERE id=?", (key,)).fetchone():
             continue
+        if batch_size and checked >= batch_size:
+            report_status([f"Backup scan finished · {resumed + checked} thumbnail checks saved",
+                           "Repair will continue after the next backup scan."])
+            return False
         checked += 1
-        report_status([f"Checking thumbnails · {checked} checked · {repaired} repaired", path.name])
+        report_status([f"Checking thumbnails · {resumed + checked - 1} checked · {repaired} repaired this run", path.name])
         try:
             if await repair_thumbnail(client, db, media, manifests, path, initial, updating):
                 repaired += 1
@@ -673,7 +681,14 @@ async def repair_thumbnails(client, db, media, manifests, folders, root, denied,
         except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError, errors.RPCError) as error:
             failed += 1
             print(f"Skipped {path.name}: {error}", flush=True)
-    print(f"Checked {checked} backups · repaired {repaired} thumbnails · {failed} errors", flush=True)
+        if updating():
+            return False
+        with db:
+            db.execute("INSERT INTO thumbnail_checks VALUES (?)", (key,))
+    with db:
+        db.execute("DELETE FROM thumbnail_checks")
+    print(f"Checked {resumed + checked} backups · repaired {repaired} thumbnails this run · {failed} errors", flush=True)
+    return True
 
 
 async def upload_file(client, db, media, manifests, path, updating, initial=None, history=None, progress=None):
@@ -859,7 +874,7 @@ async def sign_in(root, db, config, save, replace=False):
     raise SystemExit("Sign-in stopped. Check your API credentials and run again. Backup history is intact.")
 
 
-async def upload(root, reselect, updating, credentials=False, setup=None, redo=False):
+async def upload(root, reselect, updating, credentials=False, setup=None, redo=False, repair_batch=None):
     with closing(sqlite3.connect(root / "progress.sqlite3", uri=True)) as db:
         db.executescript("""
             CREATE TABLE IF NOT EXISTS chunks(id TEXT PRIMARY KEY, message INTEGER NOT NULL);
@@ -899,13 +914,16 @@ async def upload(root, reselect, updating, credentials=False, setup=None, redo=F
             manifests = await channel(client, "JSON", json_id)
             save(owner=owner, bin_id=utils.get_peer_id(media), json_id=utils.get_peer_id(manifests))
             request = root / "redo-thumbnails"
-            if redo or request.exists():
-                await repair_thumbnails(client, db, media, manifests, config["folders"], root,
-                                        set(config.get("denied_paths", [])), updating)
-                if not updating():
+            async def repair(batch_size=None):
+                complete = await repair_thumbnails(client, db, media, manifests, config["folders"], root,
+                                                   set(config.get("denied_paths", [])), updating,
+                                                   batch_size=batch_size)
+                if complete:
                     request.unlink(missing_ok=True)
-                if redo or updating():
-                    return
+
+            if redo:
+                await repair()
+                return
             if setup and setup(first_setup=first_setup):
                 return
             # Observe all pending files together so the quiet period costs one wait per scan.
@@ -929,5 +947,7 @@ async def upload(root, reselect, updating, credentials=False, setup=None, redo=F
                     print(f"Download stability check: {remaining}s left", flush=True)
                     await asyncio.sleep(min(5, remaining))
             await upload_queues(client, db, media, manifests, pending, updating, history)
+            if request.exists() and not updating():
+                await repair(repair_batch)
         finally:
             await client.disconnect()
