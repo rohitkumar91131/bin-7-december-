@@ -30,7 +30,7 @@ const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const CURRENT_FOLDER_STORAGE_KEY = "bean-gallery-current-folder";
 const PREVIEWS_VISIBLE_STORAGE_KEY = "bean-gallery-previews-visible";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
-const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "recycle-bin-icon.png", "show-preview-icon.png", "hide-preview-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "download-uploader-icon.png", "download-uploader-icon.svg", "copy-run-command-icon.png", "upload-status-icon.png", "sort-new-files-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
+const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "recycle-bin-icon.png", "show-preview-icon.png", "hide-preview-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "download-uploader-icon.png", "download-uploader-icon.svg", "copy-run-command-icon.png", "upload-status-icon.png", "sort-new-files-icon.png", "resume-gallery-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
 const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], newlyImportedFiles: [], selectedNewItemIds: new Set(), sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
 try { state.currentFolderId = localStorage.getItem(CURRENT_FOLDER_STORAGE_KEY) || null; } catch {}
@@ -965,28 +965,63 @@ const uploads = bindUploads({
 });
 
 const RELOAD_VIEW_KEY = "bean-gallery-reload-view";
+const RESUME_KEY = "bean-gallery-resume-enabled";
+const LAST_VIEW_KEY = "bean-gallery-last-view";
+const resumeGallery = $("#resumeGallery");
+
+function resumeEnabled() {
+  try { return localStorage.getItem(RESUME_KEY) === "true"; }
+  catch { return false; }
+}
+function renderResumePreference() {
+  const enabled = resumeEnabled();
+  resumeGallery.setAttribute("aria-checked", String(enabled));
+  $("#resumeGalleryStatus").textContent = enabled ? "On" : "Off";
+}
+renderResumePreference();
+resumeGallery.addEventListener("click", () => {
+  const enabled = !resumeEnabled();
+  try {
+    localStorage.setItem(RESUME_KEY, String(enabled));
+    if (!enabled) localStorage.removeItem(LAST_VIEW_KEY);
+  } catch { showActionToast("Could not save the resume setting.", "error"); }
+  renderResumePreference();
+});
+window.addEventListener("storage", event => {
+  if (event.key === RESUME_KEY || event.key === null) renderResumePreference();
+});
+
 history.scrollRestoration = "manual";
-window.addEventListener("pagehide", () => {
+function saveGalleryView() {
   if (!uploadAccount) return;
   const card = [...document.querySelectorAll("#grid [data-card-file-id]")].find(item => {
     const rect = item.getBoundingClientRect();
     return rect.bottom > 0 && rect.top < window.innerHeight;
   });
   try {
-    sessionStorage.setItem(RELOAD_VIEW_KEY, JSON.stringify({
+    const snapshot = JSON.stringify({
       account: uploadAccount, tab: state.activeTab, folder: state.currentFolderId,
       query: $("#query").value, scrollY: window.scrollY,
       anchor: card?.dataset.cardFileId, top: card?.getBoundingClientRect().top,
       fileId: $("#modal").dataset.fileId, modalTop: $("#modal .modalbox").scrollTop,
       pdfTop: $("#fullPdf").scrollTop,
-    }));
+    });
+    sessionStorage.setItem(RELOAD_VIEW_KEY, snapshot);
+    if (resumeEnabled()) localStorage.setItem(LAST_VIEW_KEY, snapshot);
   } catch (error) { console.warn("Could not save gallery position", error); }
+}
+window.addEventListener("pagehide", saveGalleryView);
+document.addEventListener("visibilitychange", () => {
+  // Mobile browsers may terminate a backgrounded app without firing pagehide.
+  if (document.hidden && resumeEnabled()) saveGalleryView();
 });
 
-function readReloadView(account) {
-  if (performance.getEntriesByType("navigation")[0]?.type !== "reload") return;
+function readGalleryView(account) {
+  const reload = performance.getEntriesByType("navigation")[0]?.type === "reload";
   try {
-    const view = JSON.parse(sessionStorage.getItem(RELOAD_VIEW_KEY));
+    const snapshot = reload ? sessionStorage.getItem(RELOAD_VIEW_KEY)
+      : resumeEnabled() ? localStorage.getItem(LAST_VIEW_KEY) : null;
+    const view = JSON.parse(snapshot);
     if (view?.account === account && ["gallery", "likes", "hidden", "recycleBin"].includes(view.tab)) return view;
   } catch (error) { console.warn("Could not read gallery position", error); }
 }
@@ -1019,7 +1054,7 @@ async function activateTelegram(user) {
   $("#accountActions").classList.remove("hidden");
   await pruneExpiredCaches();
   $("#apiHash").value = ""; $("#phone").value = "";
-  const view = readReloadView(String(user.id));
+  const view = readGalleryView(String(user.id));
   if (view) {
     state.activeTab = view.tab;
     setCurrentFolder(view.folder);
@@ -2862,6 +2897,7 @@ $("#clear").addEventListener("click", async () => {
 $("#logout").addEventListener("click", async () => {
   uploadAccount = null;
   try { sessionStorage.removeItem(RELOAD_VIEW_KEY); } catch {}
+  try { localStorage.removeItem(LAST_VIEW_KEY); } catch {}
   uploads.hide();
   if (state.liveTimer) clearInterval(state.liveTimer);
   if (state.likesTimer) clearInterval(state.likesTimer);
