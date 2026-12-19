@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@zip.js/zip.js": "^2.27.0",
+    "gifenc": "1.0.3",
     "highlight.js": "^11.11.1",
     "pdfjs-dist": "6.5.438",
     "teleproto": "1.236.0"

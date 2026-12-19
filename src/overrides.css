@@ -132,3 +132,6 @@ body.previews-hidden .media .thumb{visibility:hidden}body.previews-hidden .media
 .share-dialog::backdrop { background: #000a; }
 .share-dialog p { color: var(--muted); }
 .share-dialog div { display: flex; justify-content: flex-end; gap: 10px; }
+
+#previewDownloads:not(:empty) { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin: 10px 0; }
+#previewDownloads button { padding: 9px 12px; font-size: 13px; min-height: 40px; }

@@ -1787,13 +1787,12 @@ function hasCardPreview(file) {
   return Boolean(file.assets?.length || (file.parts?.length && (file.extension === "csv" || canRebuild(file))));
 }
 
-async function loadPreview(media, file) {
-  const mobile = matchMedia("(max-width: 760px)").matches;
+function previewAsset(file, animated = false) {
   const isVideo = isVideoFile(file);
   const isHtml = ["html", "htm", "xhtml"].includes(file.extension);
   const isCsv = file.extension === "csv";
   const preferredKinds = isCsv ? ["csv_thumbnail"] : isHtml ? ["html_thumbnail", "thumbnail", "preview"]
-    : isVideo ? (media instanceof HTMLImageElement ? ["thumbnail"] : ["preview", "thumbnail"])
+    : isVideo ? (animated ? ["preview", "thumbnail"] : ["thumbnail"])
     : file.extension === "pdf" ? ["pdf_thumbnail", "thumbnail", "preview"]
       : ["thumbnail", "preview"];
   let asset = preferredKinds.map((kind) => (file.assets || [])
@@ -1811,6 +1810,35 @@ async function loadPreview(media, file) {
     const parts = latestFileBatch(file)?.parts || [];
     if (parts.length === 1) asset = { ...parts[0], kind: "local_file", asset_id: "local:" + file.file_id };
   }
+  return asset;
+}
+
+async function previewBlob(file, asset) {
+  const cached = await dbRequest("thumbs", "readonly", "get", asset.asset_id);
+  let blob = cached?.expires_at > Date.now() ? cached.blob : null;
+  if (blob) {
+    cached.expires_at = Date.now() + THUMB_CACHE_MS;
+    await dbRequest("thumbs", "readwrite", "put", cached);
+  } else if (cached) await dbRequest("thumbs", "readwrite", "delete", asset.asset_id);
+  if (!blob) {
+    const item = await fetchTelegramMedia(file._peer || state.binPeer, asset.telegram_message_id);
+    blob = item.blob;
+    if (asset.sha256 && await digest(blob) !== asset.sha256.toLowerCase()) throw new Error("Preview checksum mismatch.");
+    if (asset.kind === "local_csv") blob = await csvThumbnail(blob);
+    if (asset.kind === "local_file") blob = await thumbnail(blob, file.display_name, file.extension);
+    if (!blob) throw new Error("No thumbnail available");
+    await dbRequest("thumbs", "readwrite", "put", { asset_id: asset.asset_id, blob, expires_at: Date.now() + THUMB_CACHE_MS });
+  }
+  if (asset.kind !== "preview" && (await blob.slice(0, 64).text()).trimStart().startsWith("<svg")) {
+    blob = blob.slice(0, blob.size, "image/svg+xml");
+  }
+  return blob;
+}
+
+async function loadPreview(media, file) {
+  const mobile = matchMedia("(max-width: 760px)").matches;
+  const isVideo = isVideoFile(file);
+  const asset = previewAsset(file, media instanceof HTMLVideoElement);
   if (!asset) {
     if (media.classList.contains("thumb")) media.replaceWith(fileCard(file));
     return;
@@ -1819,27 +1847,7 @@ async function loadPreview(media, file) {
   media.dataset.previewLoading = "true";
   let previewUrl = null;
   try {
-    let blob;
-    if (asset) {
-      const cached = await dbRequest("thumbs", "readonly", "get", asset.asset_id);
-      blob = cached?.expires_at > Date.now() ? cached.blob : null;
-      if (blob) {
-        cached.expires_at = Date.now() + THUMB_CACHE_MS;
-        await dbRequest("thumbs", "readwrite", "put", cached);
-      } else if (cached) await dbRequest("thumbs", "readwrite", "delete", asset.asset_id);
-      if (!blob) {
-        const item = await fetchTelegramMedia(file._peer || state.binPeer, asset.telegram_message_id);
-        blob = item.blob;
-        if (asset.sha256 && await digest(blob) !== asset.sha256.toLowerCase()) throw new Error("Preview checksum mismatch.");
-        if (asset.kind === "local_csv") blob = await csvThumbnail(blob);
-        if (asset.kind === "local_file") blob = await thumbnail(blob, file.display_name, file.extension);
-        if (!blob) throw new Error("No thumbnail available");
-        await dbRequest("thumbs", "readwrite", "put", { asset_id: asset.asset_id, blob, expires_at: Date.now() + THUMB_CACHE_MS });
-      }
-    }
-    if (asset.kind !== "preview" && (await blob.slice(0, 64).text()).trimStart().startsWith("<svg")) {
-      blob = blob.slice(0, blob.size, "image/svg+xml");
-    }
+    let blob = await previewBlob(file, asset);
     if (mobile && isVideo && blob.type.startsWith("image/") && blob.type !== "image/svg+xml") {
       const bitmap = await createImageBitmap(blob);
       const scale = Math.min(1, 320 / Math.max(bitmap.width, bitmap.height));
@@ -2442,7 +2450,68 @@ function showTelegramLink(file) {
   $("#telegramActions").classList.remove("hidden");
 }
 
+async function previewExtension(blob) {
+  // Some Telegram backups report application/octet-stream for every asset.
+  const bytes = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+  const header = String.fromCharCode(...bytes);
+  if (header.startsWith("GIF8")) return "gif";
+  if (header.startsWith("\xff\xd8")) return "jpg";
+  if (header.startsWith("\x89PNG")) return "png";
+  if (header.slice(8, 12) === "WEBP") return "webp";
+  if (header.slice(8, 12) === "avif") return "avif";
+  if (header.slice(4, 8) === "ftyp") return "mp4";
+  if (header.startsWith("\x1a\x45\xdf\xa3")) return "webm";
+  return ({ "image/svg+xml": "svg", "image/avif": "avif", "video/mp4": "mp4",
+    "video/webm": "webm", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" })[blob.type] || "bin";
+}
+
+function showPreviewDownloads(file, request) {
+  const still = previewAsset(file);
+  const video = isVideoFile(file);
+  const clip = video && previewAsset(file, true);
+  const hasClip = clip?.kind === "preview";
+  const stem = file.display_name.replace(/\.[^.]+$/, "");
+  function add(label, asset, suffix = "preview", gif = false) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary";
+    button.textContent = label;
+    button.onclick = async () => {
+      button.disabled = true;
+      button.textContent = "Preparing…";
+      try {
+        let blob = asset ? await previewBlob(file, asset) : await fetchOriginal(file);
+        if (request !== viewerRequest) return;
+        let ext = await previewExtension(blob);
+        if (gif && ext !== "gif") {
+          const { previewGif } = await import("./preview-gif.js");
+          blob = await previewGif(blob, (frame, total) => {
+            button.textContent = `GIF ${frame + 1}/${total}`;
+            return request === viewerRequest;
+          });
+          ext = "gif";
+        }
+        if (!blob || request !== viewerRequest) return;
+        downloadBlob({ display_name: `${stem}-${suffix}.${ext}` }, blob);
+      } catch (error) {
+        if (request === viewerRequest) showActionToast(`${label} failed: ${error.message}`, "error");
+      } finally {
+        button.disabled = false;
+        button.textContent = label;
+      }
+    };
+    $("#previewDownloads").append(button);
+  }
+  if (hasClip) add("Download preview", clip);
+  if (still && hasClip) add("Download thumbnail", still, "thumbnail");
+  else if (still) add("Download preview", still);
+  if (hasClip || ((video || file.extension === "gif") && file.original_size <= PREVIEW_LIMIT)) {
+    add("Download GIF", hasClip ? clip : null, "preview", true);
+  }
+}
+
 function resetViewers() {
+  $("#previewDownloads").replaceChildren();
   $("#shareModal").onclick = null;
   delete $("#modal").dataset.fileId;
   $("#saveLargeFile").classList.add("hidden");
@@ -2463,6 +2532,7 @@ async function openOriginal(file, view = null) {
   const request = resetViewers();
   $("#modal").dataset.fileId = file.file_id;
   $("#shareModal").onclick = () => shareMedia(file);
+  showPreviewDownloads(file, request);
   function restoreModalScroll() {
     if (!view || request !== viewerRequest) return;
     $("#modal .modalbox").scrollTop = view.modalTop;
