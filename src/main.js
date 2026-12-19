@@ -1,3 +1,4 @@
+import { shareOriginal } from "./share.js";
 import uploaderIcon from "./download-uploader-icon.svg?raw";
 import { showGoogleEditor } from "./google-editors.js";
 import { audioTypes, canRebuild, isTransport, showDocument, thumbnail } from "./file-preview.js";
@@ -1916,7 +1917,12 @@ function makeCard(file) {
     const option = document.createElement("button"); option.type = "button"; option.dataset.mediaAction = action; option.dataset.fileId = file.file_id; option.setAttribute("role", "menuitem"); option.textContent = label; menu.append(option);
   }
   actions.append(menuToggle, menu);
-  media.append(image, date, like, selectHandle, actions); article.append(media);
+  const share = $("#shareModal").cloneNode(true);
+  share.removeAttribute("id");
+  share.dataset.mediaAction = "share";
+  share.dataset.fileId = file.file_id;
+  share.setAttribute("aria-label", `Share ${file.display_name}`);
+  media.append(image, date, like, selectHandle, actions, share); article.append(media);
   const info = document.createElement("div"); info.className = "info";
   const name = document.createElement("div"); name.className = "name"; name.textContent = file.display_name; name.title = file.display_name;
   const titleRow = document.createElement("div"); titleRow.className = "card-title-row";
@@ -2327,18 +2333,18 @@ async function syncFoldersChannel() {
   return imported;
 }
 
-function fetchOriginal(file) {
+function fetchOriginal(file, report = say) {
   const activeDownload = originalDownloads.get(file.file_id);
   if (activeDownload) return activeDownload;
 
-  const download = fetchOriginalOnce(file).finally(() => {
+  const download = fetchOriginalOnce(file, report).finally(() => {
     if (originalDownloads.get(file.file_id) === download) originalDownloads.delete(file.file_id);
   });
   originalDownloads.set(file.file_id, download);
   return download;
 }
 
-async function fetchOriginalOnce(file) {
+async function fetchOriginalOnce(file, report) {
   const cached = await dbRequest("originals", "readonly", "get", file.file_id);
   if (cached?.expires_at > Date.now()) {
     cached.expires_at = Date.now() + ORIGINAL_CACHE_MS;
@@ -2347,7 +2353,7 @@ async function fetchOriginalOnce(file) {
   }
   if (cached) await dbRequest("originals", "readwrite", "delete", file.file_id);
   const chunks = [];
-  await readOriginalParts(file, chunk => chunks.push(chunk), say, true);
+  await readOriginalParts(file, chunk => chunks.push(chunk), report, true);
   const blob = new Blob(chunks, { type: mimeFor(file.extension) });
   try {
     await dbRequest("originals", "readwrite", "put", { file_id: file.file_id, blob, expires_at: Date.now() + ORIGINAL_CACHE_MS });
@@ -2437,6 +2443,7 @@ function showTelegramLink(file) {
 }
 
 function resetViewers() {
+  $("#shareModal").onclick = null;
   delete $("#modal").dataset.fileId;
   $("#saveLargeFile").classList.add("hidden");
   $("#saveLargeFile").onclick = null;
@@ -2455,6 +2462,7 @@ function resetViewers() {
 async function openOriginal(file, view = null) {
   const request = resetViewers();
   $("#modal").dataset.fileId = file.file_id;
+  $("#shareModal").onclick = () => shareMedia(file);
   function restoreModalScroll() {
     if (!view || request !== viewerRequest) return;
     $("#modal .modalbox").scrollTop = view.modalTop;
@@ -2580,6 +2588,31 @@ async function openOriginal(file, view = null) {
     $("#modalStatus").textContent = file.path + " · " + error.message;
     showSummary(file);
   }
+}
+
+function shareMedia(file) {
+  if (largeDownloads.has(file.file_id)) {
+    showActionToast("This file is already downloading.");
+    return;
+  }
+  return shareOriginal(file.display_name, async (report, isOpen) => {
+    if (file.original_size <= PREVIEW_LIMIT) return fetchOriginal(file, report);
+    // Large originals bypass the preview cache, just like browser downloads.
+    const chunks = [];
+    largeDownloads.add(file.file_id);
+    try {
+      await readOriginalParts(file, chunk => {
+        if (!isOpen()) throw new DOMException("Share cancelled", "AbortError");
+        chunks.push(chunk);
+      }, report);
+      return new Blob(chunks, { type: mimeFor(file.extension) });
+    } finally {
+      largeDownloads.delete(file.file_id);
+    }
+  }, original => {
+    if (original) downloadBlob(file, original);
+    else downloadFullHd(file, document.createElement("button"));
+  });
 }
 
 function downloadBlob(file, blob) {
@@ -2944,7 +2977,8 @@ $("#grid").addEventListener("click", async (event) => {
     const sourceFiles = state.activeTab === "hidden" ? state.hiddenFiles : state.activeTab === "recycleBin" ? state.recycleFiles : state.files;
     const file = sourceFiles.find((item) => item.file_id === mediaAction.dataset.fileId);
     if (!file) return;
-    if (mediaAction.dataset.mediaAction === "rename") await renameMedia(file);
+    if (mediaAction.dataset.mediaAction === "share") await shareMedia(file);
+    else if (mediaAction.dataset.mediaAction === "rename") await renameMedia(file);
     else if (mediaAction.dataset.mediaAction === "hide") await hideMedia(file);
     else if (mediaAction.dataset.mediaAction === "restore") {
       if (state.activeTab === "recycleBin") await restoreDeletedFile(file);

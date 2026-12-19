@@ -123,3 +123,12 @@ body.previews-hidden .media .thumb{visibility:hidden}body.previews-hidden .media
 #searchHeading .settings-toggle { position: absolute; top: -5px; width: 28px; height: 28px; border-radius: 6px; }
 #searchHeading .settings-toggle img { width: 21px; height: 21px; }
 #searchHeading .settings-menu { right: auto; left: -40px; width: min(290px, calc(100vw - 64px)); }
+
+.share-file { display: grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0; border-radius: 50%; color: white; }
+.media .share-file { position: absolute; bottom: 8px; right: 8px; z-index: 2; background: #101218dc; }
+.media .share-file:hover, .share-file:focus-visible { background: var(--accent); }
+#shareModal { margin-left: auto; }
+.share-dialog { width: min(380px, 92vw); padding: 20px; border-radius: 16px; border: 1px solid var(--line); background: var(--panel); color: inherit; overflow-wrap: anywhere; }
+.share-dialog::backdrop { background: #000a; }
+.share-dialog p { color: var(--muted); }
+.share-dialog div { display: flex; justify-content: flex-end; gap: 10px; }

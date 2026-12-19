@@ -56,7 +56,12 @@
   </form></div>
 
   <div id="modal" class="veil hidden"><section class="modalbox">
-    <div class="modalbar"><strong id="modalTitle"></strong><button id="closeModal" class="secondary">Close</button></div>
+    <div class="modalbar"><strong id="modalTitle"></strong><button id="shareModal" class="share-file secondary" type="button" title="Share original" aria-label="Share original">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M6 12 18 5M6 12l12 7" stroke="currentColor" stroke-width="2.2"/>
+        <circle cx="6" cy="12" r="3.5"/><circle cx="18" cy="5" r="3.5"/><circle cx="18" cy="19" r="3.5"/>
+      </svg>
+    </button><button id="closeModal" class="secondary">Close</button></div>
     <div id="telegramActions" class="hidden">
       <a id="viewTelegram" target="_blank" rel="noopener noreferrer">
         <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#29a9eb"/><path fill="white" d="M5 11.5 18 6q1-.4.8.8l-2.1 10.6q-.2 1-1.2.4l-4.3-3.2q-.6-.5 0-1l4.6-4.4q.4-.5-.2-.2l-6.1 4q-.6.4-1.4.2L5 12.3q-.9-.3 0-.8"/></svg>
