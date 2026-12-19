@@ -112,3 +112,14 @@ body.previews-hidden .media .thumb{visibility:hidden}body.previews-hidden .media
 #viewTelegram { display: inline-flex; align-items: center; gap: 8px; padding: 9px 13px; border-radius: 10px; background: #193649; color: #b6e5ff; font-size: 14px; font-weight: 600; text-decoration: none; }
 #viewTelegram:hover, #viewTelegram:focus-visible { background: #224962; color: white; }
 #telegramPart { width: auto; max-width: 100%; padding: 9px; border-radius: 10px; font-size: 14px; }
+
+/* Keep both the header slot and the search label row stable when Settings moves. */
+#headerSettings { flex: 0 0 50px; height: 50px; }
+.panel .search { display: flex; flex-direction: column; gap: 5px; }
+#query { font-size: 12px; }
+#searchHeading { display: flex; align-items: center; gap: 6px; }
+#searchHeading label { flex: none; }
+#searchHeading .account-actions { height: 18px; width: 28px; }
+#searchHeading .settings-toggle { position: absolute; top: -5px; width: 28px; height: 28px; border-radius: 6px; }
+#searchHeading .settings-toggle img { width: 21px; height: 21px; }
+#searchHeading .settings-menu { right: auto; left: -40px; width: min(290px, calc(100vw - 64px)); }

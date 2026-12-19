@@ -2807,6 +2807,15 @@ if (platform() === "linux") {
   }
 }
 $("#copyRunCommand").addEventListener("click", copyRunCommand);
+// Observe the stationary slot so moving the menu cannot retrigger the observer.
+const headerSettings = $("#headerSettings");
+const accountActions = $("#accountActions");
+new IntersectionObserver(([entry]) => {
+  const compact = !entry.isIntersecting && entry.boundingClientRect.bottom <= 0;
+  const target = compact ? $("#searchHeading") : headerSettings;
+  if (accountActions.parentElement !== target) target.append(accountActions);
+}).observe(headerSettings);
+
 bindSettingsHold($("#settingsToggle"), () => {
   setSettingsMenuOpen($("#settingsMenu").classList.contains("hidden"));
 }, copyRunCommand);
