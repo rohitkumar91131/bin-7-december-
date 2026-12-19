@@ -2243,6 +2243,13 @@ async function syncHistory() {
   }
 }
 
+function jsonStatusName(name) {
+  const chars = Array.from(name);
+  const limit = matchMedia("(max-width: 760px)").matches ? 24 : 48;
+  // Keep the end of the file ID and the .json extension visible.
+  return chars.length <= limit ? name : chars.slice(0, limit - 10).join("") + "…" + chars.slice(-9).join("");
+}
+
 async function pollNewJson() {
   if (!state.client || !state.jsonPeer || state.working) return;
   const previousFileIds = new Set(state.files.map((file) => file.file_id));
@@ -2269,7 +2276,7 @@ async function pollNewJson() {
         cursor = Math.max(cursor, Number(message.id));
         await setMeta("liveCursor", cursor);
         await loadLocalFiles();
-        say(`New JSON manifest parsed · ${messageName(message)} · saved in this browser.`);
+        say(`New JSON manifest parsed · ${jsonStatusName(messageName(message))} · saved in this browser.`);
       }
     if (messages.length) await setMeta("liveCursor", Math.max(cursor, ...messages.map((message) => Number(message.id))));
     if (importedRecent) {
