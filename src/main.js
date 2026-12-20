@@ -631,6 +631,14 @@ async function ensureDeleteChannel() {
   await setMeta("deleteChatId", id);
   return peer;
 }
+async function ensureTaskChannel() {
+  const dialogs = Array.from(await state.client.getDialogs({ limit: 1000 }));
+  let dialog = dialogs.find((item) => String(item.title || item.entity?.title || "").trim().toLowerCase() === "task");
+  let peer = dialog?.entity || null;
+  if (!peer) peer = await state.client.createChannel({ title: "TASK", about: "Private Bean Gallery video download requests", megagroup: false });
+  if (!peer) throw new Error("Could not open the Telegram TASK channel.");
+  return peer;
+}
 async function recycleFilesFromRecords(records, peer) {
   const files = [];
   for (const record of records.values()) {
@@ -3003,6 +3011,33 @@ async function refreshUploaderVersion() {
 downloadUploader.addEventListener("click", () => {
   closeSettingsMenu();
   window.location.assign("/download-uploader");
+});
+$("#downloadVideo").addEventListener("click", () => {
+  closeSettingsMenu();
+  $("#downloadVideoError").textContent = "";
+  $("#downloadVideoModal").classList.remove("hidden");
+  $("#downloadVideoUrl").focus();
+});
+$("#closeDownloadVideo").addEventListener("click", () => $("#downloadVideoModal").classList.add("hidden"));
+$("#downloadVideoForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const url = $("#downloadVideoUrl").value.trim();
+  let parsed;
+  try { parsed = new URL(url); } catch { $("#downloadVideoError").textContent = "Enter a valid Instagram or YouTube URL."; return; }
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  const instagram = host === "instagram.com" || host === "instagr.am";
+  const youtube = host === "youtube.com" || host === "youtu.be" || host === "m.youtube.com";
+  if (!instagram && !youtube) { $("#downloadVideoError").textContent = "Only Instagram and YouTube links are supported."; return; }
+  const submit = $("#submitDownloadVideo"); submit.disabled = true; $("#downloadVideoError").textContent = "";
+  try {
+    const peer = await ensureTaskChannel();
+    const request = { schema: "bean-video-download-v1", id: crypto.randomUUID(), platform: instagram ? "instagram" : "youtube", url, created_at: new Date().toISOString() };
+    const sent = await state.client.sendMessage(peer, { message: JSON.stringify(request) });
+    if (!sent?.id) throw new Error("Telegram did not confirm the request.");
+    $("#downloadVideoModal").classList.add("hidden"); $("#downloadVideoUrl").value = "";
+    showActionToast("Video request added to the Ubuntu download queue.");
+  } catch (error) { $("#downloadVideoError").textContent = error.message || "Could not add the request."; }
+  finally { submit.disabled = false; }
 });
 $("#showChanges").addEventListener("click", () => {
   closeSettingsMenu();

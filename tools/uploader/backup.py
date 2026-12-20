@@ -13,6 +13,7 @@ import threading
 import sys
 import time
 import subprocess
+import re
 
 import previews
 from contextlib import closing
@@ -403,6 +404,99 @@ async def channel(client, title, saved):
     if info.participants_count != 1 or info.linked_chat_id:
         raise SystemExit(f"{title} must have only you as a member and no discussion group.")
     return peer
+
+
+def save_task_queues(root, queues):
+    for name, rows in queues.items():
+        path = root / (name + ".json")
+        temp = path.with_suffix(".json.tmp")
+        temp.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(temp, path)
+
+
+async def process_video_tasks(client, task_peer, media, manifests, db, root, updating):
+    queue_dir = root / "video-downloads"
+    queue_dir.mkdir(mode=0o700, exist_ok=True)
+    queues = {}
+    for name in ("pending", "in_progress", "completed"):
+        try:
+            value = json.loads((root / (name + ".json")).read_text(encoding="utf-8"))
+            queues[name] = value if isinstance(value, list) else []
+        except (OSError, ValueError):
+            queues[name] = []
+    for item in queues["in_progress"]:
+        if isinstance(item, dict):
+            item["status"] = "pending"
+            item.pop("started_at", None)
+            queues["pending"].append(item)
+    queues["in_progress"] = []
+    known = {str(item.get("id")) for rows in queues.values() for item in rows if isinstance(item, dict)}
+    incoming = []
+    async for message in client.iter_messages(task_peer, limit=500, reverse=True):
+        try:
+            item = json.loads(message.message or "")
+            url = item.get("url", "")
+            parsed_url = __import__("urllib.parse", fromlist=["urlparse"]).urlparse(url)
+            host = (parsed_url.hostname or "").lower().removeprefix("www.")
+            valid = (parsed_url.scheme in ("http", "https") and
+                     ((item.get("platform") == "instagram" and host in ("instagram.com", "instagr.am"))
+                      or (item.get("platform") == "youtube" and host in ("youtube.com", "youtu.be", "m.youtube.com"))))
+            request_id = str(item.get("id") or message.id)
+            if not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", request_id):
+                continue
+            if item.get("schema") == "bean-video-download-v1" and valid and request_id not in known:
+                item.update(id=request_id, telegram_message_id=message.id, status="pending")
+                incoming.append(item)
+                known.add(request_id)
+        except (ValueError, AttributeError, TypeError):
+            continue
+    queues["pending"].extend(incoming)
+    save_task_queues(root, queues)
+    while queues["pending"] and not updating():
+        item = queues["pending"].pop(0)
+        item["status"] = "in_progress"
+        item["started_at"] = time.time()
+        queues["in_progress"].append(item)
+        save_task_queues(root, queues)
+        target = queue_dir / item["id"]
+        target.mkdir(mode=0o700, exist_ok=True)
+        downloader = shutil.which("gallery-dl" if item["platform"] == "instagram" else "yt-dlp")
+        if not downloader:
+            candidate = Path.home() / ".local/bin" / ("gallery-dl" if item["platform"] == "instagram" else "yt-dlp")
+            if candidate.is_file():
+                downloader = str(candidate)
+            else:
+                item["status"] = "failed"
+                item["error"] = "Downloader not found. Follow the Ubuntu setup guide and install the CLI on this account."
+                item["completed_at"] = time.time()
+                queues["in_progress"] = [row for row in queues["in_progress"] if row.get("id") != item["id"]]
+                queues["completed"].append(item)
+                queues["completed"] = queues["completed"][-1000:]
+                save_task_queues(root, queues)
+                continue
+        if item["platform"] == "instagram":
+            command = [downloader, "--cookies-from-browser", "chrome", "-D", str(target), item["url"]]
+        else:
+            command = [downloader, "--no-playlist", "-t", "mp4", "-P", str(target), item["url"]]
+        try:
+            result = await asyncio.to_thread(subprocess.run, command, capture_output=True, text=True, timeout=3600, check=False)
+            if result.returncode:
+                raise RuntimeError((result.stderr or result.stdout or "Downloader failed").strip()[-1200:])
+            files = [path for path in target.iterdir() if path.is_file() and not temporary(path)]
+            if not files:
+                raise RuntimeError("Downloader completed without producing a media file.")
+            for path in files:
+                await upload_file(client, db, media, manifests, path, updating)
+            item["status"] = "completed"
+            item["completed_at"] = time.time()
+        except Exception as error:
+            item["status"] = "failed"
+            item["error"] = str(error)[:1200]
+            item["completed_at"] = time.time()
+        queues["in_progress"] = [row for row in queues["in_progress"] if row.get("id") != item["id"]]
+        queues["completed"].append(item)
+        queues["completed"] = queues["completed"][-1000:]
+        save_task_queues(root, queues)
 
 
 def amount(size):
@@ -945,6 +1039,9 @@ async def upload(root, reselect, updating, credentials=False, setup=None, redo=F
             media = await channel(client, "Bin", bin_id)
             manifests = await channel(client, "JSON", json_id)
             save(owner=owner, bin_id=utils.get_peer_id(media), json_id=utils.get_peer_id(manifests))
+            task_peer = await channel(client, "TASK", config.get("task_id"))
+            save(task_id=utils.get_peer_id(task_peer))
+            await process_video_tasks(client, task_peer, media, manifests, db, root, updating)
             request = root / "redo-thumbnails"
             async def repair(batch_size=None):
                 complete = await repair_thumbnails(client, db, media, manifests, config["folders"], root,

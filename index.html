@@ -11,6 +11,7 @@
 </head>
 <body>
   <header><div class="head"><div><div class="brand"><img class="brand-icon" src="/favicon.png" alt="">Mr. bean</div><div class="sub">Telegram backup · saved in this browser</div></div><div id="headerSettings"><div class="account-actions hidden" id="accountActions"><button id="settingsToggle" title="Settings · Hold for 2 seconds to copy the run command" class="settings-toggle" aria-expanded="false" aria-controls="settingsMenu" aria-label="Settings"><img id="settingsIcon" src="/settings-closed.png" alt="" aria-hidden="true"></button><div id="settingsMenu" class="settings-menu hidden" role="menu" aria-label="Settings"><button id="chooseFolders" class="secondary settings-action"><img class="settings-action-icon" src="/choose-folders-icon.png" alt=""><span class="settings-action-label">Choose Bin / JSON folders</span></button>
+    <button id="downloadVideo" class="secondary settings-action" type="button"><img class="settings-action-icon" src="/src/download-video-icon.svg" alt=""><span class="settings-action-label">Download video · Instagram / YouTube</span></button>
     <button id="frontendUpdate" class="secondary settings-action" type="button">
       <img class="settings-action-icon" src="/src/frontend-update.svg" alt="">
       <span class="settings-action-label">Frontend Update
@@ -47,6 +48,7 @@
     <div id="sentinel" class="sentinel hidden" aria-hidden="true"></div>
   </main>
 
+  <div id="downloadVideoModal" class="veil hidden"><form id="downloadVideoForm" class="login"><h2>Download a video</h2><p class="sub">Paste an Instagram Reel or YouTube video link. Ubuntu uploader processes the queue and saves the media to Bin.</p><label>Video URL<input id="downloadVideoUrl" type="url" required placeholder="https://…"></label><div id="downloadVideoError" class="error"></div><button id="submitDownloadVideo" type="submit">Add to download queue</button><button id="closeDownloadVideo" type="button" class="secondary">Cancel</button></form></div>
   <div id="login" class="veil hidden"><form id="loginForm" class="login">
     <h2>Connect Telegram</h2>
     <p class="sub">Sign in with the Telegram account that can access both backup chats. Your login and gallery index stay in this browser.</p>

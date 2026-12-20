@@ -70,6 +70,12 @@ In Gallery Settings, use **Copy Current Upload Command** and paste it in a secon
 python3 -I "$HOME/.bean-uploader/uploader.zip" --current-upload
 ```
 
+## Instagram and YouTube downloads
+
+Install `gallery-dl` and `yt-dlp` on Ubuntu using the Instagram and YouTube setup guides. Sign in to Instagram in Chrome. In Bean Gallery, open Settings → **Download video · Instagram / YouTube** and submit a supported link. The browser posts the request to the private Telegram `TASK` channel. The Ubuntu uploader checks that channel on each run; the automatic systemd service runs again every 60 seconds. Downloaded media is uploaded through the existing Bin and JSON channels.
+
+The uploader keeps `pending.json`, `in_progress.json` and `completed.json` in `~/.bean-uploader/`, with owner-only permissions. Failed attempts are recorded in `completed.json` with `status: "failed"` and an error. A manual one-shot uploader run checks the queue once. Instagram downloads use Chrome cookies from the signed-in Ubuntu desktop session.
+
 V23 shows both Small and Large queues, including idle workers, preview creation,
 verification, retry waits and JSON confirmation. It also shows active transfers
 from the standalone Ubuntu backup script. Ctrl+C closes the view. A redirected
