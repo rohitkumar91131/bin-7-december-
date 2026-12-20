@@ -277,6 +277,12 @@ export function openMediaEditor(source, file, blob, action, download, setPreview
   dialog.showModal();
   crop = full();
   if (action === "rotate") rotate();
-  else { if (!setPreview) center(0.8); redraw(); }
+  else {
+    if (action === "crop") {
+      ratio.value = "1";
+      center();
+    }
+    redraw();
+  }
   return dialog;
 }
