@@ -278,7 +278,7 @@ export function openMediaEditor(source, file, blob, action, download, setPreview
   crop = full();
   if (action === "rotate") rotate();
   else {
-    if (action === "crop") {
+    if (action === "crop" || thumbnail || gif) {
       ratio.value = "1";
       center();
     }
