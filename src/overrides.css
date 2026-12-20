@@ -135,3 +135,15 @@ body.previews-hidden .media .thumb{visibility:hidden}body.previews-hidden .media
 
 #previewDownloads:not(:empty) { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin: 10px 0; }
 #previewDownloads button { padding: 9px 12px; font-size: 13px; min-height: 40px; }
+
+#photoDetails details { max-width: 680px; margin: 10px auto; border: 1px solid var(--line); border-radius: 12px; background: #14171e; text-align: left; }
+#photoDetails summary { display: flex; align-items: center; gap: 8px; padding: 10px 14px; color: #d8d2ff; font-weight: 650; cursor: pointer; list-style: none; }
+#photoDetails summary::-webkit-details-marker { display: none; }
+#photoDetails summary::after { content: ""; margin-left: auto; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+#photoDetails details[open] summary::after { transform: rotate(225deg); }
+#photoDetails dl { display: grid; grid-template-columns: minmax(0, 32%) minmax(0, 1fr); gap: 8px 12px; margin: 0; border-top: 1px solid var(--line); padding: 12px 14px; font-size: 14px; overflow-wrap: anywhere; }
+#photoDetails dt, #photoDetails p { color: var(--muted); }
+#photoDetails dd { margin: 0; }
+#photoDetails a { color: #bcafff; }
+#photoDetails p:not(:empty) { margin: 0; padding: 0 14px 12px; font-size: 13px; }
+#photoDetails p:empty { display: none; }

@@ -1,3 +1,4 @@
+import { setupPhotoDetails } from "./photo-details.js";
 import { shareOriginal } from "./share.js";
 import uploaderIcon from "./download-uploader-icon.svg?raw";
 import { showGoogleEditor } from "./google-editors.js";
@@ -1240,6 +1241,7 @@ async function syncLikes() {
 }
 
 const homeTypes = new Set(["photo", "video", "pdf", "html"]);
+const photoExtensions = new Set(["jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "heic", "heif", "tif", "tiff", "svg", "ico", "jpe", "jxl"]);
 const videoExtensions = new Set(["mp4", "mov", "mkv", "webm", "avi", "m4v", "3gp", "mpeg", "mpg", "m2ts", "flv", "wmv", "ogv"]);
 
 function isVideoFile(file) {
@@ -1256,7 +1258,6 @@ function filteredFiles() {
   ]);
   const requestedTypes = new Set(tokens.map((token) => aliases.get(token)).filter(Boolean));
   const textQuery = tokens.filter((token) => !aliases.has(token)).join(" ");
-  const photoExtensions = new Set(["jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "heic", "heif", "tif", "tiff", "svg", "ico", "jpe", "jxl"]);
   const typeOf = (item) => photoExtensions.has(item.extension) ? "photo" : isVideoFile(item) ? "video" : ["pdf", "csv"].includes(item.extension) ? item.extension : ["html", "htm", "xhtml"].includes(item.extension) ? "html" : "other";
   const source = state.activeTab === "hidden" ? state.hiddenFiles
     : state.activeTab === "recycleBin" ? state.recycleFiles
@@ -2518,6 +2519,7 @@ function showPreviewDownloads(file, request) {
 }
 
 function resetViewers() {
+  $("#photoDetails").replaceChildren();
   $("#previewDownloads").replaceChildren();
   $("#shareModal").onclick = null;
   delete $("#modal").dataset.fileId;
@@ -2540,6 +2542,7 @@ async function openOriginal(file, view = null) {
   $("#modal").dataset.fileId = file.file_id;
   $("#shareModal").onclick = () => shareMedia(file);
   showPreviewDownloads(file, request);
+  const photo = photoExtensions.has(file.extension);
   function restoreModalScroll() {
     if (!view || request !== viewerRequest) return;
     $("#modal .modalbox").scrollTop = view.modalTop;
@@ -2559,6 +2562,7 @@ async function openOriginal(file, view = null) {
     if (file.original_size > PREVIEW_LIMIT) {
       $("#modalWaiting").classList.add("hidden");
       $("#modalStatus").textContent = file.path + " · " + formatSize(file.original_size) + " · Download to open the full file";
+      if (photo) setupPhotoDetails($("#photoDetails"), file, null);
       const save = $("#saveLargeFile");
       save.disabled = false;
       save.onclick = () => downloadFullHd(file, save, request);
@@ -2574,8 +2578,11 @@ async function openOriginal(file, view = null) {
     $("#modalWaiting").classList.add("hidden");
     const details = `${file.path} · ${formatSize(blob.size)}`;
     $("#modalStatus").textContent = `${details} · cached for 7 days`;
+    const setPhotoSize = photo || blob.type.startsWith("image/")
+      ? setupPhotoDetails($("#photoDetails"), file, blob) : null;
     function showMediaDimensions(width, height) {
       if (request !== viewerRequest || !width || !height) return;
+      setPhotoSize?.(width, height);
       let a = width, b = height;
       while (b) [a, b] = [b, a % b];
       const longSide = Math.max(width, height);
@@ -2662,6 +2669,7 @@ async function openOriginal(file, view = null) {
   } catch (error) {
     if (request !== viewerRequest) return;
     $("#modalWaiting").classList.add("hidden");
+    if (photo && !$("#photoDetails").firstChild) setupPhotoDetails($("#photoDetails"), file, null);
     $("#modalStatus").textContent = file.path + " · " + error.message;
     showSummary(file);
   }
