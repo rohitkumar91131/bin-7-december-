@@ -2,6 +2,9 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [{ "source": "/download-uploader", "destination": "/download-uploader.html" }],
   "headers": [
+    { "source": "/", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/index.html", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
+    { "source": "/frontend-release.json", "headers": [{ "key": "Cache-Control", "value": "no-store" }] },
     { "source": "/uploader-release.json", "headers": [{ "key": "Cache-Control", "value": "no-store" }] },
     { "source": "/bean-uploader.zip", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
   ],

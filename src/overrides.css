@@ -147,3 +147,11 @@ body.previews-hidden .media .thumb{visibility:hidden}body.previews-hidden .media
 #photoDetails a { color: #bcafff; }
 #photoDetails p:not(:empty) { margin: 0; padding: 0 14px 12px; font-size: 13px; }
 #photoDetails p:empty { display: none; }
+
+#headerSettings .settings-menu { width: min(304px, calc(100vw - 64px)); }
+#frontendUpdate .settings-action-label { min-width: 0; }
+#frontendUpdate small { display: block; margin-top: 3px; font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#frontendVersion { font-weight: 400; color: #d3d6df; }
+#frontendUpdateStatus { color: #d8d2ff; }
+#frontendUpdate.update-available { background: #203c39; box-shadow: inset 0 0 0 1px #418776; }
+#frontendUpdate.update-available small:last-child { color: #88f4ca; }

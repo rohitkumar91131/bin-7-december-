@@ -1,5 +1,6 @@
 import { setupPhotoDetails } from "./photo-details.js";
 import { shareOriginal } from "./share.js";
+import { bindFrontendUpdate } from "./frontend-update.js";
 import uploaderIcon from "./download-uploader-icon.svg?raw";
 import { showGoogleEditor } from "./google-editors.js";
 import { audioTypes, canRebuild, isTransport, showDocument, thumbnail } from "./file-preview.js";
@@ -2805,6 +2806,12 @@ $("#loginForm").addEventListener("submit", async (event) => {
   finally { $("#connect").disabled = false; }
 });
 $("#sync").addEventListener("click", syncHistory);
+const checkFrontendUpdate = bindFrontendUpdate({
+  busy: () => state.working || state.backupActionInProgress || originalDownloads.size || largeDownloads.size ||
+    (!$("#uploadPanel").hidden && $("#uploadPanel button").hidden),
+  toast: showActionToast,
+});
+
 const downloadUploader = $("#downloadUploader");
 downloadUploader.insertAdjacentHTML("afterbegin", uploaderIcon);
 function showUploaderVersion(version) {
@@ -2956,7 +2963,10 @@ $("#chooseFolders").addEventListener("click", async () => {
   } catch (error) { say(`Could not select backup folders: ${error.message}`); }
 });
 function setSettingsMenuOpen(open) {
-  if (open) refreshUploaderVersion();
+  if (open) {
+    checkFrontendUpdate();
+    refreshUploaderVersion();
+  }
   $("#settingsMenu").classList.toggle("hidden", !open);
   $("#settingsToggle").setAttribute("aria-expanded", String(open));
   $("#settingsIcon").src = open ? "/settings-open.png" : "/settings-closed.png";
