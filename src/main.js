@@ -2562,7 +2562,8 @@ async function editCardPreview(file, blob, action, request, setPreview) {
   }
 }
 
-function showPreviewDownloads(file, request) {
+function showPreviewDownloads(file, request, container = $("#previewDownloads")) {
+  const inMenu = container.classList.contains("menu-previews");
   const still = previewAsset(file);
   const video = isVideoFile(file);
   const clip = video && previewAsset(file, true);
@@ -2605,11 +2606,13 @@ function showPreviewDownloads(file, request) {
     button.onclick = async () => {
       button.disabled = true;
       button.textContent = "Preparing…";
+      if (inMenu) showActionToast(`Preparing ${file.display_name.slice(0, 32)}…`);
       try {
         let blob = asset ? await previewBlob(file, asset) : await fetchOriginal(file);
         if (request !== viewerRequest) return;
         if (edit) {
-          await editCardPreview(file, blob, edit, request, setPreview);
+          const original = edit === "rotate" || edit === "crop";
+          await editCardPreview(file, blob, edit, request, original ? undefined : setPreview);
           return;
         }
         let ext = await previewExtension(blob);
@@ -2617,12 +2620,14 @@ function showPreviewDownloads(file, request) {
           const { previewGif } = await import("./preview-gif.js");
           blob = await previewGif(blob, (frame, total) => {
             button.textContent = `GIF ${frame + 1}/${total}`;
+            if (inMenu && request === viewerRequest) showActionToast(button.textContent);
             return request === viewerRequest;
           });
           ext = "gif";
         }
         if (!blob || request !== viewerRequest) return;
         downloadBlob({ display_name: `${stem}-${suffix}.${ext}` }, blob);
+        if (inMenu) showActionToast("Download started");
       } catch (error) {
         if (request === viewerRequest) showActionToast(`${label} failed: ${error.message}`, "error");
       } finally {
@@ -2630,7 +2635,12 @@ function showPreviewDownloads(file, request) {
         button.textContent = label;
       }
     };
-    $("#previewDownloads").append(button);
+    if (inMenu && edit) button.dataset.edit = edit;
+    container.append(button);
+  }
+  if (inMenu && (video || photoExtensions.has(file.extension)) && file.original_size <= PREVIEW_LIMIT) {
+    add("Rotate", null, { edit: "rotate" });
+    add("Crop", null, { edit: "crop" });
   }
   if (hasClip) add("Download preview", clip);
   if (still && hasClip) add("Download thumbnail", still, { suffix: "thumbnail" });
@@ -2644,7 +2654,16 @@ function showPreviewDownloads(file, request) {
   }
   savedActions.addEventListener("previewchange", refreshSavedActions);
   refreshSavedActions();
-  if ($("#previewDownloads").childElementCount || savedActions.childElementCount) $("#previewDownloads").append(savedActions);
+  if (container.childElementCount || savedActions.childElementCount) container.append(savedActions);
+  if (inMenu) {
+    container.prepend(...container.querySelectorAll("[data-edit]"));
+    for (const button of container.querySelectorAll("button")) button.setAttribute("role", "menuitem");
+    container.addEventListener("click", event => {
+      if (!event.target.closest("button")) return;
+      request = ++viewerRequest;
+      closeMediaMenu();
+    }, { capture: true });
+  }
 }
 
 function resetViewers() {
@@ -3119,6 +3138,49 @@ function setSettingsMenuOpen(open) {
   $("#settingsToggle").setAttribute("aria-expanded", String(open));
   $("#settingsIcon").src = open ? "/settings-open.png" : "/settings-closed.png";
 }
+function closeMediaMenu() {
+  const toggle = $("#grid").querySelector('[data-media-menu][aria-expanded="true"]');
+  if (!toggle) return;
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.parentElement.querySelector(".media-menu").classList.add("hidden");
+}
+
+function toggleMediaMenu(toggle) {
+  const menu = toggle.parentElement.querySelector(".media-menu");
+  const opening = menu.classList.contains("hidden");
+  closeMediaMenu();
+  if (!opening) return;
+  const files = state.activeTab === "hidden" ? state.hiddenFiles : state.files;
+  const file = files.find(item => item.file_id === toggle.dataset.mediaMenu);
+  menu.querySelector(".menu-previews")?.remove();
+  if (file && state.activeTab !== "recycleBin") {
+    const previews = document.createElement("div");
+    previews.className = "menu-previews";
+    showPreviewDownloads(file, undefined, previews);
+    if (previews.childElementCount) menu.querySelector('[data-media-action="download_json"]').before(previews);
+  }
+  toggle.setAttribute("aria-expanded", "true");
+  menu.classList.remove("hidden");
+  const rect = toggle.getBoundingClientRect();
+  const gap = 8;
+  const below = innerHeight - rect.bottom - gap * 2;
+  const above = rect.top - gap * 2;
+  const up = below < menu.scrollHeight && above > below;
+  menu.style.maxHeight = Math.max(96, up ? above : below) + "px";
+  menu.style.left = Math.max(gap, Math.min(rect.right - menu.offsetWidth, innerWidth - menu.offsetWidth - gap)) + "px";
+  menu.style.top = (up ? rect.top - gap - menu.offsetHeight : rect.bottom + gap) + "px";
+  menu.scrollTop = 0;
+}
+
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  const toggle = $("#grid").querySelector('[data-media-menu][aria-expanded="true"]');
+  closeMediaMenu();
+  toggle?.focus({ preventScroll: true });
+});
+window.addEventListener("scroll", closeMediaMenu, { passive: true });
+window.addEventListener("resize", closeMediaMenu);
+
 function closeSettingsMenu() {
   setSettingsMenuOpen(false);
 }
@@ -3127,10 +3189,7 @@ document.addEventListener("click", (event) => {
     closeSettingsMenu();
   }
   if (!event.target.closest(".media-actions")) {
-    for (const toggle of $("#grid").querySelectorAll("[data-media-menu]")) {
-      toggle.parentElement.querySelector(".media-menu").classList.add("hidden");
-      toggle.setAttribute("aria-expanded", "false");
-    }
+    closeMediaMenu();
   }
 });
 const scrollObserver = new IntersectionObserver((entries) => {
@@ -3204,22 +3263,12 @@ $("#grid").addEventListener("click", async (event) => {
   }
   const menuToggle = event.target.closest("[data-media-menu]");
   if (menuToggle) {
-    const menu = menuToggle.parentElement.querySelector(".media-menu");
-    const open = menu.classList.contains("hidden");
-    for (const toggle of $("#grid").querySelectorAll("[data-media-menu]")) {
-      toggle.parentElement.querySelector(".media-menu").classList.add("hidden");
-      toggle.setAttribute("aria-expanded", "false");
-    }
-    menu.classList.toggle("hidden", !open);
-    menuToggle.setAttribute("aria-expanded", String(open));
+    toggleMediaMenu(menuToggle);
     return;
   }
   const mediaAction = event.target.closest("[data-media-action]");
   if (mediaAction) {
-    for (const toggle of $("#grid").querySelectorAll("[data-media-menu]")) {
-      toggle.parentElement.querySelector(".media-menu").classList.add("hidden");
-      toggle.setAttribute("aria-expanded", "false");
-    }
+    closeMediaMenu();
     const sourceFiles = state.activeTab === "hidden" ? state.hiddenFiles : state.activeTab === "recycleBin" ? state.recycleFiles : state.files;
     const file = sourceFiles.find((item) => item.file_id === mediaAction.dataset.fileId);
     if (!file) return;
