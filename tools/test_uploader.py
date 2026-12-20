@@ -481,7 +481,7 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(dashboard.lines()[1], "Overall: 14 B / 14 B (100.0%)")
         self.assertEqual(self.db.execute("SELECT count(*) FROM finished").fetchone()[0], 3)
 
-    async def test_current_uploads_only_while_sending_originals(self):
+    async def test_current_upload_shows_both_lanes_between_transfers(self):
         root = self.path.parent / ".bean-uploader"
         root.mkdir()
         board = backup.Dashboard()
@@ -492,31 +492,74 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(backup, "report_status", lambda rows, active=(): launcher.publish_status(marker, rows, active)):
             first.start(self.path, 4)
             second.start(video, 12)
-            self.assertEqual(launcher.current_uploads(), [])
-            client = SimpleNamespace()
+            second.display("Part 1/3", 3, force=True)
+            for stage in ("Checking parts", "Preparing previews", "Saving JSON"):
+                first.display(stage, 4, force=True)
+                self.assertEqual(launcher.current_uploads(), [
+                    f"Small [0/1] {self.path} | {stage} | 100.0%",
+                    f"Large [0/1] {video} | Part 1/3 | 25.0%"])
+            first.finish(True)
+            self.assertEqual(launcher.current_uploads()[0], "Small [1/1] Idle")
 
-            async def transfer(peer, document, **kwargs):
-                if document.name == "part":
-                    self.assertEqual(launcher.current_uploads(), [f"{video} | Part 1/3 | 0.0%"])
-                    await send("small", first, "Part 1/1")
-                    self.assertEqual(len(launcher.current_uploads()), 1)
-                elif document.name == "small":
-                    self.assertEqual(len(launcher.current_uploads()), 2)
-                    self.assertIn(str(self.path), launcher.current_uploads()[0])
-                else:
-                    self.assertEqual(launcher.current_uploads(), [])
-                return SimpleNamespace(id=42)
+    async def test_rescan_wakes_idle_lane_and_skips_inflight_and_partial_files(self):
+        folder = self.path.parent
+        history = backup.MobileHistory(self.db, folder / "missing", folder)
+        started, release = asyncio.Event(), asyncio.Event()
+        added = folder / "new.pdf"
+        original = self.send_file
 
-            client.send_file = transfer
+        async def transfer(peer, document, **kwargs):
+            if document.getvalue() == b"1234":
+                started.set()
+                await release.wait()
+            if peer == "JSON" and json.loads(document.getvalue())["parts"][0]["path"] == str(added):
+                release.set()
+            return await original(peer, document, **kwargs)
 
-            async def send(name, progress, stage):
-                return await backup.send(client, "Bin", b"data", name, "tag", lambda: False,
-                                         lambda: None, progress, stage)
+        async def rescan(known):
+            await started.wait()
+            if not added.exists():
+                added.write_bytes(b"pdf")
+                (folder / "busy").write_bytes(b"x")
+                (folder / "busy.aria2").touch()
+            return await backup.scan_pending(self.db, [str(folder)], folder / "config", history,
+                                             set(), lambda: False, known=known)
 
-            await send("part", second, "Part 1/3")
-            await send("preview", second, "")
-            await send("manifest.json", second, "")
-            self.assertEqual(launcher.current_uploads(), [])
+        with patch.object(backup, "RESCAN_SECONDS", 0.01), patch.object(self, "send_file", transfer):
+            board = await asyncio.wait_for(backup.upload_queues(
+                self, self.db, "Bin", "JSON", {self.path: backup.snapshot(self.path)},
+                lambda: False, history, rescan=rescan), 5)
+        self.assertEqual([lane.completed for lane in board.lanes], [1, 1])
+        self.assertEqual(self.sent.count(("Bin", b"pdf")), 1)
+        self.assertEqual(self.sent.count(("Bin", b"1234")), 1)
+
+    async def test_new_files_take_priority_without_interrupting_current_file(self):
+        folder = self.path.parent
+        files = [folder / name for name in ("one", "two", "fresh")]
+        for path in files:
+            path.write_bytes(b"x")
+        pending = {p: backup.snapshot(p) for p in files[:2]}
+        order = []
+
+        async def rescan(known):
+            if files[2] in known:
+                return {}
+            return {files[2]: backup.snapshot(files[2])}
+
+        async def upload(client, db, media, manifests, path, updating, initial, history, progress):
+            order.append(path)
+            progress.start(path, 1)
+            if len(order) == 1:
+                while files[2] not in pending:
+                    await asyncio.sleep(0.005)
+            return True
+
+        with patch.object(backup, "RESCAN_SECONDS", 0.01), patch.object(backup, "upload_file", upload):
+            board = await asyncio.wait_for(backup.upload_queues(
+                self, self.db, "Bin", "JSON", pending, lambda: False, None, rescan=rescan), 3)
+        self.assertEqual(order[1], files[2])
+        self.assertEqual(set(order), set(files))
+        self.assertEqual(board.lanes[0].completed, 3)
 
     @unittest.skipUnless(os.name == "posix", "Ubuntu backup")
     async def test_desktop_transfer_ignores_stale_markers(self):

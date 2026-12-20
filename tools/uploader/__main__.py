@@ -218,10 +218,10 @@ def show_status(current=False):
                 print("\033[2J\033[H", end="")
             if current:
                 if rows:
-                    print("Sending to Telegram", flush=True)
+                    print("Telegram backup · current queues", flush=True)
                 else:
                     rows = status_lines()
-                    print("No original file in transit." if rows else "No desktop file is being sent to Telegram.", flush=True)
+                    print("Waiting for upload queues." if rows else "No desktop file is being sent to Telegram.", flush=True)
             elif not rows:
                 print("No active desktop upload or scan.")
                 return
@@ -317,7 +317,7 @@ def main():
     parser.add_argument("--once", action="store_true", help="Exit after one scan")
     parser.add_argument("--check", action="store_true", help="Only check for updates")
     parser.add_argument("--status", action="store_true", help="View desktop upload progress without starting a backup")
-    parser.add_argument("--current-upload", action="store_true", help="Watch original files currently being sent to Telegram")
+    parser.add_argument("--current-upload", action="store_true", help="Watch both upload queues through file transfer, preview and JSON confirmation")
     parser.add_argument("--redo-thumbnails", action="store_true", help="Repair missing thumbnails for existing backups only")
     args = parser.parse_args()
     if args.redo_thumbnails:

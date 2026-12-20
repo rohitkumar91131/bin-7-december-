@@ -63,6 +63,7 @@
         <h2>Automatic backup on Linux</h2>
         <p>On Ubuntu and other systemd desktops, V18 defaults to automatic backup. During setup, press Enter to accept or type <b>n</b> for manual uploads. On the first normal run after an upgrade, existing accounts get automatic backup unless a service is already configured. An earlier OFF choice stays OFF.</p>
         <p>ON enables your user services at boot, even before login. The uploader checks again 60 seconds after each completed run. OFF stops the automatic service and disables its next start. Separate manual uploads keep running.</p>
+        <p>From V23, Linux desktop uploads also check selected folders during long transfers. Each background check starts after a 60-second wait. New files get a 30-second stability check and move ahead of waiting files in their size group. Current uploads shows both queues through preview creation and JSON confirmation.</p>
         <div id="automaticCommands"></div>
       </div>
       <h2>Run and manage</h2>

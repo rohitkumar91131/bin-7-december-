@@ -70,14 +70,16 @@ In Gallery Settings, use **Copy Current Upload Command** and paste it in a secon
 python3 -I "$HOME/.bean-uploader/uploader.zip" --current-upload
 ```
 
-Version 16 shows the full local paths of original files being sent to Telegram, including
-both parallel workers and the updated standalone Ubuntu backup script. The view stays
-open between transfers. Scans, retry waits, previews and JSON are excluded. Press Ctrl+C
-to close it. A redirected command prints one snapshot. Very short transfers may finish
-between refreshes.
+V23 shows both Small and Large queues, including idle workers, preview creation,
+verification, retry waits and JSON confirmation. It also shows active transfers
+from the standalone Ubuntu backup script. Ctrl+C closes the view. A redirected
+command prints one snapshot. Launching without options while a backup runs
+opens the full dashboard.
 
-In V20, launching again without options opens the existing backup dashboard.
-When no original file is in transit, --current-upload also shows the dashboard.
+On Linux desktops, the uploader waits 60 seconds between background checks of
+selected folders while transfers are running. New files get a 30-second stability
+check and go ahead of the backlog in their size class. An active file continues
+until completion. At startup, recent small files are processed first.
 Queue countdowns refresh every five seconds during rate limits and network retries.
 Leave the backup running to resume automatically.
 

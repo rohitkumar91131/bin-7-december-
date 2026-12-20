@@ -14,6 +14,7 @@ import time
 import subprocess
 
 import previews
+from collections import deque
 from contextlib import closing
 from itertools import islice
 from pathlib import Path
@@ -26,6 +27,7 @@ def report_status(rows, active=()):
 
 CHUNK = 10 * 1024 * 1024
 STABLE_SECONDS = 30
+RESCAN_SECONDS = 60
 DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".partial", ".download", ".opdownload",
                      ".tmp", ".temp", ".aria2", ".filepart", ".!ut", ".!qb", ".bc!",
                      ".td", ".td.cfg", ".ytdl", ".crswap")
@@ -315,7 +317,7 @@ def files(folders, root, denied=None):
         yield path
 
 
-async def scan_pending(db, folders, root, history, denied, updating):
+async def scan_pending(db, folders, root, history, denied, updating, *, known=None):
     pending = {}
     checked = backed_up = pending_bytes = 0
     status = {"folder": "Starting…", "downloads": set()}
@@ -346,7 +348,7 @@ async def scan_pending(db, folders, root, history, denied, updating):
                 break
         return group
 
-    monitor = asyncio.create_task(heartbeat())
+    monitor = asyncio.create_task(heartbeat()) if known is None else None
     try:
         while not updating():
             group = await asyncio.to_thread(batch)
@@ -358,7 +360,7 @@ async def scan_pending(db, folders, root, history, denied, updating):
                 for path, initial in group:
                     checked += 1
                     size, stamp = initial[2:4]
-                    if not size:
+                    if not size or (known is not None and known.get(path) == initial):
                         continue
                     if history.done(path, size, stamp) or finished(db, file_key(path, size, stamp)):
                         backed_up += 1
@@ -370,12 +372,14 @@ async def scan_pending(db, folders, root, history, denied, updating):
             initial = pending.pop(path, None)
             if initial:
                 pending_bytes -= initial[2]
-        report("Scan stopped" if updating() else "Scan complete")
+        if monitor:
+            report("Scan stopped" if updating() else "Scan complete")
         return pending
     finally:
         cancelled.set()
-        monitor.cancel()
-        await asyncio.gather(monitor, return_exceptions=True)
+        if monitor:
+            monitor.cancel()
+            await asyncio.gather(monitor, return_exceptions=True)
 
 
 async def channel(client, title, saved):
@@ -444,9 +448,10 @@ class Dashboard:
             return
         self.last = now
         rows = self.lines()
-        active = [f"{lane.path} | {lane.stage} | {100 * lane.current / lane.size:.1f}%"
-                  for lane in self.lanes if lane.sending and lane.size]
-        report_status(rows, active)
+        current = [f"{lane.label} [{lane.completed}/{lane.total_files}] "
+                   + (f"{lane.path} | {lane.stage} | {100 * lane.current / lane.size:.1f}%"
+                      if lane.size else lane.stage) for lane in self.lanes]
+        report_status(rows, current)
         width, height = shutil.get_terminal_size()
         if tty and width > 1:
             rows = [row[i:i + width - 1] for row in rows for i in range(0, len(row), width - 1)]
@@ -464,7 +469,6 @@ class UploadProgress:
         self.size = self.offset = self.current = 0
         self.label = label
         self.stage = "Waiting" if total_files else "Idle"
-        self.sending = False
         self.name = ""
         self.dashboard = dashboard or Dashboard()
         self.dashboard.lanes.append(self)
@@ -482,7 +486,6 @@ class UploadProgress:
 
     def start(self, path, size):
         self.size, self.offset = size, 0
-        self.sending = False
         self.path = str(path.absolute())
         self.name = "".join(c for c in path.name if c.isprintable())
         self.display("Starting", 0, force=True)
@@ -542,16 +545,10 @@ async def send(client, peer, data, name, tag, updating, guard, progress=None, st
         document = io.BytesIO(data)
         document.name = name
         if callback:
-            progress.sending = True
             callback(0, len(data))
-        try:
-            message = await client.send_file(peer, document, caption=tag, force_document=True,
-                                             progress_callback=callback)
-            return message.id
-        finally:
-            if callback:
-                progress.sending = False
-                progress.dashboard.render(force=True)
+        message = await client.send_file(peer, document, caption=tag, force_document=True,
+                                         progress_callback=callback)
+        return message.id
 
     return await retry(request, updating, guard, progress)
 
@@ -796,19 +793,26 @@ async def upload_file(client, db, media, manifests, path, updating, initial=None
         return True
 
 
-async def upload_queues(client, db, media, manifests, pending, updating, history):
-    # One worker per size class. All SQLite transactions are synchronous and
-    # contain no await, so neither worker can commit the other's changes.
-    small, large = [], []
-    for path, initial in pending.items():
-        queue = small if initial[2] <= CHUNK else large
-        queue.append((path, initial))
+async def upload_queues(client, db, media, manifests, pending, updating, history, *, rescan=None):
+    # Both lanes and the scan share one event loop. SQLite transactions never span an await.
     dashboard = Dashboard()
+    queues = {UploadProgress(0, 0, label, dashboard): deque() for label in ("Small", "Large")}
+    small, large = queues
 
-    async def worker(queue, progress):
-        for path, initial in queue:
-            if updating():
-                break
+    def enqueue(entries):
+        # A new batch goes ahead of the backlog, without interrupting an active transfer.
+        for path, initial in reversed(entries.items()):
+            lane = small if initial[2] <= CHUNK else large
+            queues[lane].appendleft((path, initial))
+            lane.total_files += 1
+            lane.total_bytes += initial[2]
+            if not lane.size:
+                lane.stage = "Waiting"
+
+    async def worker(progress):
+        queue = queues[progress]
+        while queue and not updating():
+            path, initial = queue.popleft()
             try:
                 success = await upload_file(client, db, media, manifests, path, updating,
                                             initial, history, progress)
@@ -820,15 +824,45 @@ async def upload_queues(client, db, media, manifests, pending, updating, history
             progress.finish(success)
             await asyncio.sleep(0)
 
-    tasks = []
-    for label, queue in (("Small", small), ("Large", large)):
-        lane = UploadProgress(len(queue), sum(info[2] for _, info in queue), label, dashboard)
-        tasks.append(asyncio.create_task(worker(queue, lane)))
+    async def discover():
+        await asyncio.sleep(RESCAN_SECONDS)
+        fresh = await rescan(pending)
+        if fresh:
+            # upload_file checks the snapshot again before sending any bytes.
+            await asyncio.sleep(STABLE_SECONDS)
+        return fresh
+
+    enqueue(pending)
+    # On restart, recent small files should not sit behind a large dependency tree.
+    if rescan:
+        queues[small] = deque(sorted(queues[small], key=lambda item: item[1][4], reverse=True))
+    workers = {}
+    scan = None
     try:
         dashboard.render(force=True)
-        await asyncio.gather(*tasks)
+        while not updating():
+            for lane, queue in queues.items():
+                if queue and lane not in workers:
+                    workers[lane] = asyncio.create_task(worker(lane))
+            if not workers:
+                break
+            if rescan and scan is None:
+                scan = asyncio.create_task(discover())
+            tasks = list(workers.values()) + ([scan] if scan else [])
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for lane, task in list(workers.items()):
+                if task in done:
+                    task.result()
+                    del workers[lane]
+            if scan in done:
+                fresh = scan.result()
+                scan = None
+                if fresh:
+                    pending.update(fresh)
+                    enqueue(fresh)
+                    dashboard.render(force=True)
     finally:
-        # Do not disconnect the shared client while another worker is active.
+        tasks = list(workers.values()) + ([scan] if scan else [])
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
@@ -946,7 +980,12 @@ async def upload(root, reselect, updating, credentials=False, setup=None, redo=F
                     report_status([f"{len(pending)} pending · Download stability check: {remaining}s left"])
                     print(f"Download stability check: {remaining}s left", flush=True)
                     await asyncio.sleep(min(5, remaining))
-            await upload_queues(client, db, media, manifests, pending, updating, history)
+            async def rescan(known):
+                return await scan_pending(db, config["folders"], root, history, denied.copy(), updating,
+                                          known=known)
+
+            await upload_queues(client, db, media, manifests, pending, updating, history,
+                                rescan=rescan if sys.platform == "linux" and not os.getenv("TERMUX_VERSION") else None)
             if request.exists() and not updating():
                 await repair(repair_batch)
         finally:
