@@ -1,3 +1,4 @@
+import { createPreviewSync } from "./card-preview-sync.js";
 import { openMediaEditor } from "./media-editor.js";
 import { setupPhotoDetails } from "./photo-details.js";
 import { shareOriginal } from "./share.js";
@@ -1071,6 +1072,7 @@ async function activateTelegram(user) {
   uploadAccount = String(user.id);
   await loadCardPreviews();
   await loadLocalFiles();
+  syncCardPreviews();
   if (view) restoreGalleryView(view).catch(error => console.warn("Could not restore gallery view", error));
   try { await syncFoldersChannel(); }
   catch (error) { console.warn("Folder-channel sync failed; keeping the Telegram session active", error); }
@@ -1081,7 +1083,7 @@ async function activateTelegram(user) {
   if (state.liveTimer) clearInterval(state.liveTimer);
   state.liveTimer = setInterval(pollNewJson, 5 * 60 * 1000);
   if (state.likesTimer) clearInterval(state.likesTimer);
-  state.likesTimer = setInterval(syncLikes, 5 * 60 * 1000);
+  state.likesTimer = setInterval(() => { syncLikes(); syncCardPreviews(); }, 5 * 60 * 1000);
   if (!historyComplete) setTimeout(syncHistory, 1000);
 }
 
@@ -1787,19 +1789,58 @@ function fileCard(file, tag = "button") {
   return card;
 }
 
-// Index only the keys at login. Load edited images lazily like other card previews.
-const cardPreviews = new Map();
-const cardPreviewKey = file => `card-preview:${uploadAccount}:${file.file_id}`;
+let previewSync;
+let cardPreviews = new Map();
 
 async function loadCardPreviews() {
+  previewSync?.stop();
   const prefix = `card-preview:${uploadAccount}:`;
   const keys = await dbRequest("meta", "readonly", "getAllKeys", IDBKeyRange.bound(prefix, prefix + "\uffff"));
-  cardPreviews.clear();
-  for (const key of keys) cardPreviews.set(key, 1);
+  let ready = false;
+  previewSync = createPreviewSync({
+    db: await dbReady, account: uploadAccount, client: state.client, digest,
+    changed(rows) {
+      const next = new Map();
+      for (const [id, row] of rows) {
+        if (row.type !== "reset") next.set(id, row.hash || "legacy");
+      }
+      const different = next.size !== cardPreviews.size || [...next].some(([id, version]) => cardPreviews.get(id) !== version);
+      cardPreviews = next;
+      if (ready && different) {
+        render(false, true);
+        $("#previewDownloads [data-saved-actions]")?.dispatchEvent(new Event("previewchange"));
+      }
+    },
+  });
+  await previewSync.init(keys);
+  ready = true;
 }
 
+async function syncCardPreviews(notify = false) {
+  const session = previewSync;
+  if (!session) return;
+  try {
+    await session.sync();
+    if (session !== previewSync) return;
+    // Retry cards that first appeared while their Telegram file was offline.
+    if (document.querySelector(".card[data-asset-version^='custom:'] [data-preview-disabled]")) {
+      for (const card of state.cards.values()) {
+        if (card.dataset.assetVersion.startsWith("custom:") && card.querySelector("[data-preview-disabled]")) {
+          card.dataset.assetVersion = "";
+        }
+      }
+      render(false, true);
+    }
+    if (notify) showActionToast("Gallery previews synced with Telegram");
+  } catch (error) {
+    console.warn("Gallery preview sync will retry", error);
+    if (session === previewSync) showActionToast("Preview sync pending. Will retry automatically.", "error");
+  }
+}
+window.addEventListener("online", () => syncCardPreviews());
+
 function hasCardPreview(file) {
-  if (cardPreviews.has(cardPreviewKey(file))) return true;
+  if (cardPreviews.has(file.file_id)) return true;
   return Boolean(file.assets?.length || (file.parts?.length && (file.extension === "csv" || canRebuild(file))));
 }
 
@@ -1854,7 +1895,7 @@ async function previewBlob(file, asset) {
 async function loadPreview(media, file) {
   const mobile = matchMedia("(max-width: 760px)").matches;
   const isVideo = isVideoFile(file);
-  const key = cardPreviewKey(file);
+  const key = file.file_id;
   const custom = cardPreviews.has(key);
   const asset = previewAsset(file, media instanceof HTMLVideoElement);
   if (!custom && !asset) {
@@ -1865,7 +1906,7 @@ async function loadPreview(media, file) {
   media.dataset.previewLoading = "true";
   let previewUrl = null;
   try {
-    let blob = custom ? await getMeta(key) : await previewBlob(file, asset);
+    let blob = custom ? await previewSync.blob(key) : await previewBlob(file, asset);
     if (!custom && mobile && isVideo && blob.type.startsWith("image/") && blob.type !== "image/svg+xml") {
       const bitmap = await createImageBitmap(blob);
       const scale = Math.min(1, 320 / Math.max(bitmap.width, bitmap.height));
@@ -1902,7 +1943,7 @@ async function loadPreview(media, file) {
 }
 
 function assetVersion(file) {
-  const version = cardPreviews.get(cardPreviewKey(file));
+  const version = cardPreviews.get(file.file_id);
   if (version) return "custom:" + version;
   return (file.assets || []).map(a => a.asset_id + ":" + a.telegram_message_id).join(",");
 }
@@ -1913,7 +1954,7 @@ function makeCard(file) {
   const isVideo = isVideoFile(file);
   const hasPreview = hasCardPreview(file);
   const mobile = matchMedia("(max-width: 760px)").matches;
-  const playClip = isVideo && !mobile && !cardPreviews.has(cardPreviewKey(file)) && file.assets?.some((asset) => asset.kind === "preview");
+  const playClip = isVideo && !mobile && !cardPreviews.has(file.file_id) && file.assets?.some((asset) => asset.kind === "preview");
   const image = hasPreview ? document.createElement(playClip ? "video" : "img") : fileCard(file);
   image.classList.add("thumb");
   image.dataset.openFile = file.file_id;
@@ -2225,6 +2266,7 @@ async function syncHistory() {
     try { await syncFoldersChannel(); }
     catch (error) { console.warn("Folder-channel manual sync failed", error); }
     await syncLikes();
+    await syncCardPreviews(true);
     say("Checking recent JSON manifests…");
     const recentMessages = Array.from(await state.client.getMessages(state.jsonPeer, { limit: 60 }));
     for (const message of recentMessages.slice().reverse()) {
@@ -2526,20 +2568,17 @@ function showPreviewDownloads(file, request) {
   const clip = video && previewAsset(file, true);
   const hasClip = clip?.kind === "preview";
   const stem = file.display_name.replace(/\.[^.]+$/, "");
-  const key = cardPreviewKey(file);
+  const key = file.file_id;
   const savedActions = document.createElement("span");
+  savedActions.dataset.savedActions = "";
   savedActions.style.display = "contents";
   async function setPreview(blob) {
     if (request !== viewerRequest) return;
-    if (blob) await setMeta(key, blob);
-    else await dbRequest("meta", "readwrite", "delete", key);
-    if (key !== cardPreviewKey(file)) return;
-    if (blob) cardPreviews.set(key, Date.now());
-    else cardPreviews.delete(key);
-    render(false, true);
-    if (request !== viewerRequest) return;
-    refreshSavedActions();
-    showActionToast(blob ? "Gallery preview saved in this browser" : "Default preview restored");
+    const session = previewSync;
+    await session.save(key, blob);
+    if (session !== previewSync) return;
+    showActionToast(blob ? "Preview saved · syncing to Telegram…" : "Default restored · syncing to Telegram…");
+    syncCardPreviews(true);
   }
   function refreshSavedActions() {
     savedActions.replaceChildren();
@@ -2548,7 +2587,7 @@ function showPreviewDownloads(file, request) {
     download.textContent = "Download saved preview";
     download.onclick = async () => {
       try {
-        const blob = await getMeta(key);
+        const blob = await previewSync.blob(key);
         downloadBlob({ display_name: `${stem}-saved.${await previewExtension(blob)}` }, blob);
       } catch { showActionToast("Saved preview unavailable", "error"); }
     };
@@ -2603,6 +2642,7 @@ function showPreviewDownloads(file, request) {
   if (still || hasClip || ((video || photoExtensions.has(file.extension)) && file.original_size <= PREVIEW_LIMIT)) {
     add("Edit thumbnail", still || (hasClip ? clip : null), { edit: "thumbnail" });
   }
+  savedActions.addEventListener("previewchange", refreshSavedActions);
   refreshSavedActions();
   if ($("#previewDownloads").childElementCount || savedActions.childElementCount) $("#previewDownloads").append(savedActions);
 }
@@ -3140,6 +3180,8 @@ $("#clear").addEventListener("click", async () => {
   await refreshPwaControls();
 });
 $("#logout").addEventListener("click", async () => {
+  previewSync?.stop();
+  previewSync = null;
   uploadAccount = null;
   cardPreviews.clear();
   try { sessionStorage.removeItem(RELOAD_VIEW_KEY); } catch {}

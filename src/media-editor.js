@@ -99,7 +99,7 @@ export function openMediaEditor(source, file, blob, action, download, setPreview
     save.className = "secondary";
     apply.textContent = "Set " + action;
     save.after(apply);
-    find("fieldset p").append(" Set changes the gallery card on this browser only.");
+    find("fieldset p").append(" Set saves this preview to Telegram Saved Messages and syncs your gallery across devices.");
   }
   let turns = 0, width = originalWidth, height = originalHeight;
   let crop, drag;
