@@ -415,6 +415,13 @@ def save_task_queues(root, queues):
 
 
 async def process_video_tasks(client, task_peer, media, manifests, db, root, updating):
+    poll_marker = root / "task-poll.json"
+    try:
+        last_poll = float(json.loads(poll_marker.read_text(encoding="utf-8")).get("checked_at", 0))
+    except (OSError, ValueError, TypeError, AttributeError):
+        last_poll = 0
+    if time.time() - last_poll < 300:
+        return
     queue_dir = root / "video-downloads"
     queue_dir.mkdir(mode=0o700, exist_ok=True)
     queues = {}
@@ -450,14 +457,25 @@ async def process_video_tasks(client, task_peer, media, manifests, db, root, upd
                 known.add(request_id)
         except (ValueError, AttributeError, TypeError):
             continue
+    poll_marker.write_text(json.dumps({"checked_at": time.time()}) + "\n", encoding="utf-8")
     queues["pending"].extend(incoming)
     save_task_queues(root, queues)
+    async def publish(item):
+        message_id = item.get("telegram_message_id")
+        if message_id:
+            try:
+                await client.edit_message(task_peer, int(message_id), json.dumps(item, ensure_ascii=False))
+            except Exception as error:
+                print(f"Could not update TASK status for {item.get('id')}: {error}", flush=True)
+    for item in incoming:
+        await publish(item)
     while queues["pending"] and not updating():
         item = queues["pending"].pop(0)
         item["status"] = "in_progress"
         item["started_at"] = time.time()
         queues["in_progress"].append(item)
         save_task_queues(root, queues)
+        await publish(item)
         target = queue_dir / item["id"]
         target.mkdir(mode=0o700, exist_ok=True)
         downloader = shutil.which("gallery-dl" if item["platform"] == "instagram" else "yt-dlp")
@@ -473,6 +491,7 @@ async def process_video_tasks(client, task_peer, media, manifests, db, root, upd
                 queues["completed"].append(item)
                 queues["completed"] = queues["completed"][-1000:]
                 save_task_queues(root, queues)
+                await publish(item)
                 continue
         if item["platform"] == "instagram":
             command = [downloader, "--cookies-from-browser", "chrome", "-D", str(target), item["url"]]
@@ -497,6 +516,7 @@ async def process_video_tasks(client, task_peer, media, manifests, db, root, upd
         queues["completed"].append(item)
         queues["completed"] = queues["completed"][-1000:]
         save_task_queues(root, queues)
+        await publish(item)
 
 
 def amount(size):

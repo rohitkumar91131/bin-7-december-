@@ -48,7 +48,7 @@
     <div id="sentinel" class="sentinel hidden" aria-hidden="true"></div>
   </main>
 
-  <div id="downloadVideoModal" class="veil hidden"><form id="downloadVideoForm" class="login"><h2>Download a video</h2><p class="sub">Paste an Instagram Reel or YouTube video link. Ubuntu uploader processes the queue and saves the media to Bin.</p><label>Video URL<input id="downloadVideoUrl" type="url" required placeholder="https://…"></label><div id="downloadVideoError" class="error"></div><button id="submitDownloadVideo" type="submit">Add to download queue</button><button id="closeDownloadVideo" type="button" class="secondary">Cancel</button></form></div>
+  <div id="downloadVideoModal" class="veil hidden"><form id="downloadVideoForm" class="login"><h2>Download a video</h2><p class="sub">Paste an Instagram Reel or YouTube video link. Ubuntu uploader checks the queue every 5 minutes and saves downloaded media to Bin.</p><label>Video URL<input id="downloadVideoUrl" type="url" required placeholder="https://…"></label><div id="downloadVideoStatus" class="sub" aria-live="polite">Ubuntu queue status will appear here.</div><div id="downloadVideoError" class="error"></div><button id="submitDownloadVideo" type="submit">Add to download queue</button><button id="closeDownloadVideo" type="button" class="secondary">Cancel</button></form></div>
   <div id="login" class="veil hidden"><form id="loginForm" class="login">
     <h2>Connect Telegram</h2>
     <p class="sub">Sign in with the Telegram account that can access both backup chats. Your login and gallery index stay in this browser.</p>

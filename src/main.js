@@ -37,7 +37,7 @@ const PREVIEWS_VISIBLE_STORAGE_KEY = "bean-gallery-previews-visible";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "recycle-bin-icon.png", "show-preview-icon.png", "hide-preview-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "download-uploader-icon.png", "download-uploader-icon.svg", "copy-run-command-icon.png", "upload-status-icon.png", "sort-new-files-icon.png", "resume-gallery-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
-const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], newlyImportedFiles: [], selectedNewItemIds: new Set(), sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
+const state = { client: null, binPeer: null, jsonPeer: null, taskPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], newlyImportedFiles: [], selectedNewItemIds: new Set(), sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
 try { state.currentFolderId = localStorage.getItem(CURRENT_FOLDER_STORAGE_KEY) || null; } catch {}
 try { state.previewsVisible = localStorage.getItem(PREVIEWS_VISIBLE_STORAGE_KEY) !== "false"; } catch {}
 document.body.classList.toggle("previews-hidden", !state.previewsVisible);
@@ -632,12 +632,35 @@ async function ensureDeleteChannel() {
   return peer;
 }
 async function ensureTaskChannel() {
+  if (state.taskPeer) return state.taskPeer;
   const dialogs = Array.from(await state.client.getDialogs({ limit: 1000 }));
   let dialog = dialogs.find((item) => String(item.title || item.entity?.title || "").trim().toLowerCase() === "task");
   let peer = dialog?.entity || null;
   if (!peer) peer = await state.client.createChannel({ title: "TASK", about: "Private Bean Gallery video download requests", megagroup: false });
   if (!peer) throw new Error("Could not open the Telegram TASK channel.");
-  return peer;
+  state.taskPeer = peer;
+  return state.taskPeer;
+}
+async function pollTaskStatus() {
+  if (!state.client) return;
+  try {
+    const peer = await ensureTaskChannel();
+    const messages = Array.from(await state.client.getMessages(peer, { limit: 30 }));
+    let latest = null;
+    for (const message of messages) {
+      try {
+        const item = JSON.parse(message.message || "");
+        if (item.schema === "bean-video-download-v1") { latest = item; break; }
+      } catch {}
+    }
+    const target = $("#downloadVideoStatus");
+    if (!latest) { target.textContent = "Ubuntu queue is ready · checks every 5 minutes"; return; }
+    const labels = { pending: "waiting for Ubuntu", in_progress: "downloading / uploading", completed: "completed · sent to Bin", failed: "failed" };
+    const status = labels[latest.status] || "queued";
+    const time = latest.completed_at || latest.started_at || latest.created_at;
+    const when = time ? new Date(typeof time === "number" ? time * 1000 : time).toLocaleTimeString() : "";
+    target.textContent = `Latest ${latest.platform || "video"} request: ${status}${when ? ` · ${when}` : ""}${latest.error ? ` · ${latest.error}` : ""} · uploader checks every 5 minutes`;
+  } catch (error) { $("#downloadVideoStatus").textContent = `Could not read Ubuntu queue status: ${error.message}`; }
 }
 async function recycleFilesFromRecords(records, peer) {
   const files = [];
@@ -1087,9 +1110,9 @@ async function activateTelegram(user) {
   await loadLocalFiles();
   uploads.resume();
   say(`Connected as ${user.firstName || user.username || "Telegram user"}. New JSON check runs every 5 minutes.`);
-  await pollNewJson();
+  await Promise.allSettled([pollNewJson(), pollTaskStatus()]);
   if (state.liveTimer) clearInterval(state.liveTimer);
-  state.liveTimer = setInterval(pollNewJson, 5 * 60 * 1000);
+  state.liveTimer = setInterval(() => { pollNewJson(); pollTaskStatus(); }, 5 * 60 * 1000);
   if (state.likesTimer) clearInterval(state.likesTimer);
   state.likesTimer = setInterval(() => { syncLikes(); syncCardPreviews(); }, 5 * 60 * 1000);
   if (!historyComplete) setTimeout(syncHistory, 1000);
@@ -3015,6 +3038,7 @@ downloadUploader.addEventListener("click", () => {
 $("#downloadVideo").addEventListener("click", () => {
   closeSettingsMenu();
   $("#downloadVideoError").textContent = "";
+  pollTaskStatus();
   $("#downloadVideoModal").classList.remove("hidden");
   $("#downloadVideoUrl").focus();
 });
