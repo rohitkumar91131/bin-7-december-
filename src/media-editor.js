@@ -13,11 +13,11 @@ function draw(canvas, source, turns, crop, scale = 1) {
   ctx.restore();
 }
 
-async function exportImage(source, blob, turns, crop, signal, progress) {
+async function exportImage(source, blob, turns, crop, signal, progress, scale = 1, still = false) {
   const canvas = document.createElement("canvas");
-  canvas.width = crop.width;
-  canvas.height = crop.height;
-  if (blob.type === "image/gif" && window.ImageDecoder) {
+  canvas.width = Math.max(1, Math.round(crop.width * scale));
+  canvas.height = Math.max(1, Math.round(crop.height * scale));
+  if (!still && blob.type === "image/gif" && window.ImageDecoder) {
     const { GIFEncoder, applyPalette, quantize } = await import("gifenc");
     const decoder = new ImageDecoder({ data: await blob.arrayBuffer(), type: blob.type });
     try {
@@ -30,7 +30,7 @@ async function exportImage(source, blob, turns, crop, signal, progress) {
         const { image } = await decoder.decode({ frameIndex: i });
         try {
           ctx.clearRect(0, 0, canvas.width, canvas.height);
-          draw(canvas, image, turns, crop);
+          draw(canvas, image, turns, crop, scale);
           const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
           const palette = quantize(data, 256, { format: "rgba4444", oneBitAlpha: true });
           const transparentIndex = palette.findIndex(color => color[3] === 0);
@@ -45,12 +45,14 @@ async function exportImage(source, blob, turns, crop, signal, progress) {
       return new Blob([gif.bytesView()], { type: "image/gif" });
     } finally { decoder.close(); }
   }
-  draw(canvas, source, turns, crop);
+  draw(canvas, source, turns, crop, scale);
   const type = blob.type === "image/jpeg" ? "image/jpeg" : "image/png";
   return new Promise(resolve => canvas.toBlob(resolve, type, 0.96));
 }
 
-export function openMediaEditor(source, file, blob, action, download) {
+export function openMediaEditor(source, file, blob, action, download, setPreview) {
+  const gif = action === "GIF";
+  const thumbnail = action === "thumbnail";
   const video = source instanceof HTMLVideoElement;
   const originalWidth = video ? source.videoWidth : source.naturalWidth || source.width;
   const originalHeight = video ? source.videoHeight : source.naturalHeight || source.height;
@@ -90,6 +92,15 @@ export function openMediaEditor(source, file, blob, action, download) {
   const save = find("[data-save]");
   const status = find('[role="status"]');
   const tools = find("fieldset");
+  const apply = document.createElement("button");
+  if (setPreview) {
+    find("strong").textContent = "Edit " + action;
+    save.textContent = "Download " + action;
+    save.className = "secondary";
+    apply.textContent = "Set " + action;
+    save.after(apply);
+    find("fieldset p").append(" Set changes the gallery card on this browser only.");
+  }
   let turns = 0, width = originalWidth, height = originalHeight;
   let crop, drag;
   const full = () => ({ left: 0, top: 0, width, height });
@@ -98,9 +109,15 @@ export function openMediaEditor(source, file, blob, action, download) {
     return w / h;
   };
 
+  function outputSize() {
+    const limit = gif ? 420 : thumbnail ? 640 : Infinity;
+    const scale = Math.min(1, limit / Math.max(crop.width, crop.height));
+    return { scale, width: Math.max(1, Math.round(crop.width * scale)), height: Math.max(1, Math.round(crop.height * scale)) };
+  }
+
   function update() {
     const percent = value => value * 100 + "%";
-    if (video) {
+    if (video && !setPreview) {
       // Most hardware encoders require even output dimensions.
       crop.width = Math.max(2, crop.width - crop.width % 2);
       crop.height = Math.max(2, crop.height - crop.height % 2);
@@ -113,7 +130,8 @@ export function openMediaEditor(source, file, blob, action, download) {
       left: percent(crop.left / width), top: percent(crop.top / height),
       width: percent(crop.width / width), height: percent(crop.height / height),
     });
-    find("output").textContent = `${crop.width} × ${crop.height} px`;
+    const size = outputSize();
+    find("output").textContent = `${size.width} × ${size.height} px`;
   }
 
   function redraw() {
@@ -204,38 +222,61 @@ export function openMediaEditor(source, file, blob, action, download) {
     source.addEventListener("loadeddata", redraw, { signal });
     source.addEventListener("seeked", redraw, { signal });
     if (source.readyState < 2) source.preload = "auto";
-    if (Number.isFinite(source.duration) && source.duration > 0) {
+    if (Number.isFinite(source.duration) && source.duration > (gif ? 3 : 0)) {
       const seek = document.createElement("input");
       seek.setAttribute("aria-label", "Preview video frame");
       seek.type = "range";
-      seek.max = source.duration;
+      seek.max = gif ? source.duration - 3 : source.duration;
+      if (gif) {
+        seek.setAttribute("aria-label", "GIF start time");
+        source.currentTime = Number(seek.max) / 2;
+        find("fieldset p").prepend("Slide to choose where the 3-second GIF starts. ");
+      }
       seek.step = "0.05";
       seek.value = source.currentTime;
       seek.oninput = () => { source.currentTime = Number(seek.value); };
       stage.after(seek);
     }
   }
-  if (blob.type === "image/gif" && !window.ImageDecoder) status.textContent = "This browser saves one frame as PNG.";
-  save.onclick = async () => {
-    tools.disabled = save.disabled = true;
+  if (!thumbnail && blob.type === "image/gif" && !window.ImageDecoder) status.textContent = "This browser saves one frame as PNG.";
+  apply.onclick = save.onclick = async event => {
+    const setting = event.currentTarget === apply;
+    tools.disabled = apply.disabled = save.disabled = true;
     const progress = value => { status.textContent = `Exporting… ${Math.round(value * 100)}%`; };
     progress(0);
     try {
-      const edited = video
-        ? await (await import("./video-export.js")).exportVideo(blob, turns, crop, signal, progress)
-        : await exportImage(source, blob, turns, crop, signal, progress);
+      const size = outputSize();
+      let edited;
+      if (gif && video) {
+        const { previewGif } = await import("./preview-gif.js");
+        edited = await previewGif(blob, (frame, total) => {
+          progress(frame / total);
+          return !signal.aborted;
+        }, {
+          ...size, start: source.currentTime,
+          drawFrame: (canvas, frame) => draw(canvas, frame, turns, crop, size.scale),
+        });
+      } else if (video && !thumbnail) {
+        edited = await (await import("./video-export.js")).exportVideo(blob, turns, crop, signal, progress);
+      } else {
+        if (gif && !window.ImageDecoder) throw new Error("GIF editing requires a browser with ImageDecoder.");
+        if (video && source.seeking) throw new Error("Wait for the frame to load and try again.");
+        edited = await exportImage(source, blob, turns, crop, signal, progress, size.scale, thumbnail);
+      }
       if (!dialog.open) return;
       if (!edited?.size) throw new Error("Couldn’t export this file.");
       const ext = edited.type.split("/")[1].replace("jpeg", "jpg");
-      download({ display_name: file.display_name.replace(/\.[^.]+$/, "") + "-edited." + ext }, edited);
+      if (setting) await setPreview(edited);
+      else download({ display_name: file.display_name.replace(/\.[^.]+$/, "") + (setPreview ? "-" + action.toLowerCase() : "-edited") + "." + ext }, edited);
       dialog.close();
     } catch (error) {
       status.textContent = error.message || "Export failed. Try another crop or browser.";
-    } finally { tools.disabled = save.disabled = false; }
+    } finally { tools.disabled = apply.disabled = save.disabled = false; }
   };
   document.body.append(dialog);
   dialog.showModal();
   crop = full();
   if (action === "rotate") rotate();
-  else { center(0.8); redraw(); }
+  else { if (!setPreview) center(0.8); redraw(); }
+  return dialog;
 }

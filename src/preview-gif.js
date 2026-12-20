@@ -21,7 +21,7 @@ function waitFor(video, event) {
   });
 }
 
-export async function previewGif(blob, progress) {
+export async function previewGif(blob, progress, edit) {
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
@@ -36,12 +36,12 @@ export async function previewGif(blob, progress) {
     }
     const canvas = document.createElement("canvas");
     const scale = Math.min(1, 420 / Math.max(video.videoWidth, video.videoHeight));
-    const width = canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-    const height = canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    const width = canvas.width = edit?.width ?? Math.max(1, Math.round(video.videoWidth * scale));
+    const height = canvas.height = edit?.height ?? Math.max(1, Math.round(video.videoHeight * scale));
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
     const gif = GIFEncoder();
     const duration = Math.min(3, video.duration);
-    const start = (video.duration - duration) / 2;
+    const start = edit ? Math.min(edit.start, video.duration - duration) : (video.duration - duration) / 2;
     const frames = Math.max(1, Math.round(duration * 10));
     for (let i = 0; i < frames; i++) {
       if (!progress(i, frames)) return null;
@@ -51,7 +51,8 @@ export async function previewGif(blob, progress) {
         video.currentTime = time;
         await seeked;
       }
-      ctx.drawImage(video, 0, 0, width, height);
+      if (edit) edit.drawFrame(canvas, video);
+      else ctx.drawImage(video, 0, 0, width, height);
       const { data } = ctx.getImageData(0, 0, width, height);
       const palette = quantize(data, 256);
       gif.writeFrame(applyPalette(data, palette), width, height, { palette, delay: 100, repeat: 0 });

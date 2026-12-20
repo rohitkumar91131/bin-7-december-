@@ -116,7 +116,7 @@ async function dbRequest(storeName, mode, method, value) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, mode);
     const store = tx.objectStore(storeName);
-    const request = method === "getAll" ? store.getAll() : method === "clear" ? store.clear() : method === "delete" ? store.delete(value) : method === "get" ? store.get(value) : store.put(value);
+    const request = method === "getAllKeys" ? store.getAllKeys(value) : method === "getAll" ? store.getAll() : method === "clear" ? store.clear() : method === "delete" ? store.delete(value) : method === "get" ? store.get(value) : store.put(value);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
@@ -1068,8 +1068,9 @@ async function activateTelegram(user) {
   const historyComplete = Boolean(await getMeta("historyComplete"));
   state.historyComplete = historyComplete;
   if (!historyComplete) $("#storageSummaryText").textContent = "Storage · parsing JSON…";
-  await loadLocalFiles();
   uploadAccount = String(user.id);
+  await loadCardPreviews();
+  await loadLocalFiles();
   if (view) restoreGalleryView(view).catch(error => console.warn("Could not restore gallery view", error));
   try { await syncFoldersChannel(); }
   catch (error) { console.warn("Folder-channel sync failed; keeping the Telegram session active", error); }
@@ -1786,7 +1787,19 @@ function fileCard(file, tag = "button") {
   return card;
 }
 
+// Index only the keys at login. Load edited images lazily like other card previews.
+const cardPreviews = new Map();
+const cardPreviewKey = file => `card-preview:${uploadAccount}:${file.file_id}`;
+
+async function loadCardPreviews() {
+  const prefix = `card-preview:${uploadAccount}:`;
+  const keys = await dbRequest("meta", "readonly", "getAllKeys", IDBKeyRange.bound(prefix, prefix + "\uffff"));
+  cardPreviews.clear();
+  for (const key of keys) cardPreviews.set(key, 1);
+}
+
 function hasCardPreview(file) {
+  if (cardPreviews.has(cardPreviewKey(file))) return true;
   return Boolean(file.assets?.length || (file.parts?.length && (file.extension === "csv" || canRebuild(file))));
 }
 
@@ -1841,8 +1854,10 @@ async function previewBlob(file, asset) {
 async function loadPreview(media, file) {
   const mobile = matchMedia("(max-width: 760px)").matches;
   const isVideo = isVideoFile(file);
+  const key = cardPreviewKey(file);
+  const custom = cardPreviews.has(key);
   const asset = previewAsset(file, media instanceof HTMLVideoElement);
-  if (!asset) {
+  if (!custom && !asset) {
     if (media.classList.contains("thumb")) media.replaceWith(fileCard(file));
     return;
   }
@@ -1850,8 +1865,8 @@ async function loadPreview(media, file) {
   media.dataset.previewLoading = "true";
   let previewUrl = null;
   try {
-    let blob = await previewBlob(file, asset);
-    if (mobile && isVideo && blob.type.startsWith("image/") && blob.type !== "image/svg+xml") {
+    let blob = custom ? await getMeta(key) : await previewBlob(file, asset);
+    if (!custom && mobile && isVideo && blob.type.startsWith("image/") && blob.type !== "image/svg+xml") {
       const bitmap = await createImageBitmap(blob);
       const scale = Math.min(1, 320 / Math.max(bitmap.width, bitmap.height));
       const canvas = document.createElement("canvas");
@@ -1868,6 +1883,7 @@ async function loadPreview(media, file) {
       const probe = new Image();
       probe.src = url;
       await probe.decode();
+      if (custom) media.style.objectFit = "contain";
       media.src = url;
     } else {
       media.src = url;
@@ -1886,6 +1902,8 @@ async function loadPreview(media, file) {
 }
 
 function assetVersion(file) {
+  const version = cardPreviews.get(cardPreviewKey(file));
+  if (version) return "custom:" + version;
   return (file.assets || []).map(a => a.asset_id + ":" + a.telegram_message_id).join(",");
 }
 
@@ -1895,7 +1913,7 @@ function makeCard(file) {
   const isVideo = isVideoFile(file);
   const hasPreview = hasCardPreview(file);
   const mobile = matchMedia("(max-width: 760px)").matches;
-  const playClip = isVideo && !mobile && file.assets?.some((asset) => asset.kind === "preview");
+  const playClip = isVideo && !mobile && !cardPreviews.has(cardPreviewKey(file)) && file.assets?.some((asset) => asset.kind === "preview");
   const image = hasPreview ? document.createElement(playClip ? "video" : "img") : fileCard(file);
   image.classList.add("thumb");
   image.dataset.openFile = file.file_id;
@@ -2475,13 +2493,72 @@ async function previewExtension(blob) {
     "video/webm": "webm", "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" })[blob.type] || "bin";
 }
 
+async function editCardPreview(file, blob, action, request, setPreview) {
+  const ext = await previewExtension(blob);
+  const video = ext !== "gif" && (blob.type.startsWith("video/") || ["mp4", "webm"].includes(ext));
+  if (ext === "gif" && blob.type !== "image/gif") blob = blob.slice(0, blob.size, "image/gif");
+  const source = video ? document.createElement("video") : new Image();
+  const url = URL.createObjectURL(blob);
+  try {
+    if (video) {
+      source.muted = true;
+      source.playsInline = true;
+      source.preload = "auto";
+    }
+    await new Promise((resolve, reject) => {
+      source.onerror = () => reject(new Error("Browser could not decode this preview."));
+      source[video ? "onloadeddata" : "onload"] = resolve;
+      source.src = url;
+    });
+    if (request !== viewerRequest) return;
+    const dialog = openMediaEditor(source, file, blob, action, downloadBlob, setPreview);
+    await new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+  } finally {
+    source.removeAttribute("src");
+    if (video) source.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
 function showPreviewDownloads(file, request) {
   const still = previewAsset(file);
   const video = isVideoFile(file);
   const clip = video && previewAsset(file, true);
   const hasClip = clip?.kind === "preview";
   const stem = file.display_name.replace(/\.[^.]+$/, "");
-  function add(label, asset, suffix = "preview", gif = false) {
+  const key = cardPreviewKey(file);
+  const savedActions = document.createElement("span");
+  savedActions.style.display = "contents";
+  async function setPreview(blob) {
+    if (request !== viewerRequest) return;
+    if (blob) await setMeta(key, blob);
+    else await dbRequest("meta", "readwrite", "delete", key);
+    if (key !== cardPreviewKey(file)) return;
+    if (blob) cardPreviews.set(key, Date.now());
+    else cardPreviews.delete(key);
+    render(false, true);
+    if (request !== viewerRequest) return;
+    refreshSavedActions();
+    showActionToast(blob ? "Gallery preview saved in this browser" : "Default preview restored");
+  }
+  function refreshSavedActions() {
+    savedActions.replaceChildren();
+    if (!cardPreviews.has(key)) return;
+    const download = document.createElement("button");
+    download.textContent = "Download saved preview";
+    download.onclick = async () => {
+      try {
+        const blob = await getMeta(key);
+        downloadBlob({ display_name: `${stem}-saved.${await previewExtension(blob)}` }, blob);
+      } catch { showActionToast("Saved preview unavailable", "error"); }
+    };
+    const reset = document.createElement("button");
+    reset.className = "secondary";
+    reset.textContent = "Reset preview";
+    reset.onclick = () => setPreview(null).catch(error => showActionToast(error.message, "error"));
+    savedActions.append(download, reset);
+  }
+  function add(label, asset, { suffix = "preview", gif = false, edit = "" } = {}) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "secondary";
@@ -2492,6 +2569,10 @@ function showPreviewDownloads(file, request) {
       try {
         let blob = asset ? await previewBlob(file, asset) : await fetchOriginal(file);
         if (request !== viewerRequest) return;
+        if (edit) {
+          await editCardPreview(file, blob, edit, request, setPreview);
+          return;
+        }
         let ext = await previewExtension(blob);
         if (gif && ext !== "gif") {
           const { previewGif } = await import("./preview-gif.js");
@@ -2513,11 +2594,17 @@ function showPreviewDownloads(file, request) {
     $("#previewDownloads").append(button);
   }
   if (hasClip) add("Download preview", clip);
-  if (still && hasClip) add("Download thumbnail", still, "thumbnail");
+  if (still && hasClip) add("Download thumbnail", still, { suffix: "thumbnail" });
   else if (still) add("Download preview", still);
   if (hasClip || ((video || file.extension === "gif") && file.original_size <= PREVIEW_LIMIT)) {
-    add("Download GIF", hasClip ? clip : null, "preview", true);
+    add("Download GIF", hasClip ? clip : null, { gif: true });
+    add("Edit GIF", hasClip ? clip : null, { edit: "GIF" });
   }
+  if (still || hasClip || ((video || photoExtensions.has(file.extension)) && file.original_size <= PREVIEW_LIMIT)) {
+    add("Edit thumbnail", still || (hasClip ? clip : null), { edit: "thumbnail" });
+  }
+  refreshSavedActions();
+  if ($("#previewDownloads").childElementCount || savedActions.childElementCount) $("#previewDownloads").append(savedActions);
 }
 
 function resetViewers() {
@@ -3054,6 +3141,7 @@ $("#clear").addEventListener("click", async () => {
 });
 $("#logout").addEventListener("click", async () => {
   uploadAccount = null;
+  cardPreviews.clear();
   try { sessionStorage.removeItem(RELOAD_VIEW_KEY); } catch {}
   try { localStorage.removeItem(LAST_VIEW_KEY); } catch {}
   uploads.hide();
