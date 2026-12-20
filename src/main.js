@@ -1,3 +1,4 @@
+import { openMediaEditor } from "./media-editor.js";
 import { setupPhotoDetails } from "./photo-details.js";
 import { shareOriginal } from "./share.js";
 import { bindFrontendUpdate } from "./frontend-update.js";
@@ -2520,6 +2521,7 @@ function showPreviewDownloads(file, request) {
 }
 
 function resetViewers() {
+  document.querySelector("dialog.media-editor")?.close();
   $("#photoDetails").replaceChildren();
   $("#previewDownloads").replaceChildren();
   $("#shareModal").onclick = null;
@@ -2581,6 +2583,18 @@ async function openOriginal(file, view = null) {
     $("#modalStatus").textContent = `${details} · cached for 7 days`;
     const setPhotoSize = photo || blob.type.startsWith("image/")
       ? setupPhotoDetails($("#photoDetails"), file, blob) : null;
+    function enableEditing(source) {
+      if (request !== viewerRequest) return;
+      const toolbar = $("#previewDownloads");
+      for (const [action, label] of [["crop", "Crop"], ["rotate", "Rotate"]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "edit-media";
+        button.textContent = label;
+        button.onclick = () => openMediaEditor(source, file, blob, action, downloadBlob);
+        toolbar.prepend(button);
+      }
+    }
     function showMediaDimensions(width, height) {
       if (request !== viewerRequest || !width || !height) return;
       setPhotoSize?.(width, height);
@@ -2621,13 +2635,17 @@ async function openOriginal(file, view = null) {
         canvas.getContext("2d").drawImage(bitmap, 0, 0);
         bitmap.close();
         canvas.className = "full";
+        enableEditing(canvas);
         $("#fileSummary").replaceChildren(canvas);
         $("#fileSummary").classList.remove("hidden");
       } else showSummary(file);
     }
     else if (blob.type.startsWith("image/")) {
       const image = $("#fullImage");
-      image.onload = () => showMediaDimensions(image.naturalWidth, image.naturalHeight);
+      image.onload = () => {
+        showMediaDimensions(image.naturalWidth, image.naturalHeight);
+        enableEditing(image);
+      };
       image.onerror = () => {
         if (request !== viewerRequest) return;
         image.classList.add("hidden");
@@ -2637,7 +2655,10 @@ async function openOriginal(file, view = null) {
       image.classList.remove("hidden");
     }
     else if (blob.type.startsWith("video/")) {
-      video.onloadedmetadata = () => showMediaDimensions(video.videoWidth, video.videoHeight);
+      video.onloadedmetadata = () => {
+        showMediaDimensions(video.videoWidth, video.videoHeight);
+        if (video.videoWidth && video.videoHeight) enableEditing(video);
+      };
       video.onerror = () => { if (request === viewerRequest) showSummary(file); };
       video.src = url; video.classList.remove("hidden"); video.load(); }
     else if (file.extension === "pdf" || blob.type === "application/pdf") {
