@@ -38,6 +38,82 @@ const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "recycle-bin-icon.png", "show-preview-icon.png", "hide-preview-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "download-uploader-icon.png", "download-uploader-icon.svg", "copy-run-command-icon.png", "upload-status-icon.png", "sort-new-files-icon.png", "resume-gallery-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
 const state = { client: null, binPeer: null, jsonPeer: null, taskPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], newlyImportedFiles: [], selectedNewItemIds: new Set(), sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
+const telegramCallQueue = [];
+let telegramCallActive = false;
+let telegramCallLabel = "";
+let telegramWaitLeft = 0;
+function renderTelegramCallQueue() {
+  const target = $("#telegramQueueStatus");
+  if (!target) return;
+  const count = telegramCallQueue.length + (telegramCallActive ? 1 : 0);
+  target.classList.toggle("hidden", !count);
+  if (!count) { target.textContent = ""; return; }
+  target.textContent = telegramWaitLeft
+    ? `Telegram queue · waiting ${telegramWaitLeft}s · ${telegramCallLabel} · ${count} action(s)`
+    : `Telegram queue · ${telegramCallLabel} · ${count} action(s) in order`;
+}
+function telegramFloodWait(error) {
+  const explicit = Number(error?.seconds || error?.secondsToWait || error?.waitSeconds || 0);
+  const message = String(error?.message || error || "");
+  const parsed = message.match(/wait\s+(\d+)\s+seconds?/i);
+  return explicit || Number(parsed?.[1] || 0);
+}
+function waitSeconds(seconds) {
+  telegramWaitLeft = Math.ceil(seconds);
+  renderTelegramCallQueue();
+  return new Promise((resolve) => {
+    const timer = setInterval(() => {
+      telegramWaitLeft--;
+      renderTelegramCallQueue();
+      if (telegramWaitLeft <= 0) { clearInterval(timer); resolve(); }
+    }, 1000);
+  });
+}
+function enqueueTelegramCall(label, run) {
+  return new Promise((resolve, reject) => {
+    telegramCallQueue.push({ label, run, resolve, reject });
+    renderTelegramCallQueue();
+    if (!telegramCallActive) void drainTelegramCalls();
+  });
+}
+async function drainTelegramCalls() {
+  if (telegramCallActive) return;
+  telegramCallActive = true;
+  while (telegramCallQueue.length) {
+    const job = telegramCallQueue.shift();
+    telegramCallLabel = job.label;
+    renderTelegramCallQueue();
+    try {
+      let result;
+      while (true) {
+        try { result = await job.run(); break; }
+        catch (error) {
+          const seconds = telegramFloodWait(error);
+          if (!seconds) throw error;
+          await waitSeconds(seconds + 1);
+        }
+      }
+      job.resolve(result);
+      await new Promise((resolve) => setTimeout(resolve, 900));
+    } catch (error) { job.reject(error); }
+    renderTelegramCallQueue();
+  }
+  telegramCallActive = false;
+  telegramCallLabel = "";
+  telegramWaitLeft = 0;
+  renderTelegramCallQueue();
+}
+function installTelegramCallQueue(client) {
+  for (const method of ["sendFile", "sendMessage", "forwardMessages"]) {
+    const original = client[method]?.bind(client);
+    if (!original) continue;
+    client[method] = (...args) => enqueueTelegramCall(method === "sendMessage" ? "sending request" : method === "forwardMessages" ? "moving Telegram media" : "sending media", () => original(...args));
+  }
+  const editMessage = client.editMessage?.bind(client);
+  if (editMessage) client.editMessage = (peer, options, ...rest) => options?.file
+    ? enqueueTelegramCall("replacing media", () => editMessage(peer, options, ...rest))
+    : editMessage(peer, options, ...rest);
+}
 try { state.currentFolderId = localStorage.getItem(CURRENT_FOLDER_STORAGE_KEY) || null; } catch {}
 try { state.previewsVisible = localStorage.getItem(PREVIEWS_VISIBLE_STORAGE_KEY) !== "false"; } catch {}
 document.body.classList.toggle("previews-hidden", !state.previewsVisible);
@@ -939,6 +1015,7 @@ async function connectTelegram(apiIdValue, apiHashValue, phoneValue, restore = f
     const peers = await findPeers(client);
     await setMeta("telegramSession", client.session.save());
     await setMeta("telegramApi", { apiId, apiHash });
+    installTelegramCallQueue(client);
     state.client = client;
     state.binPeer = peers.binPeer;
     state.jsonPeer = peers.jsonPeer;
