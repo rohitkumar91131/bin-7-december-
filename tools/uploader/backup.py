@@ -2,6 +2,7 @@
 import asyncio
 import getpass
 import hashlib
+import heapq
 import io
 import json
 import os
@@ -14,7 +15,6 @@ import time
 import subprocess
 
 import previews
-from collections import deque
 from contextlib import closing
 from itertools import islice
 from pathlib import Path
@@ -796,23 +796,24 @@ async def upload_file(client, db, media, manifests, path, updating, initial=None
 async def upload_queues(client, db, media, manifests, pending, updating, history, *, rescan=None):
     # Both lanes and the scan share one event loop. SQLite transactions never span an await.
     dashboard = Dashboard()
-    queues = {UploadProgress(0, 0, label, dashboard): deque() for label in ("Small", "Large")}
+    queues = {UploadProgress(0, 0, label, dashboard): [] for label in ("Small", "Large")}
     small, large = queues
 
     def enqueue(entries):
-        # A new batch goes ahead of the backlog, without interrupting an active transfer.
-        for path, initial in reversed(entries.items()):
-            lane = small if initial[2] <= CHUNK else large
-            queues[lane].appendleft((path, initial))
+        # Use the same newest-first order at startup and when merging later scans.
+        for path, initial in entries.items():
+            size, modified_ns, changed_ns = initial[2:]
+            lane = small if size <= CHUNK else large
+            heapq.heappush(queues[lane], (-modified_ns, -changed_ns, path, initial))
             lane.total_files += 1
-            lane.total_bytes += initial[2]
+            lane.total_bytes += size
             if not lane.size:
                 lane.stage = "Waiting"
 
     async def worker(progress):
         queue = queues[progress]
         while queue and not updating():
-            path, initial = queue.popleft()
+            _, _, path, initial = heapq.heappop(queue)
             try:
                 success = await upload_file(client, db, media, manifests, path, updating,
                                             initial, history, progress)
@@ -833,9 +834,6 @@ async def upload_queues(client, db, media, manifests, pending, updating, history
         return fresh
 
     enqueue(pending)
-    # On restart, recent small files should not sit behind a large dependency tree.
-    if rescan:
-        queues[small] = deque(sorted(queues[small], key=lambda item: item[1][4], reverse=True))
     workers = {}
     scan = None
     try:

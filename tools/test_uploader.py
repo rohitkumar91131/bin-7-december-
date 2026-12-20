@@ -455,6 +455,7 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         boundary = self.path.with_name("boundary.bin")
         small.write_bytes(b"x")
         boundary.write_bytes(b"ABCD")
+        os.utime(boundary, (100, 100))
         pending = {p: backup.snapshot(p) for p in (self.path, small, boundary)}
         started, release = asyncio.Event(), asyncio.Event()
         original = self.send_file
@@ -533,33 +534,39 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sent.count(("Bin", b"pdf")), 1)
         self.assertEqual(self.sent.count(("Bin", b"1234")), 1)
 
-    async def test_new_files_take_priority_without_interrupting_current_file(self):
+    async def test_both_queues_newest_first_across_scans(self):
         folder = self.path.parent
-        files = [folder / name for name in ("one", "two", "fresh")]
-        for path in files:
-            path.write_bytes(b"x")
-        pending = {p: backup.snapshot(p) for p in files[:2]}
-        order = []
+        pending, fresh = {}, {}
+        for label, size in (("Small", 1), ("Large", 5)):
+            for timestamp in (10, 40, 20, 5, 30, 50):
+                path = folder / f"{label}-{timestamp}"
+                path.write_bytes(b"x" * size)
+                os.utime(path, (timestamp, timestamp))
+                target = pending if timestamp in (10, 40, 20) else fresh
+                target[path] = backup.snapshot(path)
+        order = {"Small": [], "Large": []}
+        both_started = asyncio.Event()
 
         async def rescan(known):
-            if files[2] in known:
-                return {}
-            return {files[2]: backup.snapshot(files[2])}
+            await both_started.wait()
+            return {path: info for path, info in fresh.items() if path not in known}
 
         async def upload(client, db, media, manifests, path, updating, initial, history, progress):
-            order.append(path)
-            progress.start(path, 1)
-            if len(order) == 1:
-                while files[2] not in pending:
-                    await asyncio.sleep(0.005)
+            order[progress.label].append(int(path.name.split("-")[1]))
+            progress.start(path, initial[2])
+            if all(order.values()):
+                both_started.set()
+            while len(pending) < 12:
+                await asyncio.sleep(0.005)
             return True
 
         with patch.object(backup, "RESCAN_SECONDS", 0.01), patch.object(backup, "upload_file", upload):
             board = await asyncio.wait_for(backup.upload_queues(
                 self, self.db, "Bin", "JSON", pending, lambda: False, None, rescan=rescan), 3)
-        self.assertEqual(order[1], files[2])
-        self.assertEqual(set(order), set(files))
-        self.assertEqual(board.lanes[0].completed, 3)
+        for lane in board.lanes:
+            # In-flight 40 finishes first. The rescan also discovered an older file.
+            self.assertEqual(order[lane.label], [40, 50, 30, 20, 10, 5])
+            self.assertEqual(lane.completed, 6)
 
     @unittest.skipUnless(os.name == "posix", "Ubuntu backup")
     async def test_desktop_transfer_ignores_stale_markers(self):

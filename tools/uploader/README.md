@@ -78,8 +78,9 @@ opens the full dashboard.
 
 On Linux desktops, the uploader waits 60 seconds between background checks of
 selected folders while transfers are running. New files get a 30-second stability
-check and go ahead of the backlog in their size class. An active file continues
-until completion. At startup, recent small files are processed first.
+check. From V24, each queue picks the most recently modified waiting file
+first, both at startup and after rescans. Active transfers finish before the
+next file in their queue starts.
 Queue countdowns refresh every five seconds during rate limits and network retries.
 Leave the backup running to resume automatically.
 
