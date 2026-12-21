@@ -241,7 +241,7 @@ export function initWork(getClient, onOpen, getFile, getPreview, openFile, uploa
     const settings = $("#settingsMenu"), tabs = document.querySelector("#toolbar .view-tabs");
     const work = $("#openWork"), likes = $("#likesTab");
     if (swapped) {
-      tabs.append(work); settings.append(likes);
+      tabs.append(work); settings.insertBefore(likes, $("#swapLikesWork"));
       work.className = "view-tab"; work.querySelector("img").className = "tab-icon";
       likes.className = "secondary settings-action"; likes.querySelector("img").className = "settings-action-icon";
       likes.setAttribute("role", "menuitem"); likes.removeAttribute("aria-selected");
