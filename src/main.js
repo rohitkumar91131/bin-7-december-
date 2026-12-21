@@ -2151,6 +2151,7 @@ function showSelectionMenu(x, y) {
     ["move", currentFolder ? "Copy to another folder" : "Copy to this folder"],
   );
   if (count === 1) options.push(["rename", "Rename"], ["replace", "Replace"]);
+  if (!hidden && !recycleBin) options.push(["add_to_work", "Add to Work"]);
   options.push(["unselect", "Unselect all"]);
   menu.replaceChildren();
   const heading = document.createElement("strong"); heading.textContent = `${count} selected`; menu.append(heading);
@@ -2183,7 +2184,8 @@ async function runSelectionAction(action, files, destinationNumber = null) {
   if (!files.length) return;
   closeSelectionMenu();
   if (action === "delete" && !window.confirm(`Move JSON manifests for ${files.length} selected file(s) to the private Delete channel and remove them from the gallery? Original media will remain in Bin.`)) return;
-  if (action === "hide") {
+  if (action === "add_to_work") await openWorkPicker(files, () => state.client);
+  else if (action === "hide") {
     showActionToast(`Hiding ${files.length} selected file(s)…`, "working");
     for (const file of files) await hideMedia(file);
   } else if (action === "restore") {

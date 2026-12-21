@@ -169,7 +169,8 @@ async function attachFiles(files) {
   }
   catch (error) { alert(`Could not attach files: ${error.message}`); }
 }
-export async function openWorkPicker(file, getClient) {
+export async function openWorkPicker(fileOrFiles, getClient) {
+  const files = Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles];
   state.client = getClient();
   if (!state.client) throw new Error("Connect Telegram to add media to Work.");
   $("#workPickerModal").classList.remove("hidden"); $("#workPickerLoading").classList.remove("hidden"); $("#workPickerList").replaceChildren();
@@ -183,7 +184,16 @@ export async function openWorkPicker(file, getClient) {
     const meta = document.createElement("span"); meta.className = "sub"; meta.textContent = `${task.date} · ${task.category || "Uncategorized"} · ${task.status.replace("_", " ")}`;
     button.append(title, meta); button.addEventListener("click", async () => {
       button.disabled = true;
-      try { await linkTaskMedia(task, file, file.display_name || "media"); $("#workPickerModal").classList.add("hidden"); alert(`Added a reference to ${file.display_name} in ${task.title}. The original stays in Bin.`); }
+      task.attachments ||= [];
+      for (const file of files) {
+        const originalName = file.display_name || "media";
+        const name = `${task.date}_${safeFilePart(task.title)}_${originalName}`;
+        if (!task.attachments.some((item) => item.file_id === file.file_id)) task.attachments.push({ file_id: file.file_id, name, original_filename: originalName, type: file.mime_type || "application/octet-stream", size: file.original_size, source: "Bin" });
+      }
+      task.updated_at = new Date().toISOString();
+      if (!state.tasks.some((item) => item.id === task.id)) state.tasks.push(task);
+      persistLocal();
+      try { await uploadDay(task.date); $("#workPickerModal").classList.add("hidden"); alert(`Added ${files.length} media reference(s) to ${task.title}. Originals stay in Bin.`); }
       catch (error) { alert(`Could not update the task JSON: ${error.message}`); }
       finally { button.disabled = false; }
     });
