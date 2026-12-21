@@ -10,7 +10,12 @@ async function ensurePeer() {
   if (state.peer) return state.peer;
   if (!state.client) throw new Error("Connect Telegram to use Work.");
   const dialogs = Array.from(await state.client.getDialogs({ limit: 1000 }));
-  const dialog = dialogs.find((item) => String(item.title || item.entity?.title || "").trim().toLowerCase() === "work");
+  let dialog = dialogs.find((item) => String(item.title || item.entity?.title || "").trim().toLowerCase() === "work");
+  if (!dialog && typeof state.client.iterDialogs === "function") {
+    for await (const item of state.client.iterDialogs({})) {
+      if (String(item.title || item.entity?.title || "").trim().toLowerCase() === "work") { dialog = item; break; }
+    }
+  }
   state.peer = dialog?.entity || await state.client.createChannel({ title: "Work", about: "Private daily task JSON files and task media for Mr. bean", megagroup: false });
   return state.peer;
 }
@@ -296,7 +301,26 @@ export function initWork(getClient, onOpen, getFile, getPreview, openFile, uploa
     try { localStorage.setItem("bean-swap-likes-work", String(swappedLikesWork)); } catch {}
     applyLikesWorkSwap(swappedLikesWork);
   });
-  $("#openWork").addEventListener("click", async () => { document.querySelector("#settingsMenu").classList.add("hidden"); state.client = getClient(); $("#workModal").classList.remove("hidden"); $("#workLoading").classList.remove("hidden"); try { await loadRemote(); await checkDailyRenewals(); } catch (error) { console.warn("Work channel sync failed", error); } finally { $("#workLoading").classList.add("hidden"); } render(); onOpen?.(); if (!state.syncTimer) state.syncTimer = setInterval(async () => { if (!$("#workModal").classList.contains("hidden")) { try { await loadRemote(); render(); } catch (error) { console.warn("Work refresh failed", error); } } }, 5 * 60 * 1000); });
+  $("#openWork").addEventListener("click", async () => {
+    document.querySelector("#settingsMenu").classList.add("hidden"); state.client = getClient();
+    $("#workModal").classList.remove("hidden"); $("#workLoading").classList.remove("hidden");
+    $("#workSyncStatus").textContent = "Syncing tasks from Telegram…";
+    try {
+      await loadRemote(); await checkDailyRenewals();
+      $("#workSyncStatus").textContent = state.tasks.length ? `Synced ${state.tasks.length.toLocaleString()} tasks from Telegram.` : "No task records were found in the Work Telegram channel.";
+    } catch (error) {
+      console.warn("Work channel sync failed", error);
+      $("#workSyncStatus").textContent = `Could not sync Work from Telegram: ${error.message}`;
+    } finally { $("#workLoading").classList.add("hidden"); }
+    render(); onOpen?.();
+    if (!state.syncTimer) state.syncTimer = setInterval(async () => {
+      if (!$("#workModal").classList.contains("hidden")) {
+        $("#workSyncStatus").textContent = "Refreshing Work tasks…";
+        try { await loadRemote(); $("#workSyncStatus").textContent = `Synced ${state.tasks.length.toLocaleString()} tasks from Telegram.`; render(); }
+        catch (error) { console.warn("Work refresh failed", error); $("#workSyncStatus").textContent = `Could not sync Work from Telegram: ${error.message}`; }
+      }
+    }, 5 * 60 * 1000);
+  });
   $("#closeWorkModal").addEventListener("click", () => $("#workModal").classList.add("hidden"));
   $("#workModal").addEventListener("click", (event) => { if (event.target.id === "workModal") $("#workModal").classList.add("hidden"); });
   $("#newWorkTask").addEventListener("click", () => openTask({ id: crypto.randomUUID(), date: dayKey(), title: "", category: "", description: "", status: "pending", attachments: [], created_at: new Date().toISOString(), updated_at: new Date().toISOString() }));

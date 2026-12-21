@@ -905,6 +905,13 @@ function renderFolderIconSettings() {
 
 async function findPeers(client) {
   const dialogs = Array.from(await client.getDialogs({ limit: 1000 }));
+  const findAcrossAllDialogs = async (matches) => {
+    const found = dialogs.find(matches);
+    if (found) return found;
+    if (typeof client.iterDialogs !== "function") return null;
+    for await (const dialog of client.iterDialogs({})) if (matches(dialog)) return dialog;
+    return null;
+  };
   const folderIds = await getMeta("backupFolderIds");
   if (!folderIds) {
     // Migrate the existing hardcoded IDs automatically on this browser.
@@ -930,6 +937,7 @@ async function findPeers(client) {
   const foldersChannelId = await getMeta("foldersChatId");
   let foldersDialog = foldersChannelId ? dialogs.find((dialog) => matchingDialog(dialog, foldersChannelId)) : null;
   if (!foldersDialog) foldersDialog = dialogs.find((dialog) => String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === "folders");
+  if (!foldersDialog) foldersDialog = await findAcrossAllDialogs((dialog) => (foldersChannelId && matchingDialog(dialog, foldersChannelId)) || String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === "folders");
   let foldersPeer = foldersDialog?.entity || null;
   if (!foldersPeer) foldersPeer = await client.createChannel({ title: "Folders", about: "Mr. bean folder tree and file locations", megagroup: false });
   const foldersPeerId = String(foldersDialog?.id ?? foldersDialog?.entity?.id ?? foldersPeer?.id ?? foldersPeer?.channelId ?? "");
@@ -940,6 +948,7 @@ async function findPeers(client) {
     const matches = dialogs.filter((dialog) => String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === LIKES_CHANNEL_TITLE.toLowerCase());
     if (matches.length) likesDialog = matches[0];
   }
+  if (!likesDialog) likesDialog = await findAcrossAllDialogs((dialog) => (likesId && matchingDialog(dialog, likesId)) || String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === LIKES_CHANNEL_TITLE.toLowerCase());
   let likesPeer;
   if (likesDialog) {
     likesPeer = likesDialog.entity;
@@ -952,6 +961,7 @@ async function findPeers(client) {
   const hiddenId = await getMeta("hiddenChatId");
   let hiddenDialog = hiddenId ? dialogs.find((dialog) => matchingDialog(dialog, hiddenId)) : null;
   if (!hiddenDialog) hiddenDialog = dialogs.find((dialog) => String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === "hidden");
+  if (!hiddenDialog) hiddenDialog = await findAcrossAllDialogs((dialog) => (hiddenId && matchingDialog(dialog, hiddenId)) || String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === "hidden");
   let hiddenPeer = hiddenDialog?.entity || null;
   if (!hiddenPeer) hiddenPeer = await client.createChannel({ title: "Hidden", about: "Private hidden JSON records for Mr. bean; original media stays in Bin", megagroup: false });
   const hiddenPeerId = String(hiddenDialog?.id ?? hiddenDialog?.entity?.id ?? hiddenDialog?.entity?.channelId ?? "");
