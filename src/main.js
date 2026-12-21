@@ -3824,7 +3824,7 @@ setupPwa();
   }
 })();
 
-initWork(() => state.client, undefined, (fileId) => state.files.find((item) => item.file_id === fileId), (file) => { const asset = previewAsset(file); return asset ? previewBlob(file, asset) : null; }, async (file) => { await openOriginal(file); }, async (file) => {
+initWork(() => state.client, undefined, async (fileId) => state.files.find((item) => item.file_id === fileId) || await dbRequest("files", "readonly", "get", fileId), (file) => { const asset = previewAsset(file); return asset ? previewBlob(file, asset) : null; }, async (file) => { await openOriginal(file); }, async (file) => {
   const owner = [uploadAccount, peerId(state.binPeer), peerId(state.jsonPeer), peerId(state.foldersPeer)].join(":");
   if (!state.client || !state.binPeer || !state.jsonPeer || !uploadAccount) throw new Error("Connect Telegram before adding local media to Work.");
   const previousIds = new Set(state.files.map((item) => item.file_id));
