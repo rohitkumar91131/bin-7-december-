@@ -1192,7 +1192,7 @@ async function activateTelegram(user) {
   if (state.liveTimer) clearInterval(state.liveTimer);
   state.liveTimer = setInterval(() => { pollNewJson(); pollTaskStatus(); }, 5 * 60 * 1000);
   if (state.likesTimer) clearInterval(state.likesTimer);
-  state.likesTimer = setInterval(() => { syncLikes(); syncCardPreviews(); }, 5 * 60 * 1000);
+  state.likesTimer = setInterval(() => { syncLikes(); syncCardPreviews(); }, 60 * 1000);
   if (!historyComplete) setTimeout(syncHistory, 1000);
 }
 
@@ -3205,7 +3205,7 @@ $("#changesList").addEventListener("click", async (event) => {
 });
 $("#query").addEventListener("input", () => { persistSearchQuery($("#query").value); render(true); });
 $("#galleryTab").addEventListener("click", () => { state.activeTab = "gallery"; state.selectedFileIds.clear(); updateSelectionUi(); render(true); });
-$("#likesTab").addEventListener("click", () => { state.activeTab = "likes"; state.selectedFileIds.clear(); updateSelectionUi(); render(true); });
+$("#likesTab").addEventListener("click", () => { closeSettingsMenu(); state.activeTab = "likes"; state.selectedFileIds.clear(); updateSelectionUi(); render(true); syncLikes().then(() => render(true)).catch((error) => console.warn("Likes refresh failed", error)); });
 $("#openHidden").addEventListener("click", () => {
   closeSettingsMenu();
   state.selectedFileIds.clear(); updateSelectionUi();
