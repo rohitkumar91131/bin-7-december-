@@ -15,7 +15,7 @@ async function ensurePeer() {
 async function uploadDay(day) {
   const peer = await ensurePeer();
   const tasks = state.tasks.filter((task) => task.date === day);
-  const data = { schema: "bean-work-day-v1", date: day, updated_at: new Date().toISOString(), tasks };
+  const data = { schema: "bean-work-day-v1", date: day, updated_at: new Date().toISOString(), categories: state.categories, tasks };
   const file = new File([JSON.stringify(data, null, 2)], `work-${day}.json`, { type: "application/json" });
   const messageId = state.dayMessages[day];
   if (messageId) {
@@ -38,7 +38,7 @@ async function loadRemote() {
     const rows = byDay.get(match[1]) || [];
     rows.push(message); byDay.set(match[1], rows);
   }
-  const latest = new Map(); state.dayMessages = {};
+  const latest = new Map(); const remoteCategories = new Set(); state.dayMessages = {};
   for (const [day, rows] of byDay) {
     rows.sort((a, b) => Number(b.id) - Number(a.id));
     const newest = rows[0]; state.dayMessages[day] = Number(newest.id);
@@ -47,7 +47,7 @@ async function loadRemote() {
       const doc = await state.client.downloadMedia(newest, {});
       const text = typeof doc === "string" ? doc : new TextDecoder().decode(doc instanceof Uint8Array ? doc : new Uint8Array(await doc.arrayBuffer()));
       const parsed = JSON.parse(text);
-      if (parsed.schema === "bean-work-day-v1" && parsed.date === day && Array.isArray(parsed.tasks)) latest.set(day, parsed.tasks);
+      if (parsed.schema === "bean-work-day-v1" && parsed.date === day && Array.isArray(parsed.tasks)) { latest.set(day, parsed.tasks); for (const category of parsed.categories || []) if (category) remoteCategories.add(category); }
     } catch (error) { console.warn(`Could not read Work JSON for ${day}`, error); }
   }
   const map = new Map(readLocal().map((task) => [task.id, task]));
@@ -55,7 +55,7 @@ async function loadRemote() {
     const previous = map.get(task.id);
     if (!previous || String(task.updated_at || "") >= String(previous.updated_at || "")) map.set(task.id, task);
   }
-  state.tasks = [...map.values()]; persistLocal();
+  state.tasks = [...map.values()]; state.categories = [...new Set([...state.categories, ...remoteCategories, ...state.tasks.map((task) => task.category).filter(Boolean)])].sort((a, b) => a.localeCompare(b)); try { localStorage.setItem("bean-work-categories-v1", JSON.stringify(state.categories)); } catch {} persistLocal();
 }
 function filtered() {
   const targetDate = state.range === "yesterday" ? dateOffsetKey(-1) : state.range === "tomorrow" ? dateOffsetKey(1) : dayKey();
@@ -132,7 +132,7 @@ export function initWork(getClient, onOpen) {
   $("#workCategory").addEventListener("change", (event) => {
     if (event.currentTarget.value !== "__add__") return;
     const category = window.prompt("New category name:")?.trim();
-    if (category && !state.categories.some((item) => item.toLowerCase() === category.toLowerCase())) { state.categories.push(category); state.categories.sort((a, b) => a.localeCompare(b)); try { localStorage.setItem("bean-work-categories-v1", JSON.stringify(state.categories)); } catch {} }
+    if (category && !state.categories.some((item) => item.toLowerCase() === category.toLowerCase())) { state.categories.push(category); state.categories.sort((a, b) => a.localeCompare(b)); try { localStorage.setItem("bean-work-categories-v1", JSON.stringify(state.categories)); } catch {} uploadDay(dayKey()).catch((error) => console.warn("Could not sync category to Telegram", error)); }
     fillCategoryOptions(category && state.categories.includes(category) ? category : (state.current?.category || ""));
   });
   $("#closeWorkDetail").addEventListener("click", () => $("#workDetailModal").classList.add("hidden"));
