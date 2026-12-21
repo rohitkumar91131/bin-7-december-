@@ -3822,4 +3822,12 @@ setupPwa();
   }
 })();
 
-initWork(() => state.client, undefined, async (fileId) => { const file = state.files.find((item) => item.file_id === fileId); return file ? fetchOriginal(file) : null; });
+initWork(() => state.client, undefined, async (fileId) => { const file = state.files.find((item) => item.file_id === fileId); return file ? fetchOriginal(file) : null; }, async (file) => {
+  const owner = [uploadAccount, peerId(state.binPeer), peerId(state.jsonPeer), peerId(state.foldersPeer)].join(":");
+  if (!state.client || !state.binPeer || !state.jsonPeer || !uploadAccount) throw new Error("Connect Telegram before adding local media to Work.");
+  const previousIds = new Set(state.files.map((item) => item.file_id));
+  await uploads.enqueue(file, { owner, folderId: null, label: "Home / Bin" });
+  const match = state.files.find((item) => !previousIds.has(item.file_id) && item.display_name === file.name && Number(item.original_size) === Number(file.size));
+  if (!match) throw new Error("The upload did not appear in Bin / JSON yet. Check the upload panel and try again.");
+  return match;
+});

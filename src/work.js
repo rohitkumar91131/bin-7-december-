@@ -140,14 +140,12 @@ function openTask(task) {
   state.current = task; state.originalDate = task.date || dayKey(); $("#workTaskDate").value = state.originalDate; $("#workTitle").value = task.title; fillCategoryOptions(task.category || ""); $("#workTaskStatus").value = task.status; $("#workDescription").value = task.description || ""; renderAttachments(task); $("#workDetailModal").classList.remove("hidden");
 }
 function safeFilePart(value) { return String(value || "").normalize("NFKC").replace(/[\\/:*?"<>|]/g, "_").replace(/\s+/g, " ").trim().slice(0, 100) || "task"; }
-async function uploadAttachment(task, file) {
-  const peer = await ensurePeer();
-  const named = `${task.date}_${safeFilePart(task.title)}_${file.name}`;
-  const upload = new File([file], named, { type: file.type || "application/octet-stream", lastModified: file.lastModified || Date.now() });
-  const sent = await state.client.sendFile(peer, { file: upload, caption: `Work attachment · ${task.date} · ${task.title} · ${file.name}` });
-  if (!sent?.id) throw new Error(`Telegram did not confirm ${file.name}.`);
+async function linkTaskMedia(task, mediaFile, originalFilename) {
+  const name = `${task.date}_${safeFilePart(task.title)}_${originalFilename}`;
   task.attachments ||= [];
-  task.attachments.push({ message_id: Number(sent.id), name: named, original_filename: file.name, type: file.type, size: file.size });
+  if (!task.attachments.some((item) => item.file_id === mediaFile.file_id)) {
+    task.attachments.push({ file_id: mediaFile.file_id, name, original_filename: originalFilename, type: mediaFile.mime_type || mediaFile.type || "application/octet-stream", size: mediaFile.original_size || mediaFile.size, source: "Bin" });
+  }
   task.updated_at = new Date().toISOString();
   if (!state.tasks.some((item) => item.id === task.id)) state.tasks.push(task);
   persistLocal(); await uploadDay(task.date);
@@ -160,7 +158,14 @@ async function attachFiles(files) {
     state.current.date = $("#workTaskDate").value || state.current.date || dayKey();
     state.current.status = $("#workTaskStatus").value;
     state.current.description = $("#workDescription").value;
-    for (const file of files) await uploadAttachment(state.current, file); renderAttachments(state.current);
+    for (const file of files) {
+      const originalName = file.name;
+      const binName = `${state.current.date}_${safeFilePart(state.current.title)}_${originalName}`;
+      const renamed = new File([file], binName, { type: file.type || "application/octet-stream", lastModified: file.lastModified || Date.now() });
+      const mediaFile = await state.uploadToBin(renamed);
+      await linkTaskMedia(state.current, mediaFile, originalName);
+    }
+    renderAttachments(state.current);
   }
   catch (error) { alert(`Could not attach files: ${error.message}`); }
 }
@@ -177,11 +182,8 @@ export async function openWorkPicker(file, getClient) {
     const title = document.createElement("strong"); title.textContent = task.title;
     const meta = document.createElement("span"); meta.className = "sub"; meta.textContent = `${task.date} · ${task.category || "Uncategorized"} · ${task.status.replace("_", " ")}`;
     button.append(title, meta); button.addEventListener("click", async () => {
-      task.attachments ||= [];
-      const base = `${task.date}_${safeFilePart(task.title)}_${file.display_name || "media"}`;
-      if (!task.attachments.some((item) => item.file_id === file.file_id)) task.attachments.push({ file_id: file.file_id, name: base, original_filename: file.display_name || "media", type: file.mime_type || "application/octet-stream", size: file.original_size, source: "Bin" });
-      task.updated_at = new Date().toISOString(); if (!state.tasks.some((item) => item.id === task.id)) state.tasks.push(task); persistLocal(); button.disabled = true;
-      try { await uploadDay(task.date); $("#workPickerModal").classList.add("hidden"); alert(`Added a reference to ${file.display_name} in ${task.title}. The original stays in Bin.`); }
+      button.disabled = true;
+      try { await linkTaskMedia(task, file, file.display_name || "media"); $("#workPickerModal").classList.add("hidden"); alert(`Added a reference to ${file.display_name} in ${task.title}. The original stays in Bin.`); }
       catch (error) { alert(`Could not update the task JSON: ${error.message}`); }
       finally { button.disabled = false; }
     });
@@ -189,8 +191,8 @@ export async function openWorkPicker(file, getClient) {
   }
   if (!tasks.length) { const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "No tasks yet. Create a task in Work first."; list.append(empty); }
 }
-export function initWork(getClient, onOpen, resolveFile) {
-  state.resolveFile = resolveFile; $("#workLoading").src = workGif; $("#workPickerLoading").src = workGif;
+export function initWork(getClient, onOpen, resolveFile, uploadToBin) {
+  state.resolveFile = resolveFile; state.uploadToBin = uploadToBin; $("#workLoading").src = workGif; $("#workPickerLoading").src = workGif;
   state.client = getClient(); state.tasks = readLocal(); loadCategories(); render();
   $("#openWork").addEventListener("click", async () => { document.querySelector("#settingsMenu").classList.add("hidden"); state.client = getClient(); $("#workModal").classList.remove("hidden"); $("#workLoading").classList.remove("hidden"); try { await loadRemote(); } catch (error) { console.warn("Work channel sync failed", error); } finally { $("#workLoading").classList.add("hidden"); } render(); onOpen?.(); });
   $("#closeWorkModal").addEventListener("click", () => $("#workModal").classList.add("hidden"));

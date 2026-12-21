@@ -173,7 +173,7 @@ export function bindUploads({ destination, send, publish, digest, refresh, toast
   async function enqueue(file, target) {
     if (!target?.owner || target.owner !== destination()?.owner) throw new Error("Reconnect the original Telegram account.");
     await stage(file, target);
-    resume();
+    await resume();
   }
   return { resume, enqueue, hide: () => { panel.hidden = true; } };
 }
