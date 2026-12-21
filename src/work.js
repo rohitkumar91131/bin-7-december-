@@ -90,8 +90,9 @@ async function attachFiles(files) {
 }
 export function initWork(getClient, onOpen) {
   state.client = getClient(); state.tasks = readLocal(); render();
-  $("#openWork").addEventListener("click", async () => { document.querySelector("#settingsMenu").classList.add("hidden"); state.client = getClient(); document.querySelectorAll("#toolbar,#folderPanel,#grid,#sentinel,#recycleBinPanel").forEach((el) => el.classList.add("hidden")); $("#workPanel").classList.remove("hidden"); try { await loadRemote(); } catch (error) { console.warn("Work channel sync failed", error); } render(); onOpen?.(); });
-  $("#backFromWork").addEventListener("click", () => { $("#workPanel").classList.add("hidden"); document.querySelectorAll("#toolbar,#folderPanel,#grid,#sentinel").forEach((el) => el.classList.remove("hidden")); });
+  $("#openWork").addEventListener("click", async () => { document.querySelector("#settingsMenu").classList.add("hidden"); state.client = getClient(); $("#workModal").classList.remove("hidden"); try { await loadRemote(); } catch (error) { console.warn("Work channel sync failed", error); } render(); onOpen?.(); });
+  $("#closeWorkModal").addEventListener("click", () => $("#workModal").classList.add("hidden"));
+  $("#workModal").addEventListener("click", (event) => { if (event.target.id === "workModal") $("#workModal").classList.add("hidden"); });
   $("#newWorkTask").addEventListener("click", () => openTask({ id: crypto.randomUUID(), date: dayKey(), title: "", description: "", status: "pending", attachments: [], created_at: new Date().toISOString(), updated_at: new Date().toISOString() }));
   document.querySelectorAll("[data-work-range]").forEach((button) => button.addEventListener("click", () => { state.range = button.dataset.workRange; document.querySelectorAll("[data-work-range]").forEach((b) => b.classList.toggle("active", b === button)); render(); }));
   document.querySelectorAll("[data-work-status]").forEach((button) => button.addEventListener("click", () => { state.status = button.dataset.workStatus; document.querySelectorAll("[data-work-status]").forEach((b) => b.classList.toggle("active", b === button)); render(); }));

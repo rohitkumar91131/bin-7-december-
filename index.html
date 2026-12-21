@@ -43,10 +43,10 @@
       <div id="folderList" class="folder-list"></div>
     </section>
     <section id="recycleBinPanel" class="folder-panel hidden" aria-label="Recycle bin"><div class="folder-heading"><div><strong>Recycle bin</strong><div class="sub">Deleted JSON records · original media remains in Bin</div></div></div></section>
-    <section id="workPanel" class="folder-panel work-panel hidden" aria-label="Work tasks">
-      <div class="folder-heading"><div><strong>Work</strong><div class="sub">Daily tasks and notes</div></div><div><button id="backFromWork" class="secondary" type="button">Gallery</button> <button id="newWorkTask" type="button">New task</button></div></div>
+    <div id="workModal" class="veil hidden"><section id="workPanel" class="modalbox work-panel" role="dialog" aria-modal="true" aria-label="Work tasks">
+      <div class="modalbar"><strong>Work</strong><div><button id="newWorkTask" type="button">New task</button> <button id="closeWorkModal" class="secondary" type="button">Close</button></div></div>
       <div class="work-controls"><div class="view-tabs"><button class="view-tab active" data-work-range="today">Today</button><button class="view-tab" data-work-range="all">All time</button></div><div class="view-tabs"><button class="view-tab active" data-work-status="all">All</button><button class="view-tab" data-work-status="pending">Pending</button><button class="view-tab" data-work-status="in_progress">In progress</button><button class="view-tab" data-work-status="completed">Completed</button></div></div><div id="workList" class="work-list"></div>
-    </section>
+    </section></div>
     <input id="folderIconInput" class="hidden" type="file" accept="image/*" aria-label="Choose folder icon image">
     <div id="folderIconsModal" class="veil hidden"><section class="modalbox folder-icons-box" role="dialog" aria-modal="true" aria-labelledby="folderIconsTitle"><div class="modalbar"><strong id="folderIconsTitle">Folder icons</strong><button id="closeFolderIcons" class="secondary" type="button">Close</button></div><p class="sub">Choose a custom image for any folder or subfolder.</p><div id="folderIconSettingsList" class="folder-icon-settings-list"></div></section></div>
     <section id="grid" class="grid"></section>
