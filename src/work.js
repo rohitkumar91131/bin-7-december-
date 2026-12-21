@@ -70,13 +70,13 @@ async function loadRemote() {
   categoryMessages.sort((a, b) => Number(b.id) - Number(a.id));
   if (categoryMessages.length) {
     state.categoriesMessageId = Number(categoryMessages[0].id);
-    if (categoryMessages.length > 1) await state.client.deleteMessages(peer, categoryMessages.slice(1).map((message) => Number(message.id)));
+    if (categoryMessages.length > 1) await state.client.deleteMessages(peer, categoryMessages.slice(1).map((message) => Number(message.id)), { revoke: true });
     try { const bytes = await state.client.downloadMedia(categoryMessages[0], {}); const text = typeof bytes === "string" ? bytes : new TextDecoder().decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(await bytes.arrayBuffer())); const parsed = JSON.parse(text); if (parsed.schema === "bean-work-categories-v1" && Array.isArray(parsed.categories)) for (const category of parsed.categories) if (category) remoteCategories.add(category); } catch (error) { console.warn("Could not read Work categories.json", error); }
   } else state.categoriesMessageId = null;
   for (const [day, rows] of byDay) {
     rows.sort((a, b) => Number(b.id) - Number(a.id));
     const newest = rows[0]; state.dayMessages[day] = Number(newest.id);
-    if (rows.length > 1) await state.client.deleteMessages(peer, rows.slice(1).map((message) => Number(message.id)));
+    if (rows.length > 1) await state.client.deleteMessages(peer, rows.slice(1).map((message) => Number(message.id)), { revoke: true });
     try {
       const doc = await state.client.downloadMedia(newest, {});
       const text = typeof doc === "string" ? doc : new TextDecoder().decode(doc instanceof Uint8Array ? doc : new Uint8Array(await doc.arrayBuffer()));
