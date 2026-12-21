@@ -51,10 +51,14 @@ test("list filters, clamps limit and cursor-pages deterministically", () => {
 test("hidden items stay out of normal listing and sync state round trips", () => {
   const f = fixture();
   try {
-    f.store.upsertFiles([{ file_id: "visible", name: "yes.txt" }, { file_id: "hidden", name: "no.txt", hidden: true }]);
+    f.store.upsertFiles([{ file_id: "visible", name: "yes.txt", path: "yes.txt" }, { file_id: "hidden", name: "no.txt", path: "no.txt", hidden: true }]);
     assert.equal(f.store.countFiles(), 1);
     assert.equal(f.store.listFiles().items.length, 1);
     assert.equal(f.store.getFile("hidden").hidden, true);
+    assert.equal(f.store.listFiles({ hidden: "1" }).items[0].file_id, "hidden");
+    assert.equal(f.store.listFiles({ hidden: "all" }).items.length, 2);
+    assert.equal(f.store.pathExists("yes.txt"), true);
+    assert.equal(f.store.pathExists("yes.txt", "visible"), false);
     f.store.setSyncState("cursor", { id: 12 });
     assert.deepEqual(f.store.getSyncState("cursor"), { id: 12 });
     assert.equal(f.store.getSyncState("missing"), null);

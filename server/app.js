@@ -57,6 +57,7 @@ export function createApp({ store, auth, gallery, upload, distDir, appName = "Mr
     if (!file) return res.status(404).json({ error: "File not found" });
     res.json(file);
   });
+  app.post("/api/v1/files/:fileId/actions", (req, res) => sendAuthResult(res, () => gallery ? gallery.performAction(req.params.fileId, req.body?.type, req.body || {}) : Promise.reject(new Error("Telegram gallery service is unavailable"))));
   app.get("/api/v1/files/:fileId/:asset", async (req, res, next) => {
     try {
       if (!gallery || !["original", "thumbnail"].includes(req.params.asset)) return res.status(404).json({ error: "Asset not found" });

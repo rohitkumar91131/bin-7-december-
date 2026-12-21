@@ -49,6 +49,7 @@
           <label class="field">Search filename or path<input id="search" type="search" placeholder="Try a filename, folder, or keyword"></label>
           <label class="field" style="max-width:180px">Type<select id="type"><option value="">All types</option><option value="photo">Photos</option><option value="video">Videos</option><option value="audio">Audio</option><option value="pdf">PDFs</option><option value="html">HTML</option><option value="csv">CSV</option><option value="archive">Archives</option></select></label>
           <label class="field" style="max-width:180px">Order<select id="sort"><option value="newest">Newest</option><option value="oldest">Oldest</option></select></label>
+          <label class="field" style="max-width:180px">View<select id="visibility"><option value="0">Gallery</option><option value="1">Hidden</option></select></label>
         </div>
         <div class="footer"><strong id="resultCount">Gallery</strong><span id="searchStatus" class="sub" role="status" aria-live="polite"></span></div>
         <div id="fileList" class="list"></div>
@@ -94,11 +95,23 @@
       const link = document.createElement("a"); link.className = "file-link"; link.href = `/api/v1/files/${encodeURIComponent(file.file_id)}/original`; link.textContent = "Open original"; link.target = "_blank"; link.rel = "noopener";
       row.append(title, location, size);
       if (file.mime?.startsWith("image/")) { const image = document.createElement("img"); image.className = "item-thumb"; image.alt = ""; image.loading = "lazy"; image.src = `/api/v1/files/${encodeURIComponent(file.file_id)}/thumbnail`; image.onerror = () => image.remove(); row.append(image); }
-      row.append(link); return row;
+      const actions = document.createElement("span"); actions.className = "tabs";
+      const hide = document.createElement("button"); hide.className = "secondary"; hide.type = "button"; hide.textContent = file.hidden ? "Restore" : "Hide"; hide.addEventListener("click", () => runAction(file, file.hidden ? "restore" : "hide"));
+      const rename = document.createElement("button"); rename.className = "secondary"; rename.type = "button"; rename.textContent = "Rename"; rename.addEventListener("click", () => runAction(file, "rename"));
+      const remove = document.createElement("button"); remove.className = "secondary"; remove.type = "button"; remove.textContent = "Remove"; remove.addEventListener("click", () => runAction(file, "delete"));
+      actions.append(hide, rename, remove); row.append(link, actions); return row;
+    }
+    async function runAction(file, type) {
+      let name;
+      if (type === "rename") { name = prompt("New filename", file.name); if (!name || name === file.name) return; }
+      if (type === "delete" && !confirm(`Remove ${file.name} from the gallery? Original Telegram media will stay in Bin.`)) return;
+      $("#searchStatus").textContent = `${type} in Telegram…`;
+      try { await api(`/files/${encodeURIComponent(file.file_id)}/actions`, { method: "POST", body: JSON.stringify({ type, name }) }); await loadFiles(); $("#searchStatus").textContent = `${type} complete.`; }
+      catch (error) { $("#searchStatus").textContent = error.message; }
     }
     async function loadFiles(append = false) {
       if (!append) { nextCursor = null; $("#fileList").replaceChildren(); }
-      const params = new URLSearchParams({ limit: "60", q: $("#search").value.trim(), type: $("#type").value, sort: $("#sort").value });
+      const params = new URLSearchParams({ limit: "60", q: $("#search").value.trim(), type: $("#type").value, sort: $("#sort").value, hidden: $("#visibility").value });
       if (append && nextCursor) params.set("cursor", nextCursor);
       $("#searchStatus").textContent = "Searching local index…";
       const result = await api(`/files?${params}`);
@@ -174,7 +187,7 @@
       finally { $("#uploadButton").disabled = false; }
     });
     $("#loadMore").addEventListener("click", () => loadFiles(true).catch(error => { $("#searchStatus").textContent = error.message; }));
-    for (const selector of ["#type", "#sort"]) $(selector).addEventListener("change", () => loadFiles().catch(error => { $("#searchStatus").textContent = error.message; }));
+    for (const selector of ["#type", "#sort", "#visibility"]) $(selector).addEventListener("change", () => loadFiles().catch(error => { $("#searchStatus").textContent = error.message; }));
     $("#search").addEventListener("input", () => { clearTimeout(queryTimer); queryTimer = setTimeout(() => loadFiles().catch(error => { $("#searchStatus").textContent = error.message; }), 180); });
     $("#logoutButton").addEventListener("click", async () => { await api("/auth/session", { method: "DELETE" }); showLogin(); });
     api("/auth/status").then(async status => { if (status.connected) { setConnected(status.account); await refreshChats(); await loadFiles(); await refreshSyncStatus(); } }).catch(error => authMessage(error.message));

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
+import { mkdir, open, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 function dialogId(dialog) {
@@ -163,10 +163,55 @@ export class TelegramGalleryService {
     this.store.upsertFiles([...records.values()]);
     const operations = Array.isArray(manifest.gallery_operations) ? manifest.gallery_operations : [];
     for (const operation of operations) {
-      if (!["delete", "hide", "restore"].includes(operation?.type) || typeof operation.old_file_id !== "string") continue;
-      this.store.setFileHidden(operation.old_file_id, operation.type !== "restore");
+      if (!["delete", "hide", "restore", "rename", "replace"].includes(operation?.type) || typeof operation.old_file_id !== "string") continue;
+      if (operation.type === "delete") this.store.deleteFile(operation.old_file_id);
+      else this.store.setFileHidden(operation.old_file_id, operation.type !== "restore");
     }
     return true;
+  }
+
+  async performAction(fileId, type, input = {}) {
+    if (!["hide", "restore", "delete", "rename"].includes(type)) throw new TypeError("Unsupported file action");
+    const file = this.store.getFile(fileId);
+    if (!file) throw Object.assign(new Error("File not found"), { status: 404 });
+    if (type === "hide" && file.hidden) throw new Error("File is already hidden");
+    if (type === "restore" && !file.hidden) throw new Error("File is not hidden");
+    const selection = this.selection();
+    if (!selection?.json) throw new Error("Choose the JSON backup chat before changing files");
+    const client = this.auth.getClient();
+    const dialogs = Array.from(await client.getDialogs({ limit: 1000 }));
+    const jsonDialog = dialogs.find(dialog => peerMatches(dialog, selection.json));
+    if (!jsonDialog) throw new Error("Selected JSON chat is unavailable");
+    const jsonPeer = jsonDialog.entity || jsonDialog;
+    const batchId = randomUUID();
+    let nextPath = file.path;
+    let nextFileId = file.file_id;
+    let parts = [];
+    let assets = [];
+    if (type === "rename") {
+      const nextName = String(input.name || "").trim();
+      if (!nextName || /[\\/\0]/.test(nextName)) throw new TypeError("Enter a filename only");
+      const parent = file.path.includes("/") ? file.path.slice(0, file.path.lastIndexOf("/") + 1) : "";
+      nextPath = parent + nextName;
+      if (nextPath === file.path) throw new TypeError("The file already has that name");
+      if (this.store.pathExists(nextPath, fileId)) throw new Error("A file with that path already exists");
+      nextFileId = makeFileId(nextPath, file.size, String(file.payload.mtime_ns || "0"));
+      parts = (file.payload.parts || []).map(part => ({ path: nextPath, original_size: file.size, mtime_ns: String(file.payload.mtime_ns || "0"), part_id: part.part_id, part_number: part.part_number, total_parts: part.total_parts, size_bytes: part.size_bytes, sha256: part.sha256, telegram_message_id: part.telegram_message_id }));
+      assets = (file.payload.assets || []).map(asset => ({ path: nextPath, original_size: file.size, mtime_ns: String(file.payload.mtime_ns || "0"), asset_id: asset.asset_id, kind: asset.kind, size_bytes: asset.size_bytes, sha256: asset.sha256, telegram_message_id: asset.telegram_message_id }));
+    }
+    const operation = { operation_id: randomUUID(), type, old_file_id: fileId, ...(type === "rename" ? { new_file_id: nextFileId } : {}), path: nextPath, updated_at: Date.now() };
+    const manifest = { schema: "ubuntu-linked-backup-v1", batch_id: batchId, parts, assets, gallery_operations: [operation] };
+    await mkdir(this.store.dataDir, { recursive: true, mode: 0o700 });
+    const filename = path.join(this.store.dataDir, `${randomUUID()}.json`);
+    await writeFile(filename, JSON.stringify(manifest), { mode: 0o600 });
+    try {
+      const message = await client.sendFile(jsonPeer, { file: filename, caption: `Mr. bean ${type}: ${nextPath}` });
+      if (!message?.id) throw new Error("Telegram did not confirm the file update");
+      const manifestMessage = { ...message, date: message.date || new Date(), media: message.media || { document: { attributes: [{ fileName: `bean-gallery-${type}.json` }] } } };
+      await this.processMessage(manifestMessage, selection.json);
+    } finally { await rm(filename, { force: true }); }
+    const updated = type === "rename" ? this.store.getFile(nextFileId) : this.store.getFile(fileId);
+    return { type, oldFileId: fileId, newFileId: type === "rename" ? nextFileId : null, file: updated };
   }
 
   async downloadAsset(fileId, kind = "original") {

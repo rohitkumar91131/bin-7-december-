@@ -16,8 +16,10 @@ function setup(messages = []) {
     { id: "json", title: "JSON", entity: { id: "json" }, isChannel: true },
   ];
   const client = {
+    nextId: 500,
     async getDialogs() { return dialogs; },
     async getMessages(peer, options) { calls.push([peer.id, options]); if (options.ids) return messages.filter(message => options.ids.includes(message.id)); return messages.filter(message => !options.offsetId || message.id < options.offsetId).slice(0, options.limit); },
+    async sendFile(peer, options) { const body = readFileSync(options.file, "utf8"); return { id: this.nextId++, date: new Date(), media: { document: { attributes: [{ fileName: "update.json" }] } }, body, peer }; },
     async downloadMedia(message, options) { mediaDownloads.push(message.id); if (options?.outputFile) { writeFileSync(options.outputFile, message.data || message.body); return options.outputFile; } return Buffer.from(message.body); },
   };
   const auth = { getClient: () => client };
@@ -115,5 +117,29 @@ test("original parts and thumbnail stream to disk cache and are reused", async (
     await assert.rejects(f.gallery.downloadAsset("bad", "original"), /Invalid file ID/);
     await assert.rejects(f.gallery.downloadAsset(fileId, "video"), /Asset kind/);
     await assert.rejects(f.gallery.downloadAsset("b".repeat(64), "original"), error => error.status === 404);
+  } finally { f.close(); }
+});
+
+test("hide, restore, rename and delete publish operations and update the local index", async () => {
+  const f = setup();
+  try {
+    await f.gallery.setSelection({ binId: "bin", jsonId: "json" });
+    const initialMessage = manifestMessage(5, manifest());
+    await f.gallery.processMessage(initialMessage, "json");
+    const originalId = f.store.listFiles({ q: "one" }).items[0].file_id;
+    await assert.rejects(f.gallery.performAction(originalId, "unsupported"), /Unsupported/);
+    await f.gallery.performAction(originalId, "hide");
+    assert.equal(f.store.getFile(originalId).hidden, true);
+    await assert.rejects(f.gallery.performAction(originalId, "hide"), /already hidden/);
+    await f.gallery.performAction(originalId, "restore");
+    assert.equal(f.store.getFile(originalId).hidden, false);
+    await assert.rejects(f.gallery.performAction(originalId, "rename", { name: "../unsafe.jpg" }), /filename only/);
+    const renamed = await f.gallery.performAction(originalId, "rename", { name: "renamed.jpg" });
+    assert.notEqual(renamed.newFileId, originalId);
+    assert.equal(renamed.file.name, "renamed.jpg");
+    assert.equal(f.store.getFile(originalId).hidden, true);
+    await f.gallery.performAction(renamed.newFileId, "delete");
+    assert.equal(f.store.getFile(renamed.newFileId), null);
+    assert.equal(f.store.countFiles(), 0);
   } finally { f.close(); }
 });

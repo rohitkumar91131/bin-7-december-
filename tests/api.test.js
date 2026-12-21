@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Script } from "node:vm";
 import { openDataStore } from "../server/data-store.js";
 import { createApp } from "../server/app.js";
 
@@ -26,6 +27,7 @@ test("health, paginated files, file detail and EJS app routes work", async () =>
     syncStatus: () => ({ phase: "idle" }),
     startSync: async mode => ({ phase: "queued", mode }),
     downloadAsset: async (_fileId, asset) => ({ path: mediaPath, size: 14, name: "hello.txt", mime: asset === "thumbnail" ? "image/jpeg" : "text/plain" }),
+    performAction: async (fileId, type) => ({ oldFileId: fileId, type }),
   };
   const upload = {
     createJob: async body => ({ id: "upload-1", name: body.name, phase: "created" }),
@@ -49,6 +51,9 @@ test("health, paginated files, file detail and EJS app routes work", async () =>
     assert.match(rootHtml, /Local Node app/);
     assert.match(rootHtml, /Search filename or path/);
     assert.match(rootHtml, /Upload files to Telegram/);
+    const browserScript = rootHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    assert.ok(browserScript);
+    assert.doesNotThrow(() => new Script(browserScript));
     assert.equal((await fetch(`${base}/legacy`)).status, 200);
     assert.equal((await fetch(`${base}/health`)).status, 200);
     assert.equal((await (await fetch(`${base}/api/v1/auth/status`)).json()).connected, true);
@@ -64,6 +69,7 @@ test("health, paginated files, file detail and EJS app routes work", async () =>
     const media = await fetch(`${base}/api/v1/files/api-1/original?download=1`);
     assert.equal(await media.text(), "media contents");
     assert.match(media.headers.get("content-disposition"), /attachment/);
+    assert.equal((await (await fetch(`${base}/api/v1/files/api-1/actions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "hide" }) })).json()).type, "hide");
     const createdUpload = await fetch(`${base}/api/v1/uploads`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "sample.txt", size: 4 }) });
     assert.equal((await createdUpload.json()).phase, "created");
     assert.equal((await (await fetch(`${base}/api/v1/uploads/upload-1/content`, { method: "PUT", body: "data" })).json()).received, 4);
