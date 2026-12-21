@@ -1,5 +1,5 @@
 import { createPreviewSync } from "./card-preview-sync.js";
-import { initWork } from "./work.js";
+import { initWork, openWorkPicker } from "./work.js";
 import { openMediaEditor } from "./media-editor.js";
 import { setupPhotoDetails } from "./photo-details.js";
 import { shareOriginal } from "./share.js";
@@ -2091,7 +2091,7 @@ function makeCard(file) {
     ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"]]
     : state.activeTab === "hidden"
     ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"], ["delete", "Delete"]]
-    : [["rename", "Rename"], ["replace", "Replace"], ["download_json", "Download JSON"], ["delete", "Delete"]];
+    : [["rename", "Rename"], ["replace", "Replace"], ["add_to_work", "Add to Work"], ["download_json", "Download JSON"], ["delete", "Delete"]];
   for (const [action, label] of actionsForCard) {
     const option = document.createElement("button"); option.type = "button"; option.dataset.mediaAction = action; option.dataset.fileId = file.file_id; option.setAttribute("role", "menuitem"); option.textContent = label; menu.append(option);
   }
@@ -3410,6 +3410,7 @@ $("#grid").addEventListener("click", async (event) => {
     const file = sourceFiles.find((item) => item.file_id === mediaAction.dataset.fileId);
     if (!file) return;
     if (mediaAction.dataset.mediaAction === "share") await shareMedia(file);
+    else if (mediaAction.dataset.mediaAction === "add_to_work") await openWorkPicker(file, () => state.client, () => fetchOriginal(file));
     else if (mediaAction.dataset.mediaAction === "rename") await renameMedia(file);
     else if (mediaAction.dataset.mediaAction === "hide") await hideMedia(file);
     else if (mediaAction.dataset.mediaAction === "restore") {

@@ -1,7 +1,7 @@
 const $ = (selector) => document.querySelector(selector);
 const localKey = "bean-work-cache-v1";
 const dayKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
-const state = { client: null, peer: null, tasks: [], categories: [], range: "today", status: "all", current: null, dayMessages: {}, originalDate: null, dirty: false };
+const state = { client: null, peer: null, tasks: [], categories: [], range: "today", status: "all", current: null, dayMessages: {}, categoriesMessageId: null, originalDate: null, dirty: false };
 function readLocal() { try { const value = JSON.parse(localStorage.getItem(localKey) || "[]"); return Array.isArray(value) ? value : []; } catch { return []; } }
 function persistLocal() { localStorage.setItem(localKey, JSON.stringify(state.tasks)); }
 async function ensurePeer() {
@@ -15,7 +15,7 @@ async function ensurePeer() {
 async function uploadDay(day) {
   const peer = await ensurePeer();
   const tasks = state.tasks.filter((task) => task.date === day);
-  const data = { schema: "bean-work-day-v1", date: day, updated_at: new Date().toISOString(), categories: state.categories, tasks };
+  const data = { schema: "bean-work-day-v1", date: day, updated_at: new Date().toISOString(), tasks };
   const file = new File([JSON.stringify(data, null, 2)], `work-${day}.json`, { type: "application/json" });
   const messageId = state.dayMessages[day];
   if (messageId) {
@@ -28,17 +28,38 @@ async function uploadDay(day) {
     state.dayMessages[day] = Number(sent.id);
   }
 }
+async function uploadCategories() {
+  const peer = await ensurePeer();
+  const data = { schema: "bean-work-categories-v1", updated_at: new Date().toISOString(), categories: state.categories };
+  const file = new File([JSON.stringify(data, null, 2)], "categories.json", { type: "application/json" });
+  if (state.categoriesMessageId) {
+    const edited = await state.client.editMessage(peer, { message: state.categoriesMessageId, file, text: "Work categories", forceDocument: true });
+    if (!edited?.id) throw new Error("Telegram could not update categories.json.");
+    state.categoriesMessageId = Number(edited.id);
+  } else {
+    const sent = await state.client.sendFile(peer, { file, caption: "Work categories" });
+    if (!sent?.id) throw new Error("Telegram did not confirm categories.json.");
+    state.categoriesMessageId = Number(sent.id);
+  }
+}
 async function loadRemote() {
   const peer = await ensurePeer();
   const messages = Array.from(await state.client.getMessages(peer, { limit: 1000 }));
-  const byDay = new Map();
+  const byDay = new Map(); const categoryMessages = [];
   for (const message of messages) {
+    if (String(message.message || "") === "Work categories") { categoryMessages.push(message); continue; }
     const match = String(message.message || "").match(/^Work tasks (\d{4}-\d{2}-\d{2})$/);
     if (!match) continue;
     const rows = byDay.get(match[1]) || [];
     rows.push(message); byDay.set(match[1], rows);
   }
   const latest = new Map(); const remoteCategories = new Set(); state.dayMessages = {};
+  categoryMessages.sort((a, b) => Number(b.id) - Number(a.id));
+  if (categoryMessages.length) {
+    state.categoriesMessageId = Number(categoryMessages[0].id);
+    if (categoryMessages.length > 1) await state.client.deleteMessages(peer, categoryMessages.slice(1).map((message) => Number(message.id)));
+    try { const bytes = await state.client.downloadMedia(categoryMessages[0], {}); const text = typeof bytes === "string" ? bytes : new TextDecoder().decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(await bytes.arrayBuffer())); const parsed = JSON.parse(text); if (parsed.schema === "bean-work-categories-v1" && Array.isArray(parsed.categories)) for (const category of parsed.categories) if (category) remoteCategories.add(category); } catch (error) { console.warn("Could not read Work categories.json", error); }
+  } else state.categoriesMessageId = null;
   for (const [day, rows] of byDay) {
     rows.sort((a, b) => Number(b.id) - Number(a.id));
     const newest = rows[0]; state.dayMessages[day] = Number(newest.id);
@@ -55,7 +76,11 @@ async function loadRemote() {
     const previous = map.get(task.id);
     if (!previous || String(task.updated_at || "") >= String(previous.updated_at || "")) map.set(task.id, task);
   }
-  state.tasks = [...map.values()]; state.categories = [...new Set([...state.categories, ...remoteCategories, ...state.tasks.map((task) => task.category).filter(Boolean)])].sort((a, b) => a.localeCompare(b)); try { localStorage.setItem("bean-work-categories-v1", JSON.stringify(state.categories)); } catch {} persistLocal();
+  state.tasks = [...map.values()].map((task) => ({ ...task, attachments: Array.isArray(task.attachments) ? task.attachments : [], status: task.status || "pending" }));
+  state.categories = [...new Set([...state.categories, ...remoteCategories, ...state.tasks.map((task) => task.category).filter(Boolean)])].sort((a, b) => a.localeCompare(b));
+  try { localStorage.setItem("bean-work-categories-v1", JSON.stringify(state.categories)); } catch {}
+  persistLocal();
+  if (!state.categoriesMessageId && state.categories.length) await uploadCategories();
 }
 function filtered() {
   const targetDate = state.range === "yesterday" ? dateOffsetKey(-1) : state.range === "tomorrow" ? dateOffsetKey(1) : dayKey();
@@ -80,7 +105,7 @@ function render() {
   for (const task of filtered()) {
     const card = document.createElement("button"); card.type = "button"; card.className = "work-task-card";
     const title = document.createElement("strong"); title.textContent = task.title || "Untitled task";
-    const meta = document.createElement("span"); meta.className = "sub"; meta.textContent = `${task.category || "Uncategorized"} · ${task.date} · ${task.status.replace("_", " ")} · ${task.attachments.length} files`;
+    const meta = document.createElement("span"); meta.className = "sub"; meta.textContent = `${task.category || "Uncategorized"} · ${task.date} · ${(task.status || "pending").replace("_", " ")} · ${(task.attachments || []).length} files`;
     const preview = document.createElement("span"); preview.className = "work-task-preview"; preview.textContent = task.description || "No notes yet";
     card.append(title, meta, preview); card.addEventListener("click", () => openTask(task)); list.append(card);
   }
@@ -113,13 +138,46 @@ function renderAttachments(task) {
 function openTask(task) {
   state.current = task; state.originalDate = task.date || dayKey(); $("#workTaskDate").value = state.originalDate; $("#workTitle").value = task.title; fillCategoryOptions(task.category || ""); $("#workTaskStatus").value = task.status; $("#workDescription").value = task.description || ""; renderAttachments(task); $("#workDetailModal").classList.remove("hidden");
 }
+function safeFilePart(value) { return String(value || "").normalize("NFKC").replace(/[\\/:*?"<>|]/g, "_").replace(/\s+/g, " ").trim().slice(0, 100) || "task"; }
+async function uploadAttachment(task, file) {
+  const peer = await ensurePeer();
+  const named = `${task.date}_${safeFilePart(task.title)}_${file.name}`;
+  const upload = new File([file], named, { type: file.type || "application/octet-stream", lastModified: file.lastModified || Date.now() });
+  const sent = await state.client.sendFile(peer, { file: upload, caption: `Work attachment · ${task.date} · ${task.title} · ${file.name}` });
+  if (!sent?.id) throw new Error(`Telegram did not confirm ${file.name}.`);
+  task.attachments ||= [];
+  task.attachments.push({ message_id: Number(sent.id), name: named, original_filename: file.name, type: file.type, size: file.size });
+  task.updated_at = new Date().toISOString();
+  if (!state.tasks.some((item) => item.id === task.id)) state.tasks.push(task);
+  persistLocal(); await uploadDay(task.date);
+}
 async function attachFiles(files) {
   if (!files?.length || !state.current) return;
   try {
-    const peer = await ensurePeer();
-    for (const file of files) { const sent = await state.client.sendFile(peer, { file, caption: `Work attachment · ${state.current.title}` }); if (!sent?.id) throw new Error(`Telegram did not confirm ${file.name}.`); state.current.attachments.push({ message_id: Number(sent.id), name: file.name, type: file.type, size: file.size }); }
-    renderAttachments(state.current);
-  } catch (error) { alert(`Could not attach files: ${error.message}`); }
+    state.current.title = $("#workTitle").value.trim() || state.current.title || "Untitled task";
+    state.current.category = $("#workCategory").value === "__add__" ? state.current.category : $("#workCategory").value;
+    state.current.date = $("#workTaskDate").value || state.current.date || dayKey();
+    state.current.status = $("#workTaskStatus").value;
+    state.current.description = $("#workDescription").value;
+    for (const file of files) await uploadAttachment(state.current, file); renderAttachments(state.current);
+  }
+  catch (error) { alert(`Could not attach files: ${error.message}`); }
+}
+export async function openWorkPicker(file, getClient, getBlob) {
+  state.client = getClient();
+  if (!state.client) throw new Error("Connect Telegram to add media to Work.");
+  try { await loadRemote(); } catch (error) { console.warn("Could not refresh Work tasks", error); }
+  const list = $("#workPickerList"); list.replaceChildren();
+  const tasks = [...state.tasks].sort((a, b) => b.date.localeCompare(a.date) || b.updated_at.localeCompare(a.updated_at));
+  for (const task of tasks) {
+    const button = document.createElement("button"); button.type = "button"; button.className = "work-task-card";
+    const title = document.createElement("strong"); title.textContent = task.title;
+    const meta = document.createElement("span"); meta.className = "sub"; meta.textContent = `${task.date} · ${task.category || "Uncategorized"} · ${task.status.replace("_", " ")}`;
+    button.append(title, meta); button.addEventListener("click", async () => { button.disabled = true; try { const blob = await getBlob(); const originalName = file.display_name || "media"; const wrapped = new File([blob], originalName, { type: blob.type || file.mime_type || "application/octet-stream" }); await uploadAttachment(task, wrapped); $("#workPickerModal").classList.add("hidden"); alert(`Added ${originalName} to ${task.title}.`); } catch (error) { alert(`Could not add media to task: ${error.message}`); } finally { button.disabled = false; } });
+    list.append(button);
+  }
+  if (!tasks.length) { const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "No tasks yet. Create a task in Work first."; list.append(empty); }
+  $("#workPickerModal").classList.remove("hidden");
 }
 export function initWork(getClient, onOpen) {
   state.client = getClient(); state.tasks = readLocal(); loadCategories(); render();
@@ -132,9 +190,10 @@ export function initWork(getClient, onOpen) {
   $("#workCategory").addEventListener("change", (event) => {
     if (event.currentTarget.value !== "__add__") return;
     const category = window.prompt("New category name:")?.trim();
-    if (category && !state.categories.some((item) => item.toLowerCase() === category.toLowerCase())) { state.categories.push(category); state.categories.sort((a, b) => a.localeCompare(b)); try { localStorage.setItem("bean-work-categories-v1", JSON.stringify(state.categories)); } catch {} uploadDay(dayKey()).catch((error) => console.warn("Could not sync category to Telegram", error)); }
+    if (category && !state.categories.some((item) => item.toLowerCase() === category.toLowerCase())) { state.categories.push(category); state.categories.sort((a, b) => a.localeCompare(b)); try { localStorage.setItem("bean-work-categories-v1", JSON.stringify(state.categories)); } catch {} uploadCategories().catch((error) => console.warn("Could not sync categories.json to Telegram", error)); }
     fillCategoryOptions(category && state.categories.includes(category) ? category : (state.current?.category || ""));
   });
+  $("#closeWorkPicker").addEventListener("click", () => $("#workPickerModal").classList.add("hidden"));
   $("#closeWorkDetail").addEventListener("click", () => $("#workDetailModal").classList.add("hidden"));
   $("#workDescription").addEventListener("keydown", (event) => {
     if (event.key !== "Enter") return;
