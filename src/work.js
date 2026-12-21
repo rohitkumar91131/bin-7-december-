@@ -129,7 +129,7 @@ function renderAttachments(task) {
     const meta = document.createElement("span"); meta.className = "meta"; meta.textContent = `${item.source || "Telegram"} · ${item.size ? `${(item.size / 1024 / 1024).toFixed(1)} MB` : "Tap to preview"}`;
     info.append(name, meta); card.append(image, info);
     card.addEventListener("click", async () => {
-      if (item.file_id && state.getFile && state.openFile) { const file = await state.getFile(item.file_id); if (file) { state.resumeDetailAfterPreview = true; $("#workDetailModal").classList.add("hidden"); await state.openFile(file); } else alert("This media is not available in the local gallery index. Sync Gallery and try again."); return; }
+      if (item.file_id && state.getFile && state.openFile) { const file = await state.getFile(item.file_id); if (file) { state.resumeDetailAfterPreview = true; $("#workDetailModal").classList.add("hidden"); $("#workModal").classList.add("hidden"); await state.openFile(file); } else alert("This media is not available in the local gallery index. Sync Gallery and try again."); return; }
       const w = window.open("about:blank");
       try { const peer = await ensurePeer(); const [message] = await state.client.getMessages(peer, { ids: [Number(item.message_id)] }); const media = await state.client.downloadMedia(message, {}); const blob = media instanceof Blob ? media : new Blob([media], { type: item.type || "application/octet-stream" }); const url = URL.createObjectURL(blob); if (w) { const node = (item.type || "").startsWith("video/") ? w.document.createElement("video") : w.document.createElement("img"); node.src = url; if (node instanceof HTMLVideoElement) { node.controls = true; node.autoplay = true; } node.style.cssText = "display:block;max-width:100%;max-height:100vh;margin:auto"; w.document.body.style.cssText = "margin:0;background:#111;display:grid;place-items:center;min-height:100vh"; w.document.body.replaceChildren(node); } } catch (error) { w?.close(); alert(`Could not open attachment: ${error.message}`); }
     });
@@ -223,7 +223,7 @@ export function initWork(getClient, onOpen, getFile, getPreview, openFile, uploa
     fillCategoryOptions(category && state.categories.includes(category) ? category : (state.current?.category || ""));
   });
   $("#closeWorkPicker").addEventListener("click", () => $("#workPickerModal").classList.add("hidden"));
-  $("#closeModal").addEventListener("click", () => { if (state.resumeDetailAfterPreview) { state.resumeDetailAfterPreview = false; $("#workDetailModal").classList.remove("hidden"); } });
+  $("#closeModal").addEventListener("click", () => { if (state.resumeDetailAfterPreview) { state.resumeDetailAfterPreview = false; $("#workModal").classList.remove("hidden"); $("#workDetailModal").classList.remove("hidden"); } });
   $("#closeWorkDetail").addEventListener("click", () => $("#workDetailModal").classList.add("hidden"));
   $("#workDescription").addEventListener("keydown", (event) => {
     if (event.key !== "Enter") return;
