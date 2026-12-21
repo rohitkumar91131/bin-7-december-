@@ -1,7 +1,7 @@
 const $ = (selector) => document.querySelector(selector);
 const localKey = "bean-work-cache-v1";
 const dayKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
-const state = { client: null, peer: null, tasks: [], range: "today", status: "all", current: null, dirty: false };
+const state = { client: null, peer: null, tasks: [], categories: [], range: "today", status: "all", current: null, dirty: false };
 function readLocal() { try { const value = JSON.parse(localStorage.getItem(localKey) || "[]"); return Array.isArray(value) ? value : []; } catch { return []; } }
 function persistLocal() { localStorage.setItem(localKey, JSON.stringify(state.tasks)); }
 async function ensurePeer() {
@@ -45,6 +45,19 @@ function filtered() {
   return state.tasks.filter((task) => (state.range === "all" || task.date === targetDate) && (state.status === "all" || task.status === state.status))
     .sort((a,b) => b.date.localeCompare(a.date) || b.updated_at.localeCompare(a.updated_at));
 }
+function loadCategories() {
+  let saved = [];
+  try { saved = JSON.parse(localStorage.getItem("bean-work-categories-v1") || "[]"); } catch {}
+  state.categories = [...new Set([...saved, ...state.tasks.map((task) => task.category).filter(Boolean)])].sort((a, b) => a.localeCompare(b));
+  try { localStorage.setItem("bean-work-categories-v1", JSON.stringify(state.categories)); } catch {}
+}
+function fillCategoryOptions(selected = "") {
+  const select = $("#workCategory"); select.replaceChildren();
+  const placeholder = document.createElement("option"); placeholder.value = ""; placeholder.textContent = "Choose category"; select.append(placeholder);
+  for (const category of state.categories) { const option = document.createElement("option"); option.value = category; option.textContent = category; select.append(option); }
+  const add = document.createElement("option"); add.value = "__add__"; add.textContent = "＋ Add new category…"; select.append(add);
+  select.value = selected;
+}
 function render() {
   const list = $("#workList"); list.replaceChildren();
   for (const task of filtered()) {
@@ -81,7 +94,7 @@ function renderAttachments(task) {
   }
 }
 function openTask(task) {
-  state.current = task; $("#workTaskDate").value = task.date || dayKey(); $("#workTitle").value = task.title; $("#workCategory").value = task.category || ""; $("#workTaskStatus").value = task.status; $("#workDescription").value = task.description || ""; renderAttachments(task); $("#workDetailModal").classList.remove("hidden");
+  state.current = task; $("#workTaskDate").value = task.date || dayKey(); $("#workTitle").value = task.title; fillCategoryOptions(task.category || ""); $("#workTaskStatus").value = task.status; $("#workDescription").value = task.description || ""; renderAttachments(task); $("#workDetailModal").classList.remove("hidden");
 }
 async function attachFiles(files) {
   if (!files?.length || !state.current) return;
@@ -92,13 +105,19 @@ async function attachFiles(files) {
   } catch (error) { alert(`Could not attach files: ${error.message}`); }
 }
 export function initWork(getClient, onOpen) {
-  state.client = getClient(); state.tasks = readLocal(); render();
+  state.client = getClient(); state.tasks = readLocal(); loadCategories(); render();
   $("#openWork").addEventListener("click", async () => { document.querySelector("#settingsMenu").classList.add("hidden"); state.client = getClient(); $("#workModal").classList.remove("hidden"); try { await loadRemote(); } catch (error) { console.warn("Work channel sync failed", error); } render(); onOpen?.(); });
   $("#closeWorkModal").addEventListener("click", () => $("#workModal").classList.add("hidden"));
   $("#workModal").addEventListener("click", (event) => { if (event.target.id === "workModal") $("#workModal").classList.add("hidden"); });
   $("#newWorkTask").addEventListener("click", () => openTask({ id: crypto.randomUUID(), date: dayKey(), title: "", category: "", description: "", status: "pending", attachments: [], created_at: new Date().toISOString(), updated_at: new Date().toISOString() }));
   document.querySelectorAll("[data-work-range]").forEach((button) => button.addEventListener("click", () => { state.range = button.dataset.workRange; document.querySelectorAll("[data-work-range]").forEach((b) => b.classList.toggle("active", b === button)); render(); }));
   document.querySelectorAll("[data-work-status]").forEach((button) => button.addEventListener("click", () => { state.status = button.dataset.workStatus; document.querySelectorAll("[data-work-status]").forEach((b) => b.classList.toggle("active", b === button)); render(); }));
+  $("#workCategory").addEventListener("change", (event) => {
+    if (event.currentTarget.value !== "__add__") return;
+    const category = window.prompt("New category name:")?.trim();
+    if (category && !state.categories.some((item) => item.toLowerCase() === category.toLowerCase())) { state.categories.push(category); state.categories.sort((a, b) => a.localeCompare(b)); try { localStorage.setItem("bean-work-categories-v1", JSON.stringify(state.categories)); } catch {} }
+    fillCategoryOptions(category && state.categories.includes(category) ? category : (state.current?.category || ""));
+  });
   $("#closeWorkDetail").addEventListener("click", () => $("#workDetailModal").classList.add("hidden"));
   $("#workDescription").addEventListener("keydown", (event) => {
     if (event.key !== "Enter") return;
