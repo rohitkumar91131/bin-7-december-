@@ -1,5 +1,4 @@
 import { createPreviewSync } from "./card-preview-sync.js";
-import { initWork, openWorkPicker, syncWorkTasks } from "./work.js";
 import { openMediaEditor } from "./media-editor.js";
 import { setupPhotoDetails } from "./photo-details.js";
 import { shareOriginal } from "./share.js";
@@ -44,7 +43,7 @@ function updateGalleryDateLabel() {
   $("#galleryDateValue").textContent = new Date(year, month - 1, day).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata" });
 }
 updateGalleryDateLabel();
-const state = { client: null, binPeer: null, jsonPeer: null, taskPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], newlyImportedFiles: [], selectedNewItemIds: new Set(), sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
+const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], newlyImportedFiles: [], selectedNewItemIds: new Set(), sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
 const telegramCallQueue = [];
 let telegramCallActive = false;
 let telegramCallLabel = "";
@@ -1190,7 +1189,7 @@ async function activateTelegram(user) {
     setCurrentFolder(view.folder);
     $("#query").value = view.query;
   }
-  const sharedSyncs = await Promise.allSettled([syncLikes(), syncWorkTasks(state.client)]);
+  const sharedSyncs = await Promise.allSettled([syncLikes()]);
   for (const result of sharedSyncs) if (result.status === "rejected") console.warn("A shared Telegram channel could not sync", result.reason);
   const historyComplete = Boolean(await getMeta("historyComplete"));
   state.historyComplete = historyComplete;
@@ -1210,7 +1209,7 @@ async function activateTelegram(user) {
   state.liveTimer = setInterval(() => { pollNewJson(); pollTaskStatus(); }, 5 * 60 * 1000);
   if (state.likesTimer) clearInterval(state.likesTimer);
   state.likesTimer = setInterval(() => {
-    void Promise.allSettled([syncLikes(), syncWorkTasks(state.client), syncCardPreviews()]);
+    void Promise.allSettled([syncLikes(), syncCardPreviews()]);
   }, 5 * 60 * 1000);
   if (!historyComplete) setTimeout(syncHistory, 1000);
 }
@@ -2112,7 +2111,7 @@ function makeCard(file) {
     ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"]]
     : state.activeTab === "hidden"
     ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"], ["delete", "Delete"]]
-    : [["rename", "Rename"], ["replace", "Replace"], ["add_to_work", "Add to Work"], ["download_json", "Download JSON"], ["delete", "Delete"]];
+    : [["rename", "Rename"], ["replace", "Replace"], ["download_json", "Download JSON"], ["delete", "Delete"]];
   for (const [action, label] of actionsForCard) {
     const option = document.createElement("button"); option.type = "button"; option.dataset.mediaAction = action; option.dataset.fileId = file.file_id; option.setAttribute("role", "menuitem"); option.textContent = label; menu.append(option);
   }
@@ -2172,7 +2171,6 @@ function showSelectionMenu(x, y) {
     ["move", currentFolder ? "Copy to another folder" : "Copy to this folder"],
   );
   if (count === 1) options.push(["rename", "Rename"], ["replace", "Replace"]);
-  if (!hidden && !recycleBin) options.push(["add_to_work", "Add to Work"]);
   options.push(["unselect", "Unselect all"]);
   menu.replaceChildren();
   const heading = document.createElement("strong"); heading.textContent = `${count} selected`; menu.append(heading);
@@ -2205,8 +2203,7 @@ async function runSelectionAction(action, files, destinationNumber = null) {
   if (!files.length) return;
   closeSelectionMenu();
   if (action === "delete" && !window.confirm(`Move JSON manifests for ${files.length} selected file(s) to the private Delete channel and remove them from the gallery? Original media will remain in Bin.`)) return;
-  if (action === "add_to_work") await openWorkPicker(files, () => state.client);
-  else if (action === "hide") {
+  if (action === "hide") {
     showActionToast(`Hiding ${files.length} selected file(s)…`, "working");
     for (const file of files) await hideMedia(file);
   } else if (action === "restore") {
@@ -3438,7 +3435,6 @@ $("#grid").addEventListener("click", async (event) => {
     const file = sourceFiles.find((item) => item.file_id === mediaAction.dataset.fileId);
     if (!file) return;
     if (mediaAction.dataset.mediaAction === "share") await shareMedia(file);
-    else if (mediaAction.dataset.mediaAction === "add_to_work") await openWorkPicker(file, () => state.client);
     else if (mediaAction.dataset.mediaAction === "rename") await renameMedia(file);
     else if (mediaAction.dataset.mediaAction === "hide") await hideMedia(file);
     else if (mediaAction.dataset.mediaAction === "restore") {
@@ -3849,22 +3845,3 @@ setupPwa();
     say("Telegram reconnect needed.");
   }
 })();
-
-async function workMediaAction(action, file) {
-  if (action === "share") return shareMedia(file);
-  if (action === "rename") return renameMedia(file);
-  if (action === "hide") return hideMedia(file);
-  if (action === "delete") return deleteMedia(file);
-  if (action === "download_json") return downloadJsonFiles([file]);
-  if (action === "add_to_work") return openWorkPicker(file, () => state.client);
-  if (action === "replace") { const input = $("#replaceFileInput"); input.dataset.fileId = file.file_id; input.value = ""; input.click(); }
-}
-initWork(() => state.client, undefined, async (fileId) => state.files.find((item) => item.file_id === fileId) || await dbRequest("files", "readonly", "get", fileId), (file) => { const asset = previewAsset(file); return asset ? previewBlob(file, asset) : null; }, async (file) => { await openOriginal(file); }, async (file) => {
-  const owner = [uploadAccount, peerId(state.binPeer), peerId(state.jsonPeer), peerId(state.foldersPeer)].join(":");
-  if (!state.client || !state.binPeer || !state.jsonPeer || !uploadAccount) throw new Error("Connect Telegram before adding local media to Work.");
-  const previousIds = new Set(state.files.map((item) => item.file_id));
-  await uploads.enqueue(file, { owner, folderId: null, label: "Home / Bin" });
-  const match = state.files.find((item) => !previousIds.has(item.file_id) && item.display_name === file.name && Number(item.original_size) === Number(file.size));
-  if (!match) throw new Error("The upload did not appear in Bin / JSON yet. Check the upload panel and try again.");
-  return match;
-}, workMediaAction, async (file) => setFilesLiked([file]), (fileId) => state.likedFileIds.has(fileId), async (file, button) => downloadFullHd(file, button), makeCard, (card, file) => { const preview = card.querySelector(".thumb"); if (preview && hasCardPreview(file)) thumbObserver.observe(preview); });

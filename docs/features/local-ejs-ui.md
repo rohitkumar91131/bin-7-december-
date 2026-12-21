@@ -2,9 +2,9 @@
 
 ## Original browser interface
 
-The local root route renders the original production gallery interface from `dist/index.html` through the EJS view. This keeps the same visual layout, labels, controls, settings menu, gallery cards, Work, Likes, Hidden and Recycle Bin surfaces as the browser app. The Vite build continues to provide the original CSS, icons and frontend bundle.
+The local root route renders the original production gallery interface from `dist/index.html` through the EJS view. This keeps the same visual layout, labels, controls, settings menu, gallery cards, Likes, Hidden and Recycle Bin surfaces as the browser app. The Vite build continues to provide the original CSS, icons and frontend bundle.
 
-The backend also exposes local Node APIs under `/api/v1` for auth, Telegram sync, indexed file search, media cache, uploads, file actions, Likes, Work and folders. Some controls in the original frontend still use its browser-side Telegram implementation; those workflows are not fully wired to the local APIs yet. The UI parity change does not imply full backend migration parity.
+The backend also exposes local Node APIs under `/api/v1` for auth, Telegram sync, indexed file search, media cache, uploads, file actions, Likes and folders. Some controls in the original frontend still use its browser-side Telegram implementation; those workflows are not fully wired to the local APIs yet. The UI parity change does not imply full backend migration parity.
 
 ## Routing
 

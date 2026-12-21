@@ -1,6 +1,6 @@
 # Mr. bean · local Node.js + EJS app
 
-The Ubuntu app runs Express at `http://localhost:1990`. Its root page now reuses the original gallery UI through EJS, preserving the same layout and controls as the browser version. Node has local API services for Telegram login, sync, indexed search, file actions, uploads, media caching, Likes, Work and folders. Metadata lives in SQLite and media cache files live under XDG cache paths. The existing frontend bundle still handles some workflows directly in the browser, so the Node API migration is not complete yet.
+The Ubuntu app runs Express at `http://localhost:1990`. Its root page now reuses the original gallery UI through EJS, preserving the same layout and controls as the browser version. Node has local API services for Telegram login, sync, indexed search, file actions, uploads, media caching, Likes and folders. Metadata lives in SQLite and media cache files live under XDG cache paths. The existing frontend bundle still handles some workflows directly in the browser, so the Node API migration is not complete yet.
 
 ## Install and run
 
@@ -29,8 +29,8 @@ Node initializes/upgrades the SQLite schema automatically at startup. The servic
 - SQLite/FTS search by name and path, MIME-type and folder filters, newest/oldest sorting, cursor paging, and hidden/liked views. The API returns bounded pages, not the entire index.
 - Upload selected files through Node to Telegram, with upload progress and manifest indexing.
 - Stream originals and thumbnails through Node into a disk cache with expiry and a configurable cache-size ceiling.
-- Rename, hide, restore and remove indexed files; synchronize Likes, Work tasks and folder assignments through Telegram channels.
-- Root `/` displays the original gallery UI, including its settings, folder, gallery, Work, Likes, Hidden and Recycle Bin controls.
+- Rename, hide, restore and remove indexed files; synchronize Likes and folder assignments through Telegram channels.
+- Root `/` displays the original gallery UI, including its settings, folder, gallery, Likes, Hidden and Recycle Bin controls.
 - Node API routes and service behavior are documented in [`docs/features`](docs/features/).
 
 The current frontend still has browser-side Telegram calls. Its controls are not all connected to the Node APIs yet; the shared visual UI is in place, while full backend migration remains work to complete. `/legacy` serves the static build directly as a fallback.
@@ -50,7 +50,7 @@ npm test
 npm run build
 ```
 
-The test suite covers API routes, data store, 100k search, auth, Telegram gallery sync/actions/media, uploads, Likes, folders and Work. Tests requiring a temporary localhost listener need loopback access. The Ubuntu installer needs network access and `sudo` to install system packages.
+The test suite covers API routes, data store, 100k search, auth, Telegram gallery sync/actions/media, uploads, Likes, and folders. Tests requiring a temporary localhost listener need loopback access. The Ubuntu installer needs network access and `sudo` to install system packages.
 
 ## Bean Uploader
 

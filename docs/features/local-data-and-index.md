@@ -14,7 +14,7 @@ The default paths follow the XDG desktop conventions:
 
 ## Database records
 
-`files` stores the stable file ID, display name, folder path, MIME type, byte size, modified timestamp, hidden state and a JSON payload for source manifest fields. `files_search` indexes name and folder path. `folders`, `file_folders`, `likes`, `work_tasks` and `sync_state` support the Node services documented in the other feature notes.
+`files` stores the stable file ID, display name, folder path, MIME type, byte size, modified timestamp, hidden state and a JSON payload for source manifest fields. `files_search` indexes name and folder path. `folders`, `file_folders`, `likes` and `sync_state` support the Node services documented in the other feature notes.
 
 `upsertFiles()` updates metadata and its FTS row in one transaction. `deleteFile()` removes both. Hidden files are excluded from ordinary list/count responses but remain available by ID to the Hidden view and restore action.
 
