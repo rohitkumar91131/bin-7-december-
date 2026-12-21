@@ -3841,4 +3841,4 @@ initWork(() => state.client, undefined, async (fileId) => state.files.find((item
   const match = state.files.find((item) => !previousIds.has(item.file_id) && item.display_name === file.name && Number(item.original_size) === Number(file.size));
   if (!match) throw new Error("The upload did not appear in Bin / JSON yet. Check the upload panel and try again.");
   return match;
-}, workMediaAction, async (file) => setFilesLiked([file]), (fileId) => state.likedFileIds.has(fileId), async (file, button) => downloadFullHd(file, button));
+}, workMediaAction, async (file) => setFilesLiked([file]), (fileId) => state.likedFileIds.has(fileId), async (file, button) => downloadFullHd(file, button), makeCard, (card, file) => { const preview = card.querySelector(".thumb"); if (preview && hasCardPreview(file)) thumbObserver.observe(preview); });
