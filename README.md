@@ -1,4 +1,26 @@
-# Mr. bean (browser-only)
+# Mr. bean · local Node.js + EJS app
+
+The Ubuntu desktop version runs the existing gallery client from a local Express + EJS app on `http://localhost:1990`. Telegram login, file index and media cache remain in that browser profile's IndexedDB; the local Node process serves the UI and does not hold Telegram credentials. The gallery still uses the existing Bean Uploader for desktop file uploads.
+
+## One-command Ubuntu install
+
+From Ubuntu, run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/rohitkumar91131/bin-7-december-/main/install-ubuntu.sh | bash
+```
+
+The installer provisions Node.js 22+, Git and Python, downloads this app, builds it, registers a per-user systemd service and opens localhost:1990. It needs `sudo` for system packages. To open it later, run `~/.local/bin/bean-gallery`; service logs are available with `journalctl --user -u bean-gallery -f`. To stop it, run `systemctl --user stop bean-gallery`.
+
+For a checkout already on disk:
+
+```sh
+npm ci && npm run build && npm start
+```
+
+The server binds to `127.0.0.1:1990` by default. Set `PORT` or `HOST` to override it. `/health` returns a simple local readiness check.
+
+## Existing web/PWA version
 
 The deployed app is a static Vite site. It connects from the user's browser to Telegram with MTProto, reads the two backup chats, parses `ubuntu-linked-backup-v1` JSON manifests, and fetches thumbnail/original messages from the Bin chat.
 
