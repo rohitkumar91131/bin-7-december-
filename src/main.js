@@ -1,4 +1,5 @@
 import { createPreviewSync } from "./card-preview-sync.js";
+import { initWork } from "./work.js";
 import { openMediaEditor } from "./media-editor.js";
 import { setupPhotoDetails } from "./photo-details.js";
 import { shareOriginal } from "./share.js";
@@ -3819,3 +3820,5 @@ setupPwa();
     say("Telegram reconnect needed.");
   }
 })();
+
+initWork(() => state.client);

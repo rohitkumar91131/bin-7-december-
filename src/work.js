@@ -1,0 +1,114 @@
+const $ = (selector) => document.querySelector(selector);
+const localKey = "bean-work-cache-v1";
+const dayKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
+const state = { client: null, peer: null, tasks: [], range: "today", status: "all", current: null, dirty: false };
+function readLocal() { try { const value = JSON.parse(localStorage.getItem(localKey) || "[]"); return Array.isArray(value) ? value : []; } catch { return []; } }
+function persistLocal() { localStorage.setItem(localKey, JSON.stringify(state.tasks)); }
+async function ensurePeer() {
+  if (state.peer) return state.peer;
+  if (!state.client) throw new Error("Connect Telegram to use Work.");
+  const dialogs = Array.from(await state.client.getDialogs({ limit: 1000 }));
+  const dialog = dialogs.find((item) => String(item.title || item.entity?.title || "").trim().toLowerCase() === "work");
+  state.peer = dialog?.entity || await state.client.createChannel({ title: "Work", about: "Private daily task JSON files and task media for Mr. bean", megagroup: false });
+  return state.peer;
+}
+async function uploadDay(day) {
+  const peer = await ensurePeer();
+  const tasks = state.tasks.filter((task) => task.date === day);
+  const data = { schema: "bean-work-day-v1", date: day, updated_at: new Date().toISOString(), tasks };
+  const file = new File([JSON.stringify(data, null, 2)], `work-${day}.json`, { type: "application/json" });
+  await state.client.sendFile(peer, { file, caption: `Work tasks ${day}` });
+}
+async function loadRemote() {
+  const peer = await ensurePeer();
+  const messages = Array.from(await state.client.getMessages(peer, { limit: 1000 }));
+  const latest = new Map();
+  for (const message of messages) {
+    try {
+      if (!String(message.message || "").startsWith("Work tasks ")) continue;
+      const doc = await state.client.downloadMedia(message, {});
+      const text = typeof doc === "string" ? doc : new TextDecoder().decode(doc instanceof Uint8Array ? doc : new Uint8Array(await doc.arrayBuffer()));
+      const parsed = JSON.parse(text);
+      if (parsed.schema !== "bean-work-day-v1" || !parsed.date || !Array.isArray(parsed.tasks)) continue;
+      if (!latest.has(parsed.date)) latest.set(parsed.date, parsed.tasks);
+    } catch { /* Ignore non-Work messages and older Telegram payloads. */ }
+  }
+  const map = new Map(readLocal().map((task) => [task.id, task]));
+  for (const tasks of latest.values()) for (const task of tasks) map.set(task.id, task);
+  state.tasks = [...map.values()]; persistLocal();
+}
+function filtered() {
+  const today = dayKey();
+  return state.tasks.filter((task) => (state.range === "all" || task.date === today) && (state.status === "all" || task.status === state.status))
+    .sort((a,b) => b.date.localeCompare(a.date) || b.updated_at.localeCompare(a.updated_at));
+}
+function render() {
+  const list = $("#workList"); list.replaceChildren();
+  for (const task of filtered()) {
+    const card = document.createElement("button"); card.type = "button"; card.className = "work-task-card";
+    const title = document.createElement("strong"); title.textContent = task.title || "Untitled task";
+    const meta = document.createElement("span"); meta.className = "sub"; meta.textContent = `${task.date} · ${task.status.replace("_", " ")} · ${task.attachments.length} files`;
+    const preview = document.createElement("span"); preview.className = "work-task-preview"; preview.textContent = task.description || "No notes yet";
+    card.append(title, meta, preview); card.addEventListener("click", () => openTask(task)); list.append(card);
+  }
+  if (!list.children.length) { const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "No tasks match these filters."; list.append(empty); }
+}
+function renderAttachments(task) {
+  const area = $("#workMediaList"); area.replaceChildren();
+  for (const item of task.attachments || []) {
+    const card = document.createElement("button"); card.type = "button"; card.className = "work-media-card"; card.textContent = `📎 ${item.name}`;
+    card.addEventListener("click", async () => {
+      const w = window.open("about:blank");
+      try {
+        const peer = await ensurePeer();
+        const [message] = await state.client.getMessages(peer, { ids: [Number(item.message_id)] });
+        const media = await state.client.downloadMedia(message, {});
+        const blob = media instanceof Blob ? media : new Blob([media], { type: item.type || "application/octet-stream" });
+        const url = URL.createObjectURL(blob);
+        if (w) {
+          const node = (item.type || "").startsWith("video/") ? w.document.createElement("video") : w.document.createElement("img");
+          node.src = url;
+          if (node instanceof HTMLVideoElement) { node.controls = true; node.autoplay = true; }
+          node.style.cssText = "display:block;max-width:100%;max-height:100vh;margin:auto";
+          w.document.body.style.cssText = "margin:0;background:#111;display:grid;place-items:center;min-height:100vh";
+          w.document.body.replaceChildren(node);
+        } else { const a = document.createElement("a"); a.href = url; a.download = item.name; a.click(); }
+      } catch (error) { w?.close(); alert(`Could not open attachment: ${error.message}`); }
+    }); area.append(card);
+  }
+}
+function openTask(task) {
+  state.current = task; $("#workTitle").value = task.title; $("#workTaskStatus").value = task.status; $("#workDescription").value = task.description || ""; renderAttachments(task); $("#workDetailModal").classList.remove("hidden");
+}
+async function attachFiles(files) {
+  if (!files?.length || !state.current) return;
+  try {
+    const peer = await ensurePeer();
+    for (const file of files) { const sent = await state.client.sendFile(peer, { file, caption: `Work attachment · ${state.current.title}` }); if (!sent?.id) throw new Error(`Telegram did not confirm ${file.name}.`); state.current.attachments.push({ message_id: Number(sent.id), name: file.name, type: file.type, size: file.size }); }
+    renderAttachments(state.current);
+  } catch (error) { alert(`Could not attach files: ${error.message}`); }
+}
+export function initWork(getClient, onOpen) {
+  state.client = getClient(); state.tasks = readLocal(); render();
+  $("#openWork").addEventListener("click", async () => { document.querySelector("#settingsMenu").classList.add("hidden"); state.client = getClient(); document.querySelectorAll("#toolbar,#folderPanel,#grid,#sentinel,#recycleBinPanel").forEach((el) => el.classList.add("hidden")); $("#workPanel").classList.remove("hidden"); try { await loadRemote(); } catch (error) { console.warn("Work channel sync failed", error); } render(); onOpen?.(); });
+  $("#backFromWork").addEventListener("click", () => { $("#workPanel").classList.add("hidden"); document.querySelectorAll("#toolbar,#folderPanel,#grid,#sentinel").forEach((el) => el.classList.remove("hidden")); });
+  $("#newWorkTask").addEventListener("click", () => openTask({ id: crypto.randomUUID(), date: dayKey(), title: "", description: "", status: "pending", attachments: [], created_at: new Date().toISOString(), updated_at: new Date().toISOString() }));
+  document.querySelectorAll("[data-work-range]").forEach((button) => button.addEventListener("click", () => { state.range = button.dataset.workRange; document.querySelectorAll("[data-work-range]").forEach((b) => b.classList.toggle("active", b === button)); render(); }));
+  document.querySelectorAll("[data-work-status]").forEach((button) => button.addEventListener("click", () => { state.status = button.dataset.workStatus; document.querySelectorAll("[data-work-status]").forEach((b) => b.classList.toggle("active", b === button)); render(); }));
+  $("#closeWorkDetail").addEventListener("click", () => $("#workDetailModal").classList.add("hidden"));
+  $("#workDescription").addEventListener("keydown", (event) => {
+    if (event.key !== "Enter") return;
+    const field = event.currentTarget, before = field.value.slice(0, field.selectionStart), line = before.split("\n").at(-1);
+    const match = line.match(/^(\s*)(\d+)\.\s*(.*)$/);
+    if (!match) return;
+    event.preventDefault();
+    const start = field.selectionStart, end = field.selectionEnd;
+    if (!match[3].trim()) { const updated = field.value.slice(0, start - line.length) + match[1] + field.value.slice(end); field.value = updated; const caret = start - line.length + match[1].length; field.setSelectionRange(caret, caret); return; }
+    const insertion = `\n${match[1]}${Number(match[2]) + 1}. `;
+    field.setRangeText(insertion, start, end, "end");
+  });
+  $("#workChooseFiles").addEventListener("click", () => $("#workFiles").click());
+  $("#workFiles").addEventListener("change", (event) => attachFiles([...event.target.files]));
+  const drop = $("#workDrop"); drop.addEventListener("dragover", (event) => { event.preventDefault(); drop.classList.add("dragging"); }); drop.addEventListener("dragleave", () => drop.classList.remove("dragging")); drop.addEventListener("drop", (event) => { event.preventDefault(); drop.classList.remove("dragging"); attachFiles([...event.dataTransfer.files]); });
+  $("#saveWorkTask").addEventListener("click", async () => { const task = state.current; task.title = $("#workTitle").value.trim(); if (!task.title) { $("#workTitle").focus(); return; } task.status = $("#workTaskStatus").value; task.description = $("#workDescription").value; task.updated_at = new Date().toISOString(); if (!state.tasks.some((item) => item.id === task.id)) state.tasks.push(task); persistLocal(); try { await uploadDay(task.date); } catch (error) { console.warn("Work JSON upload failed", error); alert(`Task saved in this browser, but Telegram JSON upload failed: ${error.message}`); } $("#workDetailModal").classList.add("hidden"); render(); });
+}
