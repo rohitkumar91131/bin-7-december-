@@ -85,8 +85,13 @@ async function loadRemote() {
 }
 function filtered() {
   const targetDate = state.range === "yesterday" ? dateOffsetKey(-1) : state.range === "tomorrow" ? dateOffsetKey(1) : dayKey();
-  return state.tasks.filter((task) => (state.range === "all" || task.date === targetDate) && (state.status === "all" || task.status === state.status))
-    .sort((a,b) => b.date.localeCompare(a.date) || b.updated_at.localeCompare(a.updated_at));
+  const query = $("#workSearch").value.trim().toLocaleLowerCase();
+  return state.tasks.filter((task) => {
+    const matchesDate = state.range === "all" || task.date === targetDate;
+    const matchesStatus = state.status === "all" || task.status === state.status;
+    const searchable = [task.title, task.category, task.description, ...(task.attachments || []).flatMap((item) => [item.name, item.original_filename])].join(" ").toLocaleLowerCase();
+    return matchesDate && matchesStatus && (!query || searchable.includes(query));
+  }).sort((a,b) => b.date.localeCompare(a.date) || b.updated_at.localeCompare(a.updated_at));
 }
 function loadCategories() {
   let saved = [];
@@ -208,6 +213,7 @@ export function initWork(getClient, onOpen, getFile, getPreview, openFile, uploa
   $("#closeWorkModal").addEventListener("click", () => $("#workModal").classList.add("hidden"));
   $("#workModal").addEventListener("click", (event) => { if (event.target.id === "workModal") $("#workModal").classList.add("hidden"); });
   $("#newWorkTask").addEventListener("click", () => openTask({ id: crypto.randomUUID(), date: dayKey(), title: "", category: "", description: "", status: "pending", attachments: [], created_at: new Date().toISOString(), updated_at: new Date().toISOString() }));
+  $("#workSearch").addEventListener("input", render);
   document.querySelectorAll("[data-work-range]").forEach((button) => button.addEventListener("click", () => { state.range = button.dataset.workRange; document.querySelectorAll("[data-work-range]").forEach((b) => b.classList.toggle("active", b === button)); render(); }));
   document.querySelectorAll("[data-work-status]").forEach((button) => button.addEventListener("click", () => { state.status = button.dataset.workStatus; document.querySelectorAll("[data-work-status]").forEach((b) => b.classList.toggle("active", b === button)); render(); }));
   $("#workCategory").addEventListener("change", (event) => {
