@@ -3265,7 +3265,7 @@ $("#copyRunCommand").addEventListener("click", copyRunCommand);
 const headerSettings = $("#headerSettings");
 const accountActions = $("#accountActions");
 new IntersectionObserver(([entry]) => {
-  const compact = matchMedia("(max-width: 560px)").matches || (!entry.isIntersecting && entry.boundingClientRect.bottom <= 0);
+  const compact = !entry.isIntersecting && entry.boundingClientRect.bottom <= 0;
   const target = compact ? $("#searchHeading") : headerSettings;
   if (accountActions.parentElement !== target) {
     if (compact) target.insertBefore(accountActions, $("#galleryDate").parentElement);
