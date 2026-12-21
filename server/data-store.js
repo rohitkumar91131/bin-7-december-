@@ -1,0 +1,174 @@
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync, chmodSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const DEFAULT_PAGE_SIZE = 60;
+const MAX_PAGE_SIZE = 200;
+const TYPE_FILTERS = {
+  photo: "mime LIKE 'image/%'", video: "mime LIKE 'video/%'",
+  audio: "mime LIKE 'audio/%'", pdf: "(mime = 'application/pdf' OR lower(name) LIKE '%.pdf')",
+  html: "(lower(name) LIKE '%.html' OR lower(name) LIKE '%.htm')",
+  csv: "(lower(name) LIKE '%.csv' OR lower(name) LIKE '%.tsv')",
+  archive: "(lower(name) LIKE '%.zip' OR lower(name) LIKE '%.7z' OR lower(name) LIKE '%.rar' OR lower(name) LIKE '%.tar' OR lower(name) LIKE '%.gz')",
+};
+
+export function defaultDataPaths(env = process.env, home = os.homedir()) {
+  const dataHome = env.XDG_DATA_HOME || path.join(home, ".local", "share");
+  const cacheHome = env.XDG_CACHE_HOME || path.join(home, ".cache");
+  return {
+    dataDir: path.join(dataHome, "bean-gallery"),
+    cacheDir: path.join(cacheHome, "bean-gallery"),
+  };
+}
+
+function safeLimit(raw) {
+  const value = Number.parseInt(raw, 10);
+  return Number.isFinite(value) ? Math.max(1, Math.min(MAX_PAGE_SIZE, value)) : DEFAULT_PAGE_SIZE;
+}
+
+function encodeCursor(file) {
+  return Buffer.from(JSON.stringify([file.modified_at, file.file_id])).toString("base64url");
+}
+
+function decodeCursor(cursor) {
+  if (!cursor) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+    if (!Array.isArray(parsed) || parsed.length !== 2 || !Number.isFinite(parsed[0]) || typeof parsed[1] !== "string") return null;
+    return parsed;
+  } catch { return null; }
+}
+
+function normalizeFile(file) {
+  if (!file || typeof file.file_id !== "string" || !file.file_id.trim()) throw new TypeError("file_id must be a non-empty string");
+  if (typeof file.name !== "string" || !file.name.trim()) throw new TypeError("name must be a non-empty string");
+  return {
+    file_id: file.file_id,
+    name: file.name,
+    path: typeof file.path === "string" ? file.path : "",
+    mime: typeof file.mime === "string" ? file.mime.toLowerCase() : "application/octet-stream",
+    size: Number.isSafeInteger(file.size) && file.size >= 0 ? file.size : 0,
+    modified_at: Number.isFinite(file.modified_at) ? Math.trunc(file.modified_at) : Date.now(),
+    hidden: file.hidden ? 1 : 0,
+    payload: JSON.stringify(file.payload ?? {}),
+  };
+}
+
+export function openDataStore(options = {}) {
+  const paths = options.dataDir && options.cacheDir ? options : defaultDataPaths();
+  const dataDir = options.dataDir || paths.dataDir;
+  const cacheDir = options.cacheDir || paths.cacheDir;
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  mkdirSync(path.join(cacheDir, "thumbnails"), { recursive: true, mode: 0o700 });
+  mkdirSync(path.join(cacheDir, "files"), { recursive: true, mode: 0o700 });
+  const dbPath = options.dbPath || path.join(dataDir, "gallery.sqlite");
+  const db = new DatabaseSync(dbPath);
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS files (
+      file_id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL DEFAULT '',
+      mime TEXT NOT NULL DEFAULT 'application/octet-stream', size INTEGER NOT NULL DEFAULT 0,
+      modified_at INTEGER NOT NULL, hidden INTEGER NOT NULL DEFAULT 0,
+      payload TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE INDEX IF NOT EXISTS files_recent_idx ON files(modified_at DESC, file_id DESC);
+    CREATE INDEX IF NOT EXISTS files_path_idx ON files(path);
+    CREATE INDEX IF NOT EXISTS files_mime_idx ON files(mime);
+    CREATE TABLE IF NOT EXISTS folders (
+      folder_id TEXT PRIMARY KEY, name TEXT NOT NULL, parent_id TEXT,
+      payload TEXT NOT NULL DEFAULT '{}'
+    );
+    CREATE TABLE IF NOT EXISTS sync_state (
+      key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS files_search_map (
+      file_id TEXT PRIMARY KEY REFERENCES files(file_id) ON DELETE CASCADE,
+      search_rowid INTEGER NOT NULL UNIQUE
+    );
+    CREATE VIRTUAL TABLE IF NOT EXISTS files_search USING fts5(name, path, tokenize='unicode61 remove_diacritics 2');
+  `);
+
+  const upsertStatement = db.prepare(`INSERT INTO files(file_id,name,path,mime,size,modified_at,hidden,payload)
+    VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(file_id) DO UPDATE SET name=excluded.name,path=excluded.path,
+    mime=excluded.mime,size=excluded.size,modified_at=excluded.modified_at,hidden=excluded.hidden,payload=excluded.payload`);
+  const searchLookup = db.prepare("SELECT search_rowid FROM files_search_map WHERE file_id = ?");
+  const searchDelete = db.prepare("DELETE FROM files_search WHERE rowid = ?");
+  const searchInsertWithId = db.prepare("INSERT INTO files_search(rowid,name,path) VALUES(?,?,?)");
+  const searchInsertNew = db.prepare("INSERT INTO files_search(name,path) VALUES(?,?)");
+  const searchMapInsert = db.prepare(`INSERT INTO files_search_map(file_id,search_rowid) VALUES(?,?)
+    ON CONFLICT(file_id) DO UPDATE SET search_rowid=excluded.search_rowid`);
+  function upsertFiles(files) {
+    if (!Array.isArray(files)) throw new TypeError("files must be an array");
+    const rows = files.map(normalizeFile);
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const file of rows) {
+        upsertStatement.run(file.file_id, file.name, file.path, file.mime, file.size, file.modified_at, file.hidden, file.payload);
+        const existing = searchLookup.get(file.file_id);
+        if (existing) {
+          searchDelete.run(existing.search_rowid);
+          searchInsertWithId.run(existing.search_rowid, file.name, file.path);
+          searchMapInsert.run(file.file_id, existing.search_rowid);
+        } else {
+          const result = searchInsertNew.run(file.name, file.path);
+          searchMapInsert.run(file.file_id, Number(result.lastInsertRowid));
+        }
+      }
+      db.exec("COMMIT");
+    } catch (error) { db.exec("ROLLBACK"); throw error; }
+    return rows.length;
+  }
+
+  function listFiles(query = {}) {
+    const limit = safeLimit(query.limit);
+    const clauses = ["f.hidden = 0"];
+    const params = [];
+    if (query.folder) { clauses.push("f.path = ? OR f.path LIKE ?"); params.push(query.folder, `${query.folder}/%`); }
+    const type = String(query.type || "").toLowerCase();
+    if (TYPE_FILTERS[type]) clauses.push(TYPE_FILTERS[type]);
+    const search = String(query.q || "").trim();
+    if (search) {
+      const expression = search.split(/\s+/).filter(Boolean).map(word => `"${word.replaceAll('"', '""')}"`).join(" AND ");
+      clauses.push("f.file_id IN (SELECT file_id FROM files_search_map WHERE search_rowid IN (SELECT rowid FROM files_search WHERE files_search MATCH ?))");
+      params.push(expression);
+    }
+    const cursor = decodeCursor(query.cursor);
+    if (query.cursor && !cursor) throw new TypeError("cursor is invalid");
+    const order = query.sort === "oldest" ? "ASC" : "DESC";
+    if (cursor) {
+      const operator = order === "ASC" ? ">" : "<";
+      clauses.push(`(f.modified_at ${operator} ? OR (f.modified_at = ? AND f.file_id ${operator} ?))`);
+      params.push(cursor[0], cursor[0], cursor[1]);
+    }
+    const rows = db.prepare(`SELECT f.file_id,f.name,f.path,f.mime,f.size,f.modified_at,f.hidden,f.payload
+      FROM files f WHERE ${clauses.map(value => `(${value})`).join(" AND ")}
+      ORDER BY f.modified_at ${order}, f.file_id ${order} LIMIT ?`).all(...params, limit + 1);
+    const hasMore = rows.length > limit;
+    const page = rows.slice(0, limit).map(row => ({ ...row, payload: JSON.parse(row.payload), hidden: Boolean(row.hidden) }));
+    return { items: page, nextCursor: hasMore ? encodeCursor(page.at(-1)) : null, hasMore };
+  }
+
+  function countFiles() { return Number(db.prepare("SELECT COUNT(*) AS count FROM files WHERE hidden=0").get().count); }
+  function getFile(fileId) {
+    const row = db.prepare("SELECT * FROM files WHERE file_id=?").get(fileId);
+    return row ? { ...row, payload: JSON.parse(row.payload), hidden: Boolean(row.hidden) } : null;
+  }
+  function deleteFile(fileId) {
+    const indexed = searchLookup.get(fileId);
+    if (indexed) searchDelete.run(indexed.search_rowid);
+    const result = db.prepare("DELETE FROM files WHERE file_id=?").run(fileId);
+    return Number(result.changes) > 0;
+  }
+  function setSyncState(key, value) {
+    db.prepare(`INSERT INTO sync_state(key,value,updated_at) VALUES(?,?,?)
+      ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`).run(key, JSON.stringify(value), Date.now());
+  }
+  function getSyncState(key) {
+    const row = db.prepare("SELECT value FROM sync_state WHERE key=?").get(key);
+    return row ? JSON.parse(row.value) : null;
+  }
+
+  chmodSync(dbPath, 0o600);
+  return { db, dbPath, dataDir, cacheDir, upsertFiles, listFiles, countFiles, getFile, deleteFile, setSyncState, getSyncState, close: () => db.close() };
+}
