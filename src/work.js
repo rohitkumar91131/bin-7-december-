@@ -2,6 +2,7 @@ import workGif from "../work.gif?url";
 const $ = (selector) => document.querySelector(selector);
 const localKey = "bean-work-cache-v1";
 const dayKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
+function dateOffsetKey(offset, from = new Date()) { const date = new Date(from.getFullYear(), from.getMonth(), from.getDate()); date.setDate(date.getDate() + offset); return dayKey(date); }
 const state = { client: null, peer: null, tasks: [], categories: [], range: "today", status: "all", current: null, dayMessages: {}, categoriesMessageId: null, originalDate: null, dirty: false, getFile: null, getPreview: null, openFile: null, previewUrls: new Set(), createHomeCard: null, mountHomeCard: null, resumeDetailAfterPreview: false, resumeWorkAfterPicker: false, resumeDetailAfterPicker: false, toggleLike: null, onMediaAction: null, downloadFile: null };
 function readLocal() { try { const value = JSON.parse(localStorage.getItem(localKey) || "[]"); return Array.isArray(value) ? value : []; } catch { return []; } }
 function persistLocal() { localStorage.setItem(localKey, JSON.stringify(state.tasks)); }
@@ -169,7 +170,7 @@ function renderAttachments(task) {
   }
 }
 async function openTask(task) {
-  state.current = task; state.originalDate = task.date || dayKey(); $("#workTaskDate").value = state.originalDate; $("#workTitle").value = task.title; fillCategoryOptions(task.category || ""); $("#workTaskStatus").value = task.status; $("#workDescription").value = task.description || ""; $("#workDetailModal").classList.remove("hidden");
+  state.current = task; state.originalDate = task.date || dayKey(); $("#workTaskDate").value = state.originalDate; $("#workTitle").value = task.title; fillCategoryOptions(task.category || ""); $("#workDaily").checked = Boolean(task.daily || task.daily_series_id); $("#workTaskStatus").value = task.status; $("#workDescription").value = task.description || ""; $("#workDetailModal").classList.remove("hidden");
   try { await migrateLegacyAttachments(task); } catch (error) { console.warn("Could not migrate legacy Work attachment", error); }
   renderAttachments(task);
 }
@@ -244,6 +245,36 @@ export async function openWorkPicker(fileOrFiles, getClient) {
   }
   if (!tasks.length) { const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "No tasks yet. Create a task in Work first."; list.append(empty); }
 }
+async function createDailyWeek(template, startDate, renew = false) {
+  const seriesId = template.daily_series_id || crypto.randomUUID();
+  const created = [];
+  for (let offset = 0; offset < 7; offset++) {
+    const date = dateOffsetKey(offset, new Date(`${startDate}T12:00:00`));
+    const existing = state.tasks.find((task) => task.daily_series_id === seriesId && task.date === date);
+    if (existing && existing.id !== template.id) continue;
+    const occurrence = offset === 0 ? template : { ...template, id: crypto.randomUUID(), date, status: "pending", description: "", attachments: [...(template.attachments || [])], created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+    occurrence.daily = true; occurrence.daily_series_id = seriesId; occurrence.daily_until = dateOffsetKey(6, new Date(`${startDate}T12:00:00`)); occurrence.daily_paused = false;
+    if (!state.tasks.some((task) => task.id === occurrence.id)) state.tasks.push(occurrence);
+    created.push(occurrence);
+  }
+  persistLocal();
+  for (const date of [...new Set(created.map((task) => task.date))]) await uploadDay(date);
+  return created;
+}
+async function checkDailyRenewals() {
+  const today = dayKey(); const groups = new Map();
+  for (const task of state.tasks) if (task.daily_series_id) {
+    const current = groups.get(task.daily_series_id);
+    if (!current || task.date > current.date) groups.set(task.daily_series_id, task);
+  }
+  for (const task of groups.values()) {
+    if (!task.daily || task.daily_paused || !task.daily_until || today <= task.daily_until) continue;
+    if (!window.confirm(`“${task.title}” daily run ended. Continue for another week?`)) {
+      task.daily_paused = true; task.updated_at = new Date().toISOString(); persistLocal(); await uploadDay(task.date); continue;
+    }
+    await createDailyWeek({ ...task, id: crypto.randomUUID(), date: today, status: "pending", description: "", attachments: [...(task.attachments || [])], updated_at: new Date().toISOString() }, today, true);
+  }
+}
 export function initWork(getClient, onOpen, getFile, getPreview, openFile, uploadToBin, onMediaAction, toggleLike, isLiked, downloadFile, createHomeCard, mountHomeCard) {
   state.getFile = getFile; state.getPreview = getPreview; state.openFile = openFile; state.uploadToBin = uploadToBin; state.onMediaAction = onMediaAction; state.toggleLike = toggleLike; state.isLiked = isLiked; state.downloadFile = downloadFile; state.createHomeCard = createHomeCard; state.mountHomeCard = mountHomeCard; $("#workLoading").src = workGif; $("#workPickerLoading").src = workGif;
   state.client = getClient(); state.tasks = readLocal(); loadCategories(); render();
@@ -273,7 +304,7 @@ export function initWork(getClient, onOpen, getFile, getPreview, openFile, uploa
     try { localStorage.setItem("bean-swap-likes-work", String(swappedLikesWork)); } catch {}
     applyLikesWorkSwap(swappedLikesWork);
   });
-  $("#openWork").addEventListener("click", async () => { document.querySelector("#settingsMenu").classList.add("hidden"); state.client = getClient(); $("#workModal").classList.remove("hidden"); $("#workLoading").classList.remove("hidden"); try { await loadRemote(); } catch (error) { console.warn("Work channel sync failed", error); } finally { $("#workLoading").classList.add("hidden"); } render(); onOpen?.(); });
+  $("#openWork").addEventListener("click", async () => { document.querySelector("#settingsMenu").classList.add("hidden"); state.client = getClient(); $("#workModal").classList.remove("hidden"); $("#workLoading").classList.remove("hidden"); try { await loadRemote(); await checkDailyRenewals(); } catch (error) { console.warn("Work channel sync failed", error); } finally { $("#workLoading").classList.add("hidden"); } render(); onOpen?.(); });
   $("#closeWorkModal").addEventListener("click", () => $("#workModal").classList.add("hidden"));
   $("#workModal").addEventListener("click", (event) => { if (event.target.id === "workModal") $("#workModal").classList.add("hidden"); });
   $("#newWorkTask").addEventListener("click", () => openTask({ id: crypto.randomUUID(), date: dayKey(), title: "", category: "", description: "", status: "pending", attachments: [], created_at: new Date().toISOString(), updated_at: new Date().toISOString() }));
@@ -304,5 +335,23 @@ export function initWork(getClient, onOpen, getFile, getPreview, openFile, uploa
   $("#workChooseFiles").addEventListener("click", () => $("#workFiles").click());
   $("#workFiles").addEventListener("change", (event) => attachFiles([...event.target.files]));
   const drop = $("#workDrop"); drop.addEventListener("dragover", (event) => { event.preventDefault(); drop.classList.add("dragging"); }); drop.addEventListener("dragleave", () => drop.classList.remove("dragging")); drop.addEventListener("drop", (event) => { event.preventDefault(); drop.classList.remove("dragging"); attachFiles([...event.dataTransfer.files]); });
-  $("#saveWorkTask").addEventListener("click", async () => { const task = state.current; task.date = $("#workTaskDate").value || dayKey(); task.title = $("#workTitle").value.trim(); task.category = $("#workCategory").value.trim(); if (!task.title) { $("#workTitle").focus(); return; } task.status = $("#workTaskStatus").value; task.description = $("#workDescription").value; task.updated_at = new Date().toISOString(); if (!state.tasks.some((item) => item.id === task.id)) state.tasks.push(task); persistLocal(); try { if (state.originalDate && state.originalDate !== task.date) await uploadDay(state.originalDate); await uploadDay(task.date); } catch (error) { console.warn("Work JSON upload failed", error); alert(`Task saved in this browser, but Telegram JSON upload failed: ${error.message}`); } $("#workDetailModal").classList.add("hidden"); render(); });
+  $("#saveWorkTask").addEventListener("click", async () => {
+    const task = state.current; task.date = $("#workTaskDate").value || dayKey(); task.title = $("#workTitle").value.trim(); task.category = $("#workCategory").value.trim();
+    if (!task.title) { $("#workTitle").focus(); return; }
+    task.status = $("#workTaskStatus").value; task.description = $("#workDescription").value; task.updated_at = new Date().toISOString();
+    if (!state.tasks.some((item) => item.id === task.id)) state.tasks.push(task);
+    persistLocal();
+    try {
+      if (state.originalDate && state.originalDate !== task.date) await uploadDay(state.originalDate);
+      if ($("#workDaily").checked && !task.daily_series_id) await createDailyWeek(task, task.date);
+      else if (task.daily_series_id && !$("#workDaily").checked) {
+        const removed = state.tasks.filter((item) => item.daily_series_id === task.daily_series_id && item.date > task.date);
+        task.daily = false; task.daily_paused = true;
+        state.tasks = state.tasks.filter((item) => !removed.includes(item));
+        persistLocal();
+        for (const date of new Set([task.date, ...removed.map((item) => item.date)])) await uploadDay(date);
+      } else { task.daily = Boolean(task.daily_series_id); await uploadDay(task.date); }
+    } catch (error) { console.warn("Work JSON upload failed", error); alert(`Task saved in this browser, but Telegram JSON upload failed: ${error.message}`); }
+    $("#workDetailModal").classList.add("hidden"); render();
+  });
 }
