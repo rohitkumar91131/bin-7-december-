@@ -1,6 +1,7 @@
 import workGif from "../work.gif?url";
 const $ = (selector) => document.querySelector(selector);
 const localKey = "bean-work-cache-v1";
+let workSyncPromise = null;
 const dayKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
 function dateOffsetKey(offset, from = new Date()) { const date = new Date(from.getFullYear(), from.getMonth(), from.getDate()); date.setDate(date.getDate() + offset); return dayKey(date); }
 const state = { client: null, peer: null, tasks: [], categories: [], range: "today", status: "all", current: null, dayMessages: {}, categoriesMessageId: null, originalDate: null, dirty: false, getFile: null, getPreview: null, openFile: null, previewUrls: new Set(), createHomeCard: null, mountHomeCard: null, resumeDetailAfterPreview: false, resumeWorkAfterPicker: false, resumeDetailAfterPicker: false, syncTimer: null, toggleLike: null, onMediaAction: null, downloadFile: null };
@@ -88,6 +89,22 @@ async function loadRemote() {
   try { localStorage.setItem("bean-work-categories-v1", JSON.stringify(state.categories)); } catch {}
   persistLocal();
   if (!state.categoriesMessageId && state.categories.length) await uploadCategories();
+}
+export async function syncWorkTasks(client = state.client) {
+  if (client) state.client = client;
+  if (!state.client) throw new Error("Connect Telegram to sync Work.");
+  if (workSyncPromise) return workSyncPromise;
+  workSyncPromise = (async () => {
+    await loadRemote();
+    if (!$("#workModal").classList.contains("hidden")) {
+      $("#workSyncStatus").textContent = state.tasks.length
+        ? `Synced ${state.tasks.length.toLocaleString()} tasks from Telegram.`
+        : "No task records were found in the Work Telegram channel.";
+      render();
+    }
+    return state.tasks.length;
+  })().finally(() => { workSyncPromise = null; });
+  return workSyncPromise;
 }
 function filtered() {
   const targetDate = state.range === "yesterday" ? dateOffsetKey(-1) : state.range === "tomorrow" ? dateOffsetKey(1) : dayKey();
@@ -306,7 +323,7 @@ export function initWork(getClient, onOpen, getFile, getPreview, openFile, uploa
     $("#workModal").classList.remove("hidden"); $("#workLoading").classList.remove("hidden");
     $("#workSyncStatus").textContent = "Syncing tasks from Telegram…";
     try {
-      await loadRemote(); await checkDailyRenewals();
+      await syncWorkTasks(state.client); await checkDailyRenewals();
       $("#workSyncStatus").textContent = state.tasks.length ? `Synced ${state.tasks.length.toLocaleString()} tasks from Telegram.` : "No task records were found in the Work Telegram channel.";
     } catch (error) {
       console.warn("Work channel sync failed", error);

@@ -1,5 +1,5 @@
 import { createPreviewSync } from "./card-preview-sync.js";
-import { initWork, openWorkPicker } from "./work.js";
+import { initWork, openWorkPicker, syncWorkTasks } from "./work.js";
 import { openMediaEditor } from "./media-editor.js";
 import { setupPhotoDetails } from "./photo-details.js";
 import { shareOriginal } from "./share.js";
@@ -1185,7 +1185,8 @@ async function activateTelegram(user) {
     setCurrentFolder(view.folder);
     $("#query").value = view.query;
   }
-  await syncLikes();
+  const sharedSyncs = await Promise.allSettled([syncLikes(), syncWorkTasks(state.client)]);
+  for (const result of sharedSyncs) if (result.status === "rejected") console.warn("A shared Telegram channel could not sync", result.reason);
   const historyComplete = Boolean(await getMeta("historyComplete"));
   state.historyComplete = historyComplete;
   if (!historyComplete) $("#storageSummaryText").textContent = "Storage · parsing JSON…";
@@ -1203,7 +1204,9 @@ async function activateTelegram(user) {
   if (state.liveTimer) clearInterval(state.liveTimer);
   state.liveTimer = setInterval(() => { pollNewJson(); pollTaskStatus(); }, 5 * 60 * 1000);
   if (state.likesTimer) clearInterval(state.likesTimer);
-  state.likesTimer = setInterval(() => { syncLikes(); syncCardPreviews(); }, 5 * 60 * 1000);
+  state.likesTimer = setInterval(() => {
+    void Promise.allSettled([syncLikes(), syncWorkTasks(state.client), syncCardPreviews()]);
+  }, 5 * 60 * 1000);
   if (!historyComplete) setTimeout(syncHistory, 1000);
 }
 
