@@ -2,7 +2,7 @@ import workGif from "../work.gif?url";
 const $ = (selector) => document.querySelector(selector);
 const localKey = "bean-work-cache-v1";
 const dayKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
-const state = { client: null, peer: null, tasks: [], categories: [], range: "today", status: "all", current: null, dayMessages: {}, categoriesMessageId: null, originalDate: null, dirty: false, resolveFile: null };
+const state = { client: null, peer: null, tasks: [], categories: [], range: "today", status: "all", current: null, dayMessages: {}, categoriesMessageId: null, originalDate: null, dirty: false, getFile: null, getPreview: null, openFile: null, previewUrls: new Set() };
 function readLocal() { try { const value = JSON.parse(localStorage.getItem(localKey) || "[]"); return Array.isArray(value) ? value : []; } catch { return []; } }
 function persistLocal() { localStorage.setItem(localKey, JSON.stringify(state.tasks)); }
 async function ensurePeer() {
@@ -113,27 +113,27 @@ function render() {
   if (!list.children.length) { const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "No tasks match these filters."; list.append(empty); }
 }
 function renderAttachments(task) {
+  for (const url of state.previewUrls) URL.revokeObjectURL(url);
+  state.previewUrls.clear();
   const area = $("#workMediaList"); area.replaceChildren();
   for (const item of task.attachments || []) {
-    const card = document.createElement("button"); card.type = "button"; card.className = "work-media-card"; card.textContent = `📎 ${item.name}`;
+    const card = document.createElement("button"); card.type = "button"; card.className = "work-media-card card";
+    const image = document.createElement("img"); image.className = "thumb"; image.alt = item.name || item.original_filename || "Task attachment"; image.src = "/waiting.gif";
+    const info = document.createElement("span"); info.className = "work-media-info";
+    const name = document.createElement("strong"); name.className = "name"; name.textContent = item.name || item.original_filename || "Attachment";
+    const meta = document.createElement("span"); meta.className = "meta"; meta.textContent = `${item.source || "Telegram"} · ${item.size ? `${(item.size / 1024 / 1024).toFixed(1)} MB` : "Tap to preview"}`;
+    info.append(name, meta); card.append(image, info);
     card.addEventListener("click", async () => {
+      if (item.file_id && state.getFile && state.openFile) { const file = state.getFile(item.file_id); if (file) await state.openFile(file); else alert("This media is not available in the local gallery index. Sync Gallery and try again."); return; }
       const w = window.open("about:blank");
-      try {
-        let blob;
-        if (item.file_id && state.resolveFile) blob = await state.resolveFile(item.file_id);
-        else { const peer = await ensurePeer(); const [message] = await state.client.getMessages(peer, { ids: [Number(item.message_id)] }); const media = await state.client.downloadMedia(message, {}); blob = media instanceof Blob ? media : new Blob([media], { type: item.type || "application/octet-stream" }); }
-        if (!blob) throw new Error("The linked Bin media is unavailable.");
-        const url = URL.createObjectURL(blob);
-        if (w) {
-          const node = (item.type || "").startsWith("video/") ? w.document.createElement("video") : w.document.createElement("img");
-          node.src = url;
-          if (node instanceof HTMLVideoElement) { node.controls = true; node.autoplay = true; }
-          node.style.cssText = "display:block;max-width:100%;max-height:100vh;margin:auto";
-          w.document.body.style.cssText = "margin:0;background:#111;display:grid;place-items:center;min-height:100vh";
-          w.document.body.replaceChildren(node);
-        } else { const a = document.createElement("a"); a.href = url; a.download = item.name; a.click(); }
-      } catch (error) { w?.close(); alert(`Could not open attachment: ${error.message}`); }
-    }); area.append(card);
+      try { const peer = await ensurePeer(); const [message] = await state.client.getMessages(peer, { ids: [Number(item.message_id)] }); const media = await state.client.downloadMedia(message, {}); const blob = media instanceof Blob ? media : new Blob([media], { type: item.type || "application/octet-stream" }); const url = URL.createObjectURL(blob); if (w) { const node = (item.type || "").startsWith("video/") ? w.document.createElement("video") : w.document.createElement("img"); node.src = url; if (node instanceof HTMLVideoElement) { node.controls = true; node.autoplay = true; } node.style.cssText = "display:block;max-width:100%;max-height:100vh;margin:auto"; w.document.body.style.cssText = "margin:0;background:#111;display:grid;place-items:center;min-height:100vh"; w.document.body.replaceChildren(node); } } catch (error) { w?.close(); alert(`Could not open attachment: ${error.message}`); }
+    });
+    area.append(card);
+    if (item.file_id && state.getFile && state.getPreview) {
+      const file = state.getFile(item.file_id);
+      if (file) Promise.resolve(state.getPreview(file)).then((blob) => { if (blob && card.isConnected) { const url = URL.createObjectURL(blob); state.previewUrls.add(url); image.src = url; } else image.alt = item.name || "No preview available"; }).catch(() => { image.alt = item.name || "Preview unavailable"; });
+      else image.alt = item.name || "Media unavailable";
+    }
   }
 }
 function openTask(task) {
@@ -191,8 +191,8 @@ export async function openWorkPicker(file, getClient) {
   }
   if (!tasks.length) { const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "No tasks yet. Create a task in Work first."; list.append(empty); }
 }
-export function initWork(getClient, onOpen, resolveFile, uploadToBin) {
-  state.resolveFile = resolveFile; state.uploadToBin = uploadToBin; $("#workLoading").src = workGif; $("#workPickerLoading").src = workGif;
+export function initWork(getClient, onOpen, getFile, getPreview, openFile, uploadToBin) {
+  state.getFile = getFile; state.getPreview = getPreview; state.openFile = openFile; state.uploadToBin = uploadToBin; $("#workLoading").src = workGif; $("#workPickerLoading").src = workGif;
   state.client = getClient(); state.tasks = readLocal(); loadCategories(); render();
   $("#openWork").addEventListener("click", async () => { document.querySelector("#settingsMenu").classList.add("hidden"); state.client = getClient(); $("#workModal").classList.remove("hidden"); $("#workLoading").classList.remove("hidden"); try { await loadRemote(); } catch (error) { console.warn("Work channel sync failed", error); } finally { $("#workLoading").classList.add("hidden"); } render(); onOpen?.(); });
   $("#closeWorkModal").addEventListener("click", () => $("#workModal").classList.add("hidden"));
