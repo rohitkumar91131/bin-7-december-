@@ -3824,6 +3824,15 @@ setupPwa();
   }
 })();
 
+async function workMediaAction(action, file) {
+  if (action === "share") return shareMedia(file);
+  if (action === "rename") return renameMedia(file);
+  if (action === "hide") return hideMedia(file);
+  if (action === "delete") return deleteMedia(file);
+  if (action === "download_json") return downloadJsonFiles([file]);
+  if (action === "add_to_work") return openWorkPicker(file, () => state.client);
+  if (action === "replace") { const input = $("#replaceFileInput"); input.dataset.fileId = file.file_id; input.value = ""; input.click(); }
+}
 initWork(() => state.client, undefined, async (fileId) => state.files.find((item) => item.file_id === fileId) || await dbRequest("files", "readonly", "get", fileId), (file) => { const asset = previewAsset(file); return asset ? previewBlob(file, asset) : null; }, async (file) => { await openOriginal(file); }, async (file) => {
   const owner = [uploadAccount, peerId(state.binPeer), peerId(state.jsonPeer), peerId(state.foldersPeer)].join(":");
   if (!state.client || !state.binPeer || !state.jsonPeer || !uploadAccount) throw new Error("Connect Telegram before adding local media to Work.");
@@ -3832,4 +3841,4 @@ initWork(() => state.client, undefined, async (fileId) => state.files.find((item
   const match = state.files.find((item) => !previousIds.has(item.file_id) && item.display_name === file.name && Number(item.original_size) === Number(file.size));
   if (!match) throw new Error("The upload did not appear in Bin / JSON yet. Check the upload panel and try again.");
   return match;
-});
+}, workMediaAction, async (file) => setFilesLiked([file]), (fileId) => state.likedFileIds.has(fileId), async (file, button) => downloadFullHd(file, button));

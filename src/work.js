@@ -2,7 +2,7 @@ import workGif from "../work.gif?url";
 const $ = (selector) => document.querySelector(selector);
 const localKey = "bean-work-cache-v1";
 const dayKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
-const state = { client: null, peer: null, tasks: [], categories: [], range: "today", status: "all", current: null, dayMessages: {}, categoriesMessageId: null, originalDate: null, dirty: false, getFile: null, getPreview: null, openFile: null, previewUrls: new Set(), resumeDetailAfterPreview: false };
+const state = { client: null, peer: null, tasks: [], categories: [], range: "today", status: "all", current: null, dayMessages: {}, categoriesMessageId: null, originalDate: null, dirty: false, getFile: null, getPreview: null, openFile: null, previewUrls: new Set(), resumeDetailAfterPreview: false, toggleLike: null, onMediaAction: null, downloadFile: null };
 function readLocal() { try { const value = JSON.parse(localStorage.getItem(localKey) || "[]"); return Array.isArray(value) ? value : []; } catch { return []; } }
 function persistLocal() { localStorage.setItem(localKey, JSON.stringify(state.tasks)); }
 async function ensurePeer() {
@@ -121,26 +121,45 @@ function renderAttachments(task) {
   for (const url of state.previewUrls) URL.revokeObjectURL(url);
   state.previewUrls.clear();
   const area = $("#workMediaList"); area.replaceChildren();
-  for (const item of task.attachments || []) {
-    const card = document.createElement("button"); card.type = "button"; card.className = "work-media-card card";
-    const image = document.createElement("img"); image.className = "thumb"; image.alt = item.name || item.original_filename || "Task attachment"; image.src = "/waiting.gif";
-    const info = document.createElement("span"); info.className = "work-media-info";
-    const name = document.createElement("strong"); name.className = "name"; name.textContent = item.name || item.original_filename || "Attachment";
-    const meta = document.createElement("span"); meta.className = "meta"; meta.textContent = `${item.source || "Telegram"} · ${item.size ? `${(item.size / 1024 / 1024).toFixed(1)} MB` : "Tap to preview"}`;
-    info.append(name, meta); card.append(image, info);
-    card.addEventListener("click", async () => {
-      if (item.file_id && state.getFile && state.openFile) { const file = await state.getFile(item.file_id); if (file) { state.resumeDetailAfterPreview = true; $("#workDetailModal").classList.add("hidden"); $("#workModal").classList.add("hidden"); await state.openFile(file); } else alert("This media is not available in the local gallery index. Sync Gallery and try again."); return; }
-      const w = window.open("about:blank");
-      try { const peer = await ensurePeer(); const [message] = await state.client.getMessages(peer, { ids: [Number(item.message_id)] }); const media = await state.client.downloadMedia(message, {}); const blob = media instanceof Blob ? media : new Blob([media], { type: item.type || "application/octet-stream" }); const url = URL.createObjectURL(blob); if (w) { const node = (item.type || "").startsWith("video/") ? w.document.createElement("video") : w.document.createElement("img"); node.src = url; if (node instanceof HTMLVideoElement) { node.controls = true; node.autoplay = true; } node.style.cssText = "display:block;max-width:100%;max-height:100vh;margin:auto"; w.document.body.style.cssText = "margin:0;background:#111;display:grid;place-items:center;min-height:100vh"; w.document.body.replaceChildren(node); } } catch (error) { w?.close(); alert(`Could not open attachment: ${error.message}`); }
+  for (const attachment of task.attachments || []) {
+    const resolve = attachment.file_id && state.getFile ? state.getFile(attachment.file_id) : null;
+    Promise.resolve(resolve).then((mediaFile) => {
+      if (!area.isConnected) return;
+      const card = document.createElement("article"); card.className = "card work-media-card"; card.dataset.workMediaId = attachment.file_id || "";
+      const media = document.createElement("div"); media.className = "media";
+      const image = document.createElement("img"); image.className = "thumb"; image.alt = attachment.name || attachment.original_filename || "Task attachment";
+      const uploaded = document.createElement("time"); uploaded.className = "date"; uploaded.textContent = mediaFile?.uploaded_at ? `Uploaded ${new Date(mediaFile.uploaded_at).toISOString().slice(0,10)}` : (attachment.source || "Telegram");
+      const like = document.createElement("button"); like.className = "like-toggle"; like.type = "button"; like.textContent = "♡"; like.setAttribute("aria-label", "Add to Likes");
+      if (mediaFile) { const liked = document.createElement("span"); liked.hidden = true; liked.dataset.likedFile = mediaFile.file_id; card.append(liked); like.textContent = likedFile(mediaFile.file_id) ? "♥" : "♡"; like.setAttribute("aria-pressed", String(likedFile(mediaFile.file_id))); }
+      like.addEventListener("click", async (event) => { event.stopPropagation(); if (!mediaFile || !state.toggleLike) return; await state.toggleLike(mediaFile); const liked = likedFile(mediaFile.file_id); like.textContent = liked ? "♥" : "♡"; like.setAttribute("aria-pressed", String(liked)); like.setAttribute("aria-label", liked ? "Remove from Likes" : "Add to Likes"); });
+      const actions = document.createElement("div"); actions.className = "media-actions";
+      const toggle = document.createElement("button"); toggle.type = "button"; toggle.className = "media-menu-toggle"; toggle.textContent = "⋮"; toggle.setAttribute("aria-label", "Media actions");
+      const menu = document.createElement("div"); menu.className = "media-menu hidden"; menu.setAttribute("role", "menu");
+      for (const [action, label] of [["rename", "Rename"], ["replace", "Replace"], ["add_to_work", "Add to Work"], ["download_json", "Download JSON"], ["delete", "Delete"]]) { const option = document.createElement("button"); option.type = "button"; option.textContent = label; option.setAttribute("role", "menuitem"); option.addEventListener("click", async (event) => { event.stopPropagation(); menu.classList.add("hidden"); if (mediaFile) await state.onMediaAction?.(action, mediaFile); }); menu.append(option); }
+      toggle.addEventListener("click", (event) => { event.stopPropagation(); menu.classList.toggle("hidden"); }); actions.append(toggle, menu);
+      const share = $("#shareModal").cloneNode(true); share.removeAttribute("id"); share.classList.remove("hidden"); share.dataset.workShare = "true"; share.setAttribute("aria-label", "Share media"); share.addEventListener("click", async (event) => { event.stopPropagation(); if (mediaFile) await state.onMediaAction?.("share", mediaFile); });
+      media.append(image, uploaded, like, actions, share);
+      const info = document.createElement("div"); info.className = "info";
+      const titleRow = document.createElement("div"); titleRow.className = "card-title-row";
+      const name = document.createElement("div"); name.className = "name"; name.textContent = mediaFile?.display_name || attachment.name || "Attachment"; name.title = name.textContent;
+      const hide = document.createElement("button"); hide.type = "button"; hide.className = "card-hide"; hide.textContent = "Hide"; hide.addEventListener("click", async (event) => { event.stopPropagation(); if (mediaFile) await state.onMediaAction?.("hide", mediaFile); });
+      titleRow.append(name, hide);
+      const size = document.createElement("div"); size.className = "meta"; size.textContent = mediaFile ? formatSize(mediaFile.original_size) : (attachment.size ? `${(attachment.size/1024/1024).toFixed(1)} MB` : "Telegram media");
+      const path = document.createElement("div"); path.className = "path"; path.textContent = mediaFile?.path || attachment.source || "Work attachment"; path.title = path.textContent;
+      const download = document.createElement("button"); download.type = "button"; download.className = "open"; download.textContent = "Full HD download"; download.addEventListener("click", async (event) => { event.stopPropagation(); if (mediaFile) await state.downloadFile?.(mediaFile, download); });
+      info.append(titleRow, size, path, download); card.append(media, info);
+      image.addEventListener("click", () => { if (mediaFile) { state.resumeDetailAfterPreview = true; $("#workDetailModal").classList.add("hidden"); $("#workModal").classList.add("hidden"); state.openFile?.(mediaFile); } });
+      area.append(card);
+      if (mediaFile && state.getPreview) Promise.resolve(state.getPreview(mediaFile)).then((blob) => { if (blob && card.isConnected) { const url = URL.createObjectURL(blob); state.previewUrls.add(url); image.src = url; } else if (card.isConnected) showNoPreview(image, mediaFile); }).catch(() => showNoPreview(image, mediaFile));
+      else showNoPreview(image, mediaFile);
     });
-    area.append(card);
-    if (item.file_id && state.getFile && state.getPreview) {
-      const file = state.getFile(item.file_id);
-      if (file) Promise.resolve(state.getPreview(file)).then((blob) => { if (blob && card.isConnected) { const url = URL.createObjectURL(blob); state.previewUrls.add(url); image.src = url; } else image.alt = item.name || "No preview available"; }).catch(() => { image.alt = item.name || "Preview unavailable"; });
-      else image.alt = item.name || "Media unavailable";
-    }
   }
 }
+function showNoPreview(image, file) {
+  if (!image.isConnected) return;
+  const placeholder = document.createElement("div"); placeholder.className = "work-media-placeholder"; placeholder.textContent = String(file?.extension || "FILE").toUpperCase().slice(0, 8); image.replaceWith(placeholder);
+}
+function likedFile(fileId) { return state.isLiked?.(fileId) || false; }
 function openTask(task) {
   state.current = task; state.originalDate = task.date || dayKey(); $("#workTaskDate").value = state.originalDate; $("#workTitle").value = task.title; fillCategoryOptions(task.category || ""); $("#workTaskStatus").value = task.status; $("#workDescription").value = task.description || ""; renderAttachments(task); $("#workDetailModal").classList.remove("hidden");
 }
@@ -206,8 +225,8 @@ export async function openWorkPicker(fileOrFiles, getClient) {
   }
   if (!tasks.length) { const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "No tasks yet. Create a task in Work first."; list.append(empty); }
 }
-export function initWork(getClient, onOpen, getFile, getPreview, openFile, uploadToBin) {
-  state.getFile = getFile; state.getPreview = getPreview; state.openFile = openFile; state.uploadToBin = uploadToBin; $("#workLoading").src = workGif; $("#workPickerLoading").src = workGif;
+export function initWork(getClient, onOpen, getFile, getPreview, openFile, uploadToBin, onMediaAction, toggleLike, isLiked, downloadFile) {
+  state.getFile = getFile; state.getPreview = getPreview; state.openFile = openFile; state.uploadToBin = uploadToBin; state.onMediaAction = onMediaAction; state.toggleLike = toggleLike; state.isLiked = isLiked; state.downloadFile = downloadFile; $("#workLoading").src = workGif; $("#workPickerLoading").src = workGif;
   state.client = getClient(); state.tasks = readLocal(); loadCategories(); render();
   function applyLikesWorkSwap(swapped) {
     const settings = $("#settingsMenu"), tabs = document.querySelector("#toolbar .view-tabs");
