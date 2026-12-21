@@ -209,6 +209,32 @@ export async function openWorkPicker(fileOrFiles, getClient) {
 export function initWork(getClient, onOpen, getFile, getPreview, openFile, uploadToBin) {
   state.getFile = getFile; state.getPreview = getPreview; state.openFile = openFile; state.uploadToBin = uploadToBin; $("#workLoading").src = workGif; $("#workPickerLoading").src = workGif;
   state.client = getClient(); state.tasks = readLocal(); loadCategories(); render();
+  function applyLikesWorkSwap(swapped) {
+    const settings = $("#settingsMenu"), tabs = document.querySelector("#toolbar .view-tabs");
+    const work = $("#openWork"), likes = $("#likesTab");
+    if (swapped) {
+      tabs.append(work); settings.append(likes);
+      work.className = "view-tab"; work.querySelector("img").className = "tab-icon";
+      likes.className = "secondary settings-action"; likes.querySelector("img").className = "settings-action-icon";
+      likes.setAttribute("role", "menuitem"); likes.removeAttribute("aria-selected");
+      work.removeAttribute("aria-expanded");
+    } else {
+      settings.insertBefore(work, $("#chooseFolders")); tabs.append(likes);
+      work.className = "secondary settings-action"; work.querySelector("img").className = "settings-action-icon";
+      likes.className = "view-tab"; likes.querySelector("img").className = "tab-icon";
+      likes.setAttribute("role", "tab"); likes.setAttribute("aria-selected", String(state.activeTab === "likes"));
+    }
+    $("#swapLikesWork").setAttribute("aria-checked", String(swapped));
+    $("#swapLikesWorkStatus").textContent = swapped ? "On" : "Off";
+  }
+  let swappedLikesWork = false;
+  try { swappedLikesWork = localStorage.getItem("bean-swap-likes-work") === "true"; } catch {}
+  applyLikesWorkSwap(swappedLikesWork);
+  $("#swapLikesWork").addEventListener("click", () => {
+    swappedLikesWork = !swappedLikesWork;
+    try { localStorage.setItem("bean-swap-likes-work", String(swappedLikesWork)); } catch {}
+    applyLikesWorkSwap(swappedLikesWork);
+  });
   $("#openWork").addEventListener("click", async () => { document.querySelector("#settingsMenu").classList.add("hidden"); state.client = getClient(); $("#workModal").classList.remove("hidden"); $("#workLoading").classList.remove("hidden"); try { await loadRemote(); } catch (error) { console.warn("Work channel sync failed", error); } finally { $("#workLoading").classList.add("hidden"); } render(); onOpen?.(); });
   $("#closeWorkModal").addEventListener("click", () => $("#workModal").classList.add("hidden"));
   $("#workModal").addEventListener("click", (event) => { if (event.target.id === "workModal") $("#workModal").classList.add("hidden"); });
