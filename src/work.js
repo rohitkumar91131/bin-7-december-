@@ -38,8 +38,8 @@ async function loadRemote() {
   state.tasks = [...map.values()]; persistLocal();
 }
 function filtered() {
-  const today = dayKey();
-  return state.tasks.filter((task) => (state.range === "all" || task.date === today) && (state.status === "all" || task.status === state.status))
+  const targetDate = state.range === "yesterday" ? dateOffsetKey(-1) : state.range === "tomorrow" ? dateOffsetKey(1) : dayKey();
+  return state.tasks.filter((task) => (state.range === "all" || task.date === targetDate) && (state.status === "all" || task.status === state.status))
     .sort((a,b) => b.date.localeCompare(a.date) || b.updated_at.localeCompare(a.updated_at));
 }
 function render() {
