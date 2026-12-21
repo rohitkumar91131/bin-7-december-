@@ -16,7 +16,6 @@ const host = process.env.HOST || "127.0.0.1";
 export async function startServer(options = {}) {
   const store = options.store || openDataStore(options.paths);
   const auth = options.auth || new TelegramAuthService({ sessionFile: path.join(store.dataDir, "telegram-session.json") });
-  await auth.initialize();
   const gallery = options.gallery || new TelegramGalleryService({ auth, store });
   const upload = options.upload || new TelegramUploadService({ auth, gallery, store });
   const likes = options.likes || new TelegramLikesService({ auth, store });
@@ -26,6 +25,7 @@ export async function startServer(options = {}) {
   const server = app.listen(options.port ?? port, options.host ?? host, () => {
     console.log(`Mr. bean is ready at http://${options.host ?? host}:${options.port ?? port}`);
   });
+  if (!options.auth) auth.initialize().catch(error => console.warn("Telegram session restore failed:", error.message));
   const close = () => new Promise((resolve, reject) => server.close(error => {
     try { store.close(); } catch {}
     if (error) reject(error); else resolve();

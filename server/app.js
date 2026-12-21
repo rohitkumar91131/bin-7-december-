@@ -89,7 +89,8 @@ export function createApp({ store, auth, gallery, upload, likes, work, folders, 
   app.get("/", async (_req, res, next) => {
     try {
       const template = await readFile(path.join(moduleDir, "..", "views", "app.ejs"), "utf8");
-      res.type("html").send(ejs.render(template, {}));
+      const markup = await readFile(path.join(distDir, "index.html"), "utf8");
+      res.type("html").send(ejs.render(template, { markup }));
     } catch (error) { next(error); }
   });
   app.get("/legacy", (_req, res) => res.sendFile(path.join(distDir, "index.html")));

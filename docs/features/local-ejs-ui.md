@@ -1,24 +1,21 @@
 # Local EJS UI
 
-## What it shows
+## Original browser interface
 
-The root route is now a standalone EJS-rendered local screen. It contains Telegram login (API ID/hash, phone, code and 2FA), Bin/JSON chat selection, latest/history sync controls, indexed filename/path search, type filtering, sort order and paginated results. It displays sanitized account/status information and uses text nodes for filenames and folder paths.
+The local root route renders the original production gallery interface from `dist/index.html` through the EJS view. This keeps the same visual layout, labels, controls, settings menu, gallery cards, Work, Likes, Hidden and Recycle Bin surfaces as the browser app. The Vite build continues to provide the original CSS, icons and frontend bundle.
 
-The page's small browser script only calls the local `/api/v1/*` JSON routes. It does not import or instantiate teleproto and does not keep Telegram session data in IndexedDB or localStorage. Telegram credentials are submitted to the loopback Node server. The older browser gallery remains temporarily available at `/legacy` while its remaining features migrate; the local default `/` route is EJS.
+The backend also exposes local Node APIs under `/api/v1` for auth, Telegram sync, indexed file search, media cache, uploads, file actions, Likes, Work and folders. Some controls in the original frontend still use its browser-side Telegram implementation; those workflows are not fully wired to the local APIs yet. The UI parity change does not imply full backend migration parity.
 
-## API dependencies
+## Routing
 
-- Auth: status, code, verify, password and logout routes.
-- Chats: list and save Bin/JSON selection.
-- Sync: start latest/history and poll progress.
-- Gallery: indexed paginated list with query/type/order.
+- `GET /` reads the built production page and renders it in `views/app.ejs`.
+- `GET /legacy` serves the same built production page directly as a migration fallback.
+- Static assets and Vite bundles are served from `dist/`.
+
+The EJS wrapper inserts only the locally built static markup. No user-controlled data is interpolated into the page template.
 
 ## Tests
 
-`tests/api.test.js` checks that `/` renders the local EJS screen, `/legacy` still serves the current web build, and local API routes respond. The frontend is checked by the Vite build and its route behavior by HTTP integration tests. Search and result rendering are covered with the backend list and pagination tests.
+`tests/api.test.js` checks the original gallery labels and key controls on `/`, the static fallback route, and API behavior. `npm run build` verifies the CSS and frontend bundles.
 
 Run `npm test && npm run build`.
-
-## Remaining UI migration
-
-PDF/CSV/document modal previews, Work daily-series/attachments, folder icons/nested-folder editor, Recycle Bin, watched-folder uploader, video downloader and remaining settings still need migration. The Node local UI now covers core gallery, folder, Likes and Work flows; `/legacy` stays available while the remaining workflows move.

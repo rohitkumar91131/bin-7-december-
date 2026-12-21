@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Script } from "node:vm";
 import { openDataStore } from "../server/data-store.js";
 import { createApp } from "../server/app.js";
 
@@ -51,12 +50,11 @@ test("health, paginated files, file detail and EJS app routes work", async () =>
     const html = await fetch(`${base}/`);
     assert.equal(html.status, 200);
     const rootHtml = await html.text();
-    assert.match(rootHtml, /Local Node app/);
-    assert.match(rootHtml, /Search filename or path/);
-    assert.match(rootHtml, /Upload files to Telegram/);
-    const browserScript = rootHtml.match(/<script>([\s\S]*?)<\/script>/)?.[1];
-    assert.ok(browserScript);
-    assert.doesNotThrow(() => new Script(browserScript));
+    assert.match(rootHtml, /Telegram backup · saved in this browser/);
+    assert.match(rootHtml, /id="toolbar"/);
+    assert.match(rootHtml, /id="settingsToggle"/);
+    assert.match(rootHtml, /id="openRecycleBin"/);
+    assert.match(rootHtml, /src="\/assets\/main-[^"]+\.js"/);
     assert.equal((await fetch(`${base}/legacy`)).status, 200);
     assert.equal((await fetch(`${base}/health`)).status, 200);
     assert.equal((await (await fetch(`${base}/api/v1/auth/status`)).json()).connected, true);

@@ -1,6 +1,6 @@
 # Mr. bean · local Node.js + EJS app
 
-The Ubuntu app is a local Express service with an EJS interface at `http://localhost:1990`. The browser renders UI and calls the local `/api/v1` service; Node handles Telegram login, sync, search, file actions, uploads, media caching, Likes, Work and folders. Metadata lives in SQLite and media cache files live under XDG cache paths. This is the desktop app; the deployed static web/PWA client remains available separately.
+The Ubuntu app runs Express at `http://localhost:1990`. Its root page now reuses the original gallery UI through EJS, preserving the same layout and controls as the browser version. Node has local API services for Telegram login, sync, indexed search, file actions, uploads, media caching, Likes, Work and folders. Metadata lives in SQLite and media cache files live under XDG cache paths. The existing frontend bundle still handles some workflows directly in the browser, so the Node API migration is not complete yet.
 
 ## Install and run
 
@@ -22,7 +22,7 @@ npm start
 
 Node initializes/upgrades the SQLite schema automatically at startup. The service binds to `127.0.0.1:1990` by default; `HOST` and `PORT` can override it. `/health` and `/api/v1/health` report readiness. App data is in `~/.local/share/bean-gallery/`; cache is in `~/.cache/bean-gallery/`. `XDG_DATA_HOME` and `XDG_CACHE_HOME` override those locations. Directories are private to the Ubuntu user.
 
-## Current local features
+## Original UI and local services
 
 - Telegram OTP and two-step password login, session restore, and logout.
 - Select the Bin and JSON chats, sync latest manifests or scan all history, and resume sync progress from the API.
@@ -30,9 +30,10 @@ Node initializes/upgrades the SQLite schema automatically at startup. The servic
 - Upload selected files through Node to Telegram, with upload progress and manifest indexing.
 - Stream originals and thumbnails through Node into a disk cache with expiry and a configurable cache-size ceiling.
 - Rename, hide, restore and remove indexed files; synchronize Likes, Work tasks and folder assignments through Telegram channels.
-- Responsive EJS UI, Work task editor, folder create/rename/delete/move, and local file pagination.
+- Root `/` displays the original gallery UI, including its settings, folder, gallery, Work, Likes, Hidden and Recycle Bin controls.
+- Node API routes and service behavior are documented in [`docs/features`](docs/features/).
 
-Each implemented service has its design, API and test notes in [`docs/features`](docs/features/). The legacy static client is still available at `/legacy` for comparison. It contains workflows that have not yet been ported to the EJS UI, including replacement, Recycle Bin, bulk selection, richer document previews, full Work series/attachments, watched-folder uploader, and settings/update/PWA actions. Do not treat the local EJS app as complete parity with every legacy workflow yet.
+The current frontend still has browser-side Telegram calls. Its controls are not all connected to the Node APIs yet; the shared visual UI is in place, while full backend migration remains work to complete. `/legacy` serves the static build directly as a fallback.
 
 ## Data and Telegram
 
