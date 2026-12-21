@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { openDataStore } from "../server/data-store.js";
@@ -17,14 +17,22 @@ test("health, paginated files, file detail and EJS app routes work", async () =>
     submitPassword: async password => ({ phase: "connected", hasPassword: Boolean(password) }),
     logout: async () => ({ phase: "disconnected", connected: false }),
   };
+  const mediaPath = path.join(root, "media.txt");
+  writeFileSync(mediaPath, "media contents");
   const gallery = {
     dialogs: async () => [{ id: "json", title: "JSON" }],
     selection: () => ({ bin: "bin", json: "json" }),
     setSelection: async body => ({ bin: body.binId, json: body.jsonId }),
     syncStatus: () => ({ phase: "idle" }),
     startSync: async mode => ({ phase: "queued", mode }),
+    downloadAsset: async (_fileId, asset) => ({ path: mediaPath, size: 14, name: "hello.txt", mime: asset === "thumbnail" ? "image/jpeg" : "text/plain" }),
   };
-  const app = createApp({ store, auth, gallery, distDir: path.resolve("dist") });
+  const upload = {
+    createJob: async body => ({ id: "upload-1", name: body.name, phase: "created" }),
+    status: id => id === "upload-1" ? { id, phase: "complete" } : null,
+    receiveAndUpload: async (id, stream) => { let bytes = 0; for await (const chunk of stream) bytes += chunk.length; return { id, phase: "complete", received: bytes }; },
+  };
+  const app = createApp({ store, auth, gallery, upload, distDir: path.resolve("dist") });
   const server = app.listen(0, "127.0.0.1");
   const base = await new Promise(resolve => server.once("listening", () => resolve(`http://127.0.0.1:${server.address().port}`)));
   try {
@@ -40,6 +48,7 @@ test("health, paginated files, file detail and EJS app routes work", async () =>
     const rootHtml = await html.text();
     assert.match(rootHtml, /Local Node app/);
     assert.match(rootHtml, /Search filename or path/);
+    assert.match(rootHtml, /Upload files to Telegram/);
     assert.equal((await fetch(`${base}/legacy`)).status, 200);
     assert.equal((await fetch(`${base}/health`)).status, 200);
     assert.equal((await (await fetch(`${base}/api/v1/auth/status`)).json()).connected, true);
@@ -52,6 +61,13 @@ test("health, paginated files, file detail and EJS app routes work", async () =>
     assert.equal((await (await fetch(`${base}/api/v1/chats/selection`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ binId: "bin", jsonId: "json" }) })).json()).bin, "bin");
     assert.equal((await (await fetch(`${base}/api/v1/sync`)).json()).phase, "idle");
     assert.equal((await (await fetch(`${base}/api/v1/sync`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "latest" }) })).json()).phase, "queued");
+    const media = await fetch(`${base}/api/v1/files/api-1/original?download=1`);
+    assert.equal(await media.text(), "media contents");
+    assert.match(media.headers.get("content-disposition"), /attachment/);
+    const createdUpload = await fetch(`${base}/api/v1/uploads`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "sample.txt", size: 4 }) });
+    assert.equal((await createdUpload.json()).phase, "created");
+    assert.equal((await (await fetch(`${base}/api/v1/uploads/upload-1/content`, { method: "PUT", body: "data" })).json()).received, 4);
+    assert.equal((await (await fetch(`${base}/api/v1/uploads/upload-1`)).json()).phase, "complete");
   } finally {
     await new Promise(resolve => server.close(resolve));
     store.close();

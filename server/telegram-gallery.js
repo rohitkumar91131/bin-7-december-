@@ -1,4 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
+import path from "node:path";
 
 function dialogId(dialog) {
   const value = dialog?.id ?? dialog?.entity?.id ?? dialog?.entity?.channelId ?? dialog?.entity?.chatId;
@@ -39,9 +42,10 @@ function peerMatches(dialog, id) {
 }
 
 export class TelegramGalleryService {
-  constructor({ auth, store }) {
+  constructor({ auth, store, cacheLimitBytes = Number(process.env.BEAN_MEDIA_CACHE_LIMIT_BYTES) || 2 * 1024 ** 3 }) {
     this.auth = auth;
     this.store = store;
+    this.cacheLimitBytes = cacheLimitBytes;
     this.syncTask = null;
   }
 
@@ -163,5 +167,66 @@ export class TelegramGalleryService {
       this.store.setFileHidden(operation.old_file_id, operation.type !== "restore");
     }
     return true;
+  }
+
+  async downloadAsset(fileId, kind = "original") {
+    if (!/^[a-f0-9]{64}$/i.test(fileId)) throw new TypeError("Invalid file ID");
+    if (!["original", "thumbnail"].includes(kind)) throw new TypeError("Asset kind must be original or thumbnail");
+    const file = this.store.getFile(fileId);
+    if (!file) throw Object.assign(new Error("File not found"), { status: 404 });
+    const rows = kind === "thumbnail" ? [...(file.payload.assets || [])].filter(asset => asset.kind === "thumbnail").sort((a, b) => b.manifest_message_id - a.manifest_message_id) : [...(file.payload.parts || [])].sort((a, b) => a.part_number - b.part_number);
+    if (!rows.length) throw Object.assign(new Error(kind === "thumbnail" ? "Thumbnail is not available" : "Original file parts are not available"), { status: 404 });
+    const cachedPath = path.join(this.store.cacheDir, kind === "thumbnail" ? "thumbnails" : "files", `${fileId}${kind === "thumbnail" ? ".thumb" : ".original"}`);
+    const maxAge = kind === "thumbnail" ? 30 * 24 * 60 * 60 * 1000 : 7 * 24 * 60 * 60 * 1000;
+    try {
+      const info = await stat(cachedPath);
+      if (Date.now() - info.mtimeMs <= maxAge) return { path: cachedPath, size: info.size, name: file.name, mime: kind === "thumbnail" ? "image/jpeg" : file.mime, cached: true };
+    } catch {}
+    const selection = this.selection();
+    if (!selection?.bin) throw new Error("Choose the Bin chat before downloading Telegram media");
+    const client = this.auth.getClient();
+    const dialogs = Array.from(await client.getDialogs({ limit: 1000 }));
+    const binDialog = dialogs.find(dialog => peerMatches(dialog, selection.bin));
+    if (!binDialog) throw new Error("Selected Bin chat is not available in Telegram dialogs");
+    const selectedRows = kind === "thumbnail" ? [rows[0]] : rows;
+    const ids = selectedRows.map(row => Number(row.telegram_message_id)).filter(Number.isSafeInteger);
+    const messages = Array.from(await client.getMessages(binDialog.entity || binDialog, { ids }));
+    const byId = new Map(messages.map(message => [Number(message.id), message]));
+    if (ids.some(id => !byId.has(id))) throw new Error("Telegram is missing one or more media parts");
+    const records = selectedRows.map(row => ({ message: byId.get(Number(row.telegram_message_id)) }));
+    await mkdir(path.dirname(cachedPath), { recursive: true, mode: 0o700 });
+    const temporary = `${cachedPath}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      const output = await open(temporary, "w", 0o600);
+      try {
+        for (const [index, record] of records.entries()) {
+          const partPath = `${temporary}.${index}`;
+          await client.downloadMedia(record.message, { outputFile: partPath });
+          for await (const chunk of createReadStream(partPath)) await output.write(chunk);
+          await rm(partPath, { force: true });
+        }
+      } finally { await output.close(); }
+      await rename(temporary, cachedPath);
+      await this.pruneCache(cachedPath);
+    } catch (error) { await rm(temporary, { force: true }); throw error; }
+    const info = await stat(cachedPath);
+    return { path: cachedPath, size: info.size, name: file.name, mime: kind === "thumbnail" ? "image/jpeg" : file.mime, cached: false };
+  }
+
+  async pruneCache(protectedPath) {
+    const entries = [];
+    for (const directory of [path.join(this.store.cacheDir, "files"), path.join(this.store.cacheDir, "thumbnails")]) {
+      let names = [];
+      try { names = await readdir(directory); } catch {}
+      for (const name of names) {
+        const entryPath = path.join(directory, name);
+        try { const info = await stat(entryPath); if (info.isFile()) entries.push({ path: entryPath, size: info.size, mtimeMs: info.mtimeMs }); } catch {}
+      }
+    }
+    let total = entries.reduce((sum, entry) => sum + entry.size, 0);
+    for (const entry of entries.filter(entry => entry.path !== protectedPath).sort((a, b) => a.mtimeMs - b.mtimeMs)) {
+      if (total <= this.cacheLimitBytes) break;
+      await rm(entry.path, { force: true }); total -= entry.size;
+    }
   }
 }

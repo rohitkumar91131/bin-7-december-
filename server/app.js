@@ -3,6 +3,8 @@ import ejs from "ejs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createReadStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -13,7 +15,7 @@ function sendAuthResult(res, action) {
   });
 }
 
-export function createApp({ store, auth, gallery, distDir, appName = "Mr. bean" }) {
+export function createApp({ store, auth, gallery, upload, distDir, appName = "Mr. bean" }) {
   const app = express();
   app.disable("x-powered-by");
   app.locals.store = store;
@@ -34,6 +36,18 @@ export function createApp({ store, auth, gallery, distDir, appName = "Mr. bean" 
   app.put("/api/v1/chats/selection", (req, res) => sendAuthResult(res, () => gallery ? gallery.setSelection(req.body || {}) : Promise.reject(new Error("Telegram gallery service is unavailable"))));
   app.get("/api/v1/sync", (_req, res) => res.json(gallery?.syncStatus() || { phase: "unavailable" }));
   app.post("/api/v1/sync", (req, res) => sendAuthResult(res, () => gallery ? gallery.startSync(req.body?.mode || "latest") : Promise.reject(new Error("Telegram gallery service is unavailable"))));
+  app.post("/api/v1/uploads", (req, res) => sendAuthResult(res, () => upload ? upload.createJob(req.body || {}) : Promise.reject(new Error("Telegram upload service is unavailable"))));
+  app.get("/api/v1/uploads/:uploadId", (req, res) => {
+    const job = upload?.status(req.params.uploadId);
+    if (!job) return res.status(404).json({ error: "Upload job not found" });
+    res.json(job);
+  });
+  app.put("/api/v1/uploads/:uploadId/content", async (req, res) => {
+    try {
+      if (!upload) return res.status(503).json({ error: "Telegram upload service is unavailable" });
+      res.json(await upload.receiveAndUpload(req.params.uploadId, req));
+    } catch (error) { res.status(error.status || 502).json({ error: error.message }); }
+  });
   app.get("/api/v1/files", (req, res) => {
     try { res.json(store.listFiles(req.query)); }
     catch (error) { res.status(400).json({ error: error.message }); }
@@ -42,6 +56,20 @@ export function createApp({ store, auth, gallery, distDir, appName = "Mr. bean" 
     const file = store.getFile(req.params.fileId);
     if (!file) return res.status(404).json({ error: "File not found" });
     res.json(file);
+  });
+  app.get("/api/v1/files/:fileId/:asset", async (req, res, next) => {
+    try {
+      if (!gallery || !["original", "thumbnail"].includes(req.params.asset)) return res.status(404).json({ error: "Asset not found" });
+      const asset = await gallery.downloadAsset(req.params.fileId, req.params.asset);
+      res.type(asset.mime);
+      res.setHeader("Content-Length", String(asset.size));
+      res.setHeader("Cache-Control", "private, max-age=3600");
+      if (req.params.asset === "original" && req.query.download === "1") res.attachment(asset.name);
+      await pipeline(createReadStream(asset.path), res);
+    } catch (error) {
+      if (res.headersSent) return res.destroy(error);
+      res.status(error.status || 502).json({ error: error.message });
+    }
   });
 
   app.get("/", async (_req, res, next) => {
