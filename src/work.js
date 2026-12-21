@@ -110,10 +110,10 @@ function render() {
   const list = $("#workList"); list.replaceChildren();
   for (const task of filtered()) {
     const card = document.createElement("button"); card.type = "button"; card.className = "work-task-card";
-    const title = document.createElement("strong"); title.textContent = task.title || "Untitled task";
-    const meta = document.createElement("span"); meta.className = "sub"; meta.textContent = `${task.category || "Uncategorized"} · ${task.date} · ${(task.status || "pending").replace("_", " ")} · ${(task.attachments || []).length} files`;
-    const preview = document.createElement("span"); preview.className = "work-task-preview"; preview.textContent = task.description || "No notes yet";
-    card.append(title, meta, preview); card.addEventListener("click", () => openTask(task)); list.append(card);
+    const title = document.createElement("strong"); title.className = "work-task-title"; title.textContent = task.title || "Untitled task";
+    const meta = document.createElement("span"); meta.className = "work-task-meta"; meta.textContent = `${task.category || "Uncategorized"} · ${task.date} · ${(task.attachments || []).length} files`;
+    const status = document.createElement("span"); status.className = `work-task-status status-${task.status || "pending"}`; status.textContent = (task.status || "pending").replace("_", " ");
+    card.append(title, meta, status); card.addEventListener("click", () => openTask(task)); list.append(card);
   }
   if (!list.children.length) { const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "No tasks match these filters."; list.append(empty); }
 }
@@ -278,8 +278,8 @@ export function initWork(getClient, onOpen, getFile, getPreview, openFile, uploa
   $("#workModal").addEventListener("click", (event) => { if (event.target.id === "workModal") $("#workModal").classList.add("hidden"); });
   $("#newWorkTask").addEventListener("click", () => openTask({ id: crypto.randomUUID(), date: dayKey(), title: "", category: "", description: "", status: "pending", attachments: [], created_at: new Date().toISOString(), updated_at: new Date().toISOString() }));
   $("#workSearch").addEventListener("input", render);
-  document.querySelectorAll("[data-work-range]").forEach((button) => button.addEventListener("click", () => { state.range = button.dataset.workRange; document.querySelectorAll("[data-work-range]").forEach((b) => b.classList.toggle("active", b === button)); render(); }));
-  document.querySelectorAll("[data-work-status]").forEach((button) => button.addEventListener("click", () => { state.status = button.dataset.workStatus; document.querySelectorAll("[data-work-status]").forEach((b) => b.classList.toggle("active", b === button)); render(); }));
+  $("#workDateFilter").addEventListener("change", (event) => { state.range = event.currentTarget.value; render(); });
+  $("#workStatusFilter").addEventListener("change", (event) => { state.status = event.currentTarget.value; render(); });
   $("#workCategory").addEventListener("change", (event) => {
     if (event.currentTarget.value !== "__add__") return;
     const category = window.prompt("New category name:")?.trim();
