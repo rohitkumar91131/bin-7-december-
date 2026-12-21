@@ -34,7 +34,10 @@ async function loadRemote() {
     } catch { /* Ignore non-Work messages and older Telegram payloads. */ }
   }
   const map = new Map(readLocal().map((task) => [task.id, task]));
-  for (const tasks of latest.values()) for (const task of tasks) map.set(task.id, task);
+  for (const tasks of latest.values()) for (const task of tasks) {
+    const previous = map.get(task.id);
+    if (!previous || String(task.updated_at || "") >= String(previous.updated_at || "")) map.set(task.id, task);
+  }
   state.tasks = [...map.values()]; persistLocal();
 }
 function filtered() {
@@ -78,7 +81,7 @@ function renderAttachments(task) {
   }
 }
 function openTask(task) {
-  state.current = task; $("#workTitle").value = task.title; $("#workCategory").value = task.category || ""; $("#workTaskStatus").value = task.status; $("#workDescription").value = task.description || ""; renderAttachments(task); $("#workDetailModal").classList.remove("hidden");
+  state.current = task; $("#workTaskDate").value = task.date || dayKey(); $("#workTitle").value = task.title; $("#workCategory").value = task.category || ""; $("#workTaskStatus").value = task.status; $("#workDescription").value = task.description || ""; renderAttachments(task); $("#workDetailModal").classList.remove("hidden");
 }
 async function attachFiles(files) {
   if (!files?.length || !state.current) return;
@@ -111,5 +114,5 @@ export function initWork(getClient, onOpen) {
   $("#workChooseFiles").addEventListener("click", () => $("#workFiles").click());
   $("#workFiles").addEventListener("change", (event) => attachFiles([...event.target.files]));
   const drop = $("#workDrop"); drop.addEventListener("dragover", (event) => { event.preventDefault(); drop.classList.add("dragging"); }); drop.addEventListener("dragleave", () => drop.classList.remove("dragging")); drop.addEventListener("drop", (event) => { event.preventDefault(); drop.classList.remove("dragging"); attachFiles([...event.dataTransfer.files]); });
-  $("#saveWorkTask").addEventListener("click", async () => { const task = state.current; task.title = $("#workTitle").value.trim(); task.category = $("#workCategory").value.trim(); if (!task.title) { $("#workTitle").focus(); return; } task.status = $("#workTaskStatus").value; task.description = $("#workDescription").value; task.updated_at = new Date().toISOString(); if (!state.tasks.some((item) => item.id === task.id)) state.tasks.push(task); persistLocal(); try { await uploadDay(task.date); } catch (error) { console.warn("Work JSON upload failed", error); alert(`Task saved in this browser, but Telegram JSON upload failed: ${error.message}`); } $("#workDetailModal").classList.add("hidden"); render(); });
+  $("#saveWorkTask").addEventListener("click", async () => { const task = state.current; task.date = $("#workTaskDate").value || dayKey(); task.title = $("#workTitle").value.trim(); task.category = $("#workCategory").value.trim(); if (!task.title) { $("#workTitle").focus(); return; } task.status = $("#workTaskStatus").value; task.description = $("#workDescription").value; task.updated_at = new Date().toISOString(); if (!state.tasks.some((item) => item.id === task.id)) state.tasks.push(task); persistLocal(); try { await uploadDay(task.date); } catch (error) { console.warn("Work JSON upload failed", error); alert(`Task saved in this browser, but Telegram JSON upload failed: ${error.message}`); } $("#workDetailModal").classList.add("hidden"); render(); });
 }
