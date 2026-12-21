@@ -47,7 +47,7 @@ function render() {
   for (const task of filtered()) {
     const card = document.createElement("button"); card.type = "button"; card.className = "work-task-card";
     const title = document.createElement("strong"); title.textContent = task.title || "Untitled task";
-    const meta = document.createElement("span"); meta.className = "sub"; meta.textContent = `${task.date} · ${task.status.replace("_", " ")} · ${task.attachments.length} files`;
+    const meta = document.createElement("span"); meta.className = "sub"; meta.textContent = `${task.category || "Uncategorized"} · ${task.date} · ${task.status.replace("_", " ")} · ${task.attachments.length} files`;
     const preview = document.createElement("span"); preview.className = "work-task-preview"; preview.textContent = task.description || "No notes yet";
     card.append(title, meta, preview); card.addEventListener("click", () => openTask(task)); list.append(card);
   }
@@ -78,7 +78,7 @@ function renderAttachments(task) {
   }
 }
 function openTask(task) {
-  state.current = task; $("#workTitle").value = task.title; $("#workTaskStatus").value = task.status; $("#workDescription").value = task.description || ""; renderAttachments(task); $("#workDetailModal").classList.remove("hidden");
+  state.current = task; $("#workTitle").value = task.title; $("#workCategory").value = task.category || ""; $("#workTaskStatus").value = task.status; $("#workDescription").value = task.description || ""; renderAttachments(task); $("#workDetailModal").classList.remove("hidden");
 }
 async function attachFiles(files) {
   if (!files?.length || !state.current) return;
@@ -93,7 +93,7 @@ export function initWork(getClient, onOpen) {
   $("#openWork").addEventListener("click", async () => { document.querySelector("#settingsMenu").classList.add("hidden"); state.client = getClient(); $("#workModal").classList.remove("hidden"); try { await loadRemote(); } catch (error) { console.warn("Work channel sync failed", error); } render(); onOpen?.(); });
   $("#closeWorkModal").addEventListener("click", () => $("#workModal").classList.add("hidden"));
   $("#workModal").addEventListener("click", (event) => { if (event.target.id === "workModal") $("#workModal").classList.add("hidden"); });
-  $("#newWorkTask").addEventListener("click", () => openTask({ id: crypto.randomUUID(), date: dayKey(), title: "", description: "", status: "pending", attachments: [], created_at: new Date().toISOString(), updated_at: new Date().toISOString() }));
+  $("#newWorkTask").addEventListener("click", () => openTask({ id: crypto.randomUUID(), date: dayKey(), title: "", category: "", description: "", status: "pending", attachments: [], created_at: new Date().toISOString(), updated_at: new Date().toISOString() }));
   document.querySelectorAll("[data-work-range]").forEach((button) => button.addEventListener("click", () => { state.range = button.dataset.workRange; document.querySelectorAll("[data-work-range]").forEach((b) => b.classList.toggle("active", b === button)); render(); }));
   document.querySelectorAll("[data-work-status]").forEach((button) => button.addEventListener("click", () => { state.status = button.dataset.workStatus; document.querySelectorAll("[data-work-status]").forEach((b) => b.classList.toggle("active", b === button)); render(); }));
   $("#closeWorkDetail").addEventListener("click", () => $("#workDetailModal").classList.add("hidden"));
@@ -111,5 +111,5 @@ export function initWork(getClient, onOpen) {
   $("#workChooseFiles").addEventListener("click", () => $("#workFiles").click());
   $("#workFiles").addEventListener("change", (event) => attachFiles([...event.target.files]));
   const drop = $("#workDrop"); drop.addEventListener("dragover", (event) => { event.preventDefault(); drop.classList.add("dragging"); }); drop.addEventListener("dragleave", () => drop.classList.remove("dragging")); drop.addEventListener("drop", (event) => { event.preventDefault(); drop.classList.remove("dragging"); attachFiles([...event.dataTransfer.files]); });
-  $("#saveWorkTask").addEventListener("click", async () => { const task = state.current; task.title = $("#workTitle").value.trim(); if (!task.title) { $("#workTitle").focus(); return; } task.status = $("#workTaskStatus").value; task.description = $("#workDescription").value; task.updated_at = new Date().toISOString(); if (!state.tasks.some((item) => item.id === task.id)) state.tasks.push(task); persistLocal(); try { await uploadDay(task.date); } catch (error) { console.warn("Work JSON upload failed", error); alert(`Task saved in this browser, but Telegram JSON upload failed: ${error.message}`); } $("#workDetailModal").classList.add("hidden"); render(); });
+  $("#saveWorkTask").addEventListener("click", async () => { const task = state.current; task.title = $("#workTitle").value.trim(); task.category = $("#workCategory").value.trim(); if (!task.title) { $("#workTitle").focus(); return; } task.status = $("#workTaskStatus").value; task.description = $("#workDescription").value; task.updated_at = new Date().toISOString(); if (!state.tasks.some((item) => item.id === task.id)) state.tasks.push(task); persistLocal(); try { await uploadDay(task.date); } catch (error) { console.warn("Work JSON upload failed", error); alert(`Task saved in this browser, but Telegram JSON upload failed: ${error.message}`); } $("#workDetailModal").classList.add("hidden"); render(); });
 }
