@@ -7,6 +7,11 @@ function dateOffsetKey(offset, from = new Date()) { const date = new Date(from.g
 const state = { client: null, peer: null, tasks: [], categories: [], range: "today", status: "all", current: null, dayMessages: {}, categoriesMessageId: null, originalDate: null, dirty: false, getFile: null, getPreview: null, openFile: null, previewUrls: new Set(), createHomeCard: null, mountHomeCard: null, resumeDetailAfterPreview: false, resumeWorkAfterPicker: false, resumeDetailAfterPicker: false, syncTimer: null, toggleLike: null, onMediaAction: null, downloadFile: null };
 function readLocal() { try { const value = JSON.parse(localStorage.getItem(localKey) || "[]"); return Array.isArray(value) ? value : []; } catch { return []; } }
 function persistLocal() { localStorage.setItem(localKey, JSON.stringify(state.tasks)); }
+function releaseWorkPreviews() {
+  const revoke = globalThis.URL?.revokeObjectURL;
+  if (typeof revoke === "function") for (const url of state.previewUrls) revoke.call(globalThis.URL, url);
+  state.previewUrls.clear();
+}
 async function ensurePeer() {
   if (state.peer) return state.peer;
   if (!state.client) throw new Error("Connect Telegram to use Work.");
@@ -160,8 +165,7 @@ async function migrateLegacyAttachments(task) {
   if (changed) { task.updated_at = new Date().toISOString(); persistLocal(); await uploadDay(task.date); }
 }
 function renderAttachments(task) {
-  for (const url of state.previewUrls) URL.revokeObjectURL(url);
-  state.previewUrls.clear();
+  releaseWorkPreviews();
   const area = $("#workMediaList"); area.replaceChildren();
   area.onclick = async (event) => {
     const menuToggle = event.target.closest("[data-media-menu]");
@@ -322,12 +326,15 @@ export function initWork(getClient, onOpen, getFile, getPreview, openFile, uploa
     document.querySelector("#settingsMenu").classList.add("hidden"); state.client = getClient();
     $("#workModal").classList.remove("hidden"); $("#workLoading").classList.remove("hidden");
     $("#workSyncStatus").textContent = "Syncing tasks from Telegram…";
+    let phase = "channel sync";
     try {
-      await syncWorkTasks(state.client); await checkDailyRenewals();
+      await syncWorkTasks(state.client);
+      phase = "daily task check";
+      await checkDailyRenewals();
       $("#workSyncStatus").textContent = state.tasks.length ? `Synced ${state.tasks.length.toLocaleString()} tasks from Telegram.` : "No task records were found in the Work Telegram channel.";
     } catch (error) {
       console.warn("Work channel sync failed", error);
-      $("#workSyncStatus").textContent = `Could not sync Work from Telegram: ${error.message}`;
+      $("#workSyncStatus").textContent = `Could not complete Work ${phase}: ${error.message}`;
     } finally { $("#workLoading").classList.add("hidden"); }
     render(); onOpen?.();
     if (!state.syncTimer) state.syncTimer = setInterval(async () => {
