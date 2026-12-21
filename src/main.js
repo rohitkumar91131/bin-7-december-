@@ -39,6 +39,11 @@ const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "recycle-bin-icon.png", "show-preview-icon.png", "hide-preview-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "download-uploader-icon.png", "download-uploader-icon.svg", "copy-run-command-icon.png", "upload-status-icon.png", "sort-new-files-icon.png", "resume-gallery-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
 $("#galleryDate").value = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+function updateGalleryDateLabel() {
+  const [year, month, day] = $("#galleryDate").value.split("-").map(Number);
+  $("#galleryDateValue").textContent = new Date(year, month - 1, day).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata" });
+}
+updateGalleryDateLabel();
 const state = { client: null, binPeer: null, jsonPeer: null, taskPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], newlyImportedFiles: [], selectedNewItemIds: new Set(), sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
 const telegramCallQueue = [];
 let telegramCallActive = false;
@@ -3221,7 +3226,7 @@ $("#changesList").addEventListener("click", async (event) => {
   await copyText(JSON.stringify(button.dataset.copySide === "old" ? oldData : newData, null, 2), `Copied ${button.dataset.copySide} version data.`);
 });
 $("#query").addEventListener("input", () => { persistSearchQuery($("#query").value); render(true); });
-$("#galleryDate").addEventListener("change", () => { cachedMatches = null; virtualWindowKey = ""; render(true); });
+$("#galleryDate").addEventListener("change", () => { updateGalleryDateLabel(); cachedMatches = null; virtualWindowKey = ""; render(true); });
 $("#galleryTab").addEventListener("click", () => { state.activeTab = "gallery"; state.selectedFileIds.clear(); updateSelectionUi(); render(true); });
 $("#likesTab").addEventListener("click", () => { closeSettingsMenu(); state.activeTab = "likes"; state.selectedFileIds.clear(); updateSelectionUi(); render(true); syncLikes().then(() => render(true)).catch((error) => console.warn("Likes refresh failed", error)); });
 $("#openHidden").addEventListener("click", () => {
@@ -3260,9 +3265,12 @@ $("#copyRunCommand").addEventListener("click", copyRunCommand);
 const headerSettings = $("#headerSettings");
 const accountActions = $("#accountActions");
 new IntersectionObserver(([entry]) => {
-  const compact = !entry.isIntersecting && entry.boundingClientRect.bottom <= 0;
+  const compact = matchMedia("(max-width: 560px)").matches || (!entry.isIntersecting && entry.boundingClientRect.bottom <= 0);
   const target = compact ? $("#searchHeading") : headerSettings;
-  if (accountActions.parentElement !== target) target.append(accountActions);
+  if (accountActions.parentElement !== target) {
+    if (compact) target.insertBefore(accountActions, $("#galleryDate").parentElement);
+    else target.append(accountActions);
+  }
 }).observe(headerSettings);
 
 bindSettingsHold($("#settingsToggle"), () => {
