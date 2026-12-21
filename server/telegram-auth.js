@@ -112,6 +112,11 @@ export class TelegramAuthService {
 
   status() { return { phase: this.phase, connected: this.phase === "connected", account: this.account, delivery: this.codeInfo }; }
 
+  getClient() {
+    if (this.phase !== "connected" || !this.client) throw new Error("Connect Telegram before using gallery features");
+    return this.client;
+  }
+
   async logout() {
     if (this.client) {
       try { if (this.phase === "connected") await this.client.logOut(); }

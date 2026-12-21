@@ -1,1 +1,146 @@
-<%- appHtml %>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111318">
+  <title>Mr. bean · Local Gallery</title>
+  <link rel="icon" href="/favicon.png">
+  <style>
+    :root{color-scheme:dark;font:16px/1.45 system-ui,sans-serif;background:#111318;color:#f3f4f6}*{box-sizing:border-box}body{margin:0}header{position:sticky;top:0;z-index:2;background:#17191f;border-bottom:1px solid #30333c;padding:14px 20px}.head,main{max-width:1120px;margin:auto}.brand{font-weight:750;font-size:20px;display:flex;align-items:center;gap:10px}.brand img{width:30px;height:30px;border-radius:8px}.sub{color:#a9afbd;font-size:14px}main{padding:24px 20px}.panel{background:#1a1d24;border:1px solid #30343e;border-radius:16px;padding:20px;margin-bottom:18px}.panel h1,.panel h2{margin:0 0 8px}.row{display:flex;gap:12px;align-items:end;flex-wrap:wrap}.field{display:grid;gap:6px;flex:1;min-width:180px}input,select,button{font:inherit;color:inherit;background:#111318;border:1px solid #424754;border-radius:9px;padding:10px 12px}button{background:#8ce0b3;color:#101711;border:0;font-weight:700;cursor:pointer}button.secondary{background:#292d36;color:#eff2f7;border:1px solid #424754}button:disabled{opacity:.55;cursor:wait}.status{min-height:24px;color:#b8e8cc;margin-top:12px}.error{color:#ffaaaa}.hidden{display:none!important}.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.list{display:grid;gap:8px}.item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;padding:12px;border:1px solid #30343e;border-radius:10px;background:#15171d}.item strong{overflow-wrap:anywhere}.item small{color:#a9afbd}.item .size{grid-column:2;grid-row:1/3;align-self:center;white-space:nowrap}.muted{color:#a9afbd}.footer{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:12px}.tag{font-size:12px;background:#29362f;color:#b8e8cc;border-radius:20px;padding:3px 9px}@media(max-width:600px){main{padding:14px 10px}.panel{padding:14px}.item{grid-template-columns:1fr}.item .size{grid-column:1;grid-row:auto}}
+  </style>
+</head>
+<body>
+  <header><div class="head"><div class="brand"><img src="/favicon.png" alt="">Mr. bean <span class="tag">Local Node app</span></div><div class="sub">Telegram connection, sync and indexed search run through the local Node service.</div></div></header>
+  <main>
+    <section id="loginPanel" class="panel">
+      <h1>Connect Telegram</h1>
+      <p class="sub">Your Telegram session is stored in this Ubuntu user's private app folder.</p>
+      <form id="loginForm" class="row">
+        <label class="field">API ID<input id="apiId" inputmode="numeric" autocomplete="off" required></label>
+        <label class="field">API hash<input id="apiHash" autocomplete="off" required></label>
+        <label class="field">Phone<input id="phone" type="tel" placeholder="+91…"></label>
+        <button type="submit">Send login code</button>
+      </form>
+      <form id="codeForm" class="row hidden"><label class="field">Telegram code<input id="loginCode" inputmode="numeric" autocomplete="one-time-code"></label><button type="submit">Verify code</button></form>
+      <form id="passwordForm" class="row hidden"><label class="field">Two-step password<input id="twoStepPassword" type="password" autocomplete="current-password"></label><button type="submit">Verify password</button></form>
+      <div id="authStatus" class="status" role="status" aria-live="polite"></div>
+    </section>
+
+    <section id="galleryPanel" class="hidden">
+      <section class="panel">
+        <div class="footer"><div><h2>Telegram backup chats</h2><div id="accountName" class="sub"></div></div><button id="logoutButton" class="secondary" type="button">Log out</button></div>
+        <div class="row">
+          <label class="field">Bin chat<select id="binChat"></select></label>
+          <label class="field">JSON chat<select id="jsonChat"></select></label>
+          <button id="saveChats" type="button">Save chats</button>
+        </div>
+        <div class="tabs"><button id="latestSync" type="button">Sync latest</button><button id="historySync" class="secondary" type="button">Sync all history</button></div>
+        <div id="syncStatus" class="status" role="status" aria-live="polite"></div>
+      </section>
+      <section class="panel">
+        <div class="row">
+          <label class="field">Search filename or path<input id="search" type="search" placeholder="Try a filename, folder, or keyword"></label>
+          <label class="field" style="max-width:180px">Type<select id="type"><option value="">All types</option><option value="photo">Photos</option><option value="video">Videos</option><option value="audio">Audio</option><option value="pdf">PDFs</option><option value="html">HTML</option><option value="csv">CSV</option><option value="archive">Archives</option></select></label>
+          <label class="field" style="max-width:180px">Order<select id="sort"><option value="newest">Newest</option><option value="oldest">Oldest</option></select></label>
+        </div>
+        <div class="footer"><strong id="resultCount">Gallery</strong><span id="searchStatus" class="sub" role="status" aria-live="polite"></span></div>
+        <div id="fileList" class="list"></div>
+        <div class="footer"><span id="emptyState" class="muted">Connect Telegram and sync your JSON backup chat to begin.</span><button id="loadMore" class="secondary hidden" type="button">Load more</button></div>
+      </section>
+    </section>
+  </main>
+  <script>
+    const $ = selector => document.querySelector(selector);
+    const api = async (url, options = {}) => {
+      const response = await fetch(`/api/v1${url}`, { ...options, headers: { ...(options.body ? { "content-type": "application/json" } : {}), ...options.headers } });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || `Request failed (${response.status})`);
+      return payload;
+    };
+    const authMessage = message => { $("#authStatus").textContent = message; $("#authStatus").classList.remove("error"); };
+    const showAuthError = (selector, error) => { $(selector).textContent = error.message; $(selector).classList.add("error"); };
+    let nextCursor = null, queryTimer = null, syncPoll = null;
+    function setConnected(account) {
+      $("#loginPanel").classList.add("hidden"); $("#galleryPanel").classList.remove("hidden");
+      $("#accountName").textContent = `Connected as ${[account?.firstName, account?.lastName].filter(Boolean).join(" ") || account?.username || "Telegram account"}`;
+    }
+    function showLogin(phase = "disconnected") {
+      $("#galleryPanel").classList.add("hidden"); $("#loginPanel").classList.remove("hidden");
+      $("#codeForm").classList.toggle("hidden", phase !== "awaiting_code");
+      $("#passwordForm").classList.toggle("hidden", phase !== "awaiting_password");
+      $("#loginForm").classList.toggle("hidden", phase !== "disconnected");
+    }
+    async function refreshChats() {
+      const [dialogs, selected] = await Promise.all([api("/chats"), api("/chats/selection")]);
+      for (const [selector, value] of [["#binChat", selected?.bin], ["#jsonChat", selected?.json]]) {
+        const input = $(selector); input.replaceChildren();
+        for (const dialog of dialogs) { const option = document.createElement("option"); option.value = dialog.id; option.textContent = dialog.title; input.append(option); }
+        if (value) input.value = value;
+      }
+      if (!selected && dialogs.length) $("#syncStatus").textContent = "Choose the Bin and JSON backup chats, then save.";
+    }
+    function makeItem(file) {
+      const row = document.createElement("article"); row.className = "item";
+      const title = document.createElement("strong"); title.textContent = file.name;
+      const location = document.createElement("small"); location.textContent = file.path;
+      const size = document.createElement("span"); size.className = "size muted"; size.textContent = new Intl.NumberFormat().format(file.size) + " bytes";
+      row.append(title, location, size); return row;
+    }
+    async function loadFiles(append = false) {
+      if (!append) { nextCursor = null; $("#fileList").replaceChildren(); }
+      const params = new URLSearchParams({ limit: "60", q: $("#search").value.trim(), type: $("#type").value, sort: $("#sort").value });
+      if (append && nextCursor) params.set("cursor", nextCursor);
+      $("#searchStatus").textContent = "Searching local index…";
+      const result = await api(`/files?${params}`);
+      for (const file of result.items) $("#fileList").append(makeItem(file));
+      nextCursor = result.nextCursor;
+      $("#loadMore").classList.toggle("hidden", !result.hasMore);
+      $("#emptyState").textContent = result.items.length || append ? "" : "No matching files. Run a sync or change the search.";
+      $("#resultCount").textContent = append ? `${$("#fileList").children.length.toLocaleString()} loaded` : `${result.items.length.toLocaleString()} files shown`;
+      $("#searchStatus").textContent = "Search uses the local indexed database.";
+    }
+    async function refreshSyncStatus() {
+      try {
+        const status = await api("/sync");
+        $("#syncStatus").textContent = status.phase === "running" || status.phase === "queued"
+          ? `${status.mode} sync · scanned ${status.progress?.scanned || 0} · imported ${status.progress?.imported || 0}`
+          : status.phase === "failed" ? `Sync failed: ${status.error}`
+          : status.phase === "complete" ? `Sync complete · scanned ${status.progress?.scanned || 0} · imported ${status.progress?.imported || 0}` : "Sync is idle.";
+        if (status.phase === "complete") { clearInterval(syncPoll); syncPoll = null; await loadFiles(); }
+        if (status.phase === "failed") { clearInterval(syncPoll); syncPoll = null; }
+      } catch (error) { $("#syncStatus").textContent = error.message; }
+    }
+    async function startSync(mode) {
+      try { await api("/sync", { method: "POST", body: JSON.stringify({ mode }) }); syncPoll = setInterval(refreshSyncStatus, 1000); await refreshSyncStatus(); }
+      catch (error) { $("#syncStatus").textContent = error.message; }
+    }
+    $("#loginForm").addEventListener("submit", async event => {
+      event.preventDefault(); authMessage("Requesting code from Telegram…");
+      try { const result = await api("/auth/code", { method: "POST", body: JSON.stringify({ apiId: $("#apiId").value, apiHash: $("#apiHash").value, phone: $("#phone").value }) }); showLogin(result.phase); authMessage(result.delivery?.isCodeViaApp ? "Telegram sent a code in the app." : "Telegram sent a login code."); }
+      catch (error) { showAuthError("#authStatus", error); }
+    });
+    $("#codeForm").addEventListener("submit", async event => {
+      event.preventDefault(); authMessage("Verifying Telegram code…");
+      try { const result = await api("/auth/verify", { method: "POST", body: JSON.stringify({ code: $("#loginCode").value }) }); if (result.phase === "awaiting_password") { showLogin(result.phase); authMessage("Enter your Telegram two-step verification password."); } else { setConnected(result.account); await refreshChats(); await loadFiles(); } }
+      catch (error) { showAuthError("#authStatus", error); }
+    });
+    $("#passwordForm").addEventListener("submit", async event => {
+      event.preventDefault(); authMessage("Verifying password…");
+      try { const result = await api("/auth/password", { method: "POST", body: JSON.stringify({ password: $("#twoStepPassword").value }) }); setConnected(result.account); await refreshChats(); await loadFiles(); }
+      catch (error) { showAuthError("#authStatus", error); }
+    });
+    $("#saveChats").addEventListener("click", async () => {
+      try { await api("/chats/selection", { method: "PUT", body: JSON.stringify({ binId: $("#binChat").value, jsonId: $("#jsonChat").value }) }); $("#syncStatus").textContent = "Bin and JSON chats saved."; }
+      catch (error) { $("#syncStatus").textContent = error.message; }
+    });
+    $("#latestSync").addEventListener("click", () => startSync("latest"));
+    $("#historySync").addEventListener("click", () => startSync("history"));
+    $("#loadMore").addEventListener("click", () => loadFiles(true).catch(error => { $("#searchStatus").textContent = error.message; }));
+    for (const selector of ["#type", "#sort"]) $(selector).addEventListener("change", () => loadFiles().catch(error => { $("#searchStatus").textContent = error.message; }));
+    $("#search").addEventListener("input", () => { clearTimeout(queryTimer); queryTimer = setTimeout(() => loadFiles().catch(error => { $("#searchStatus").textContent = error.message; }), 180); });
+    $("#logoutButton").addEventListener("click", async () => { await api("/auth/session", { method: "DELETE" }); showLogin(); });
+    api("/auth/status").then(async status => { if (status.connected) { setConnected(status.account); await refreshChats(); await loadFiles(); await refreshSyncStatus(); } }).catch(error => authMessage(error.message));
+  </script>
+</body>
+</html>

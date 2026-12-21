@@ -160,6 +160,10 @@ export function openDataStore(options = {}) {
     const result = db.prepare("DELETE FROM files WHERE file_id=?").run(fileId);
     return Number(result.changes) > 0;
   }
+  function setFileHidden(fileId, hidden = true) {
+    const result = db.prepare("UPDATE files SET hidden=? WHERE file_id=?").run(hidden ? 1 : 0, fileId);
+    return Number(result.changes) > 0;
+  }
   function setSyncState(key, value) {
     db.prepare(`INSERT INTO sync_state(key,value,updated_at) VALUES(?,?,?)
       ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`).run(key, JSON.stringify(value), Date.now());
@@ -170,5 +174,5 @@ export function openDataStore(options = {}) {
   }
 
   chmodSync(dbPath, 0o600);
-  return { db, dbPath, dataDir, cacheDir, upsertFiles, listFiles, countFiles, getFile, deleteFile, setSyncState, getSyncState, close: () => db.close() };
+  return { db, dbPath, dataDir, cacheDir, upsertFiles, listFiles, countFiles, getFile, deleteFile, setFileHidden, setSyncState, getSyncState, close: () => db.close() };
 }

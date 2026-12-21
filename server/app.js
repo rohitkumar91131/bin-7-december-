@@ -13,7 +13,7 @@ function sendAuthResult(res, action) {
   });
 }
 
-export function createApp({ store, auth, distDir, appName = "Mr. bean" }) {
+export function createApp({ store, auth, gallery, distDir, appName = "Mr. bean" }) {
   const app = express();
   app.disable("x-powered-by");
   app.locals.store = store;
@@ -29,6 +29,11 @@ export function createApp({ store, auth, distDir, appName = "Mr. bean" }) {
   app.post("/api/v1/auth/verify", (req, res) => sendAuthResult(res, () => auth ? auth.verifyCode(req.body?.code) : Promise.reject(new Error("Telegram auth service is unavailable"))));
   app.post("/api/v1/auth/password", (req, res) => sendAuthResult(res, () => auth ? auth.submitPassword(req.body?.password) : Promise.reject(new Error("Telegram auth service is unavailable"))));
   app.delete("/api/v1/auth/session", (req, res) => sendAuthResult(res, () => auth ? auth.logout() : Promise.reject(new Error("Telegram auth service is unavailable"))));
+  app.get("/api/v1/chats", (req, res) => sendAuthResult(res, () => gallery ? gallery.dialogs() : Promise.reject(new Error("Telegram gallery service is unavailable"))));
+  app.get("/api/v1/chats/selection", (_req, res) => res.json(gallery?.selection() || null));
+  app.put("/api/v1/chats/selection", (req, res) => sendAuthResult(res, () => gallery ? gallery.setSelection(req.body || {}) : Promise.reject(new Error("Telegram gallery service is unavailable"))));
+  app.get("/api/v1/sync", (_req, res) => res.json(gallery?.syncStatus() || { phase: "unavailable" }));
+  app.post("/api/v1/sync", (req, res) => sendAuthResult(res, () => gallery ? gallery.startSync(req.body?.mode || "latest") : Promise.reject(new Error("Telegram gallery service is unavailable"))));
   app.get("/api/v1/files", (req, res) => {
     try { res.json(store.listFiles(req.query)); }
     catch (error) { res.status(400).json({ error: error.message }); }
@@ -41,13 +46,11 @@ export function createApp({ store, auth, distDir, appName = "Mr. bean" }) {
 
   app.get("/", async (_req, res, next) => {
     try {
-      const [template, appHtml] = await Promise.all([
-        readFile(path.join(moduleDir, "..", "views", "app.ejs"), "utf8"),
-        readFile(path.join(distDir, "index.html"), "utf8"),
-      ]);
-      res.type("html").send(ejs.render(template, { appHtml }));
+      const template = await readFile(path.join(moduleDir, "..", "views", "app.ejs"), "utf8");
+      res.type("html").send(ejs.render(template, {}));
     } catch (error) { next(error); }
   });
+  app.get("/legacy", (_req, res) => res.sendFile(path.join(distDir, "index.html")));
 
   app.use((error, _req, res, _next) => {
     console.error("Request failed:", error.message);

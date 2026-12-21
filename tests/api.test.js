@@ -17,7 +17,14 @@ test("health, paginated files, file detail and EJS app routes work", async () =>
     submitPassword: async password => ({ phase: "connected", hasPassword: Boolean(password) }),
     logout: async () => ({ phase: "disconnected", connected: false }),
   };
-  const app = createApp({ store, auth, distDir: path.resolve("dist") });
+  const gallery = {
+    dialogs: async () => [{ id: "json", title: "JSON" }],
+    selection: () => ({ bin: "bin", json: "json" }),
+    setSelection: async body => ({ bin: body.binId, json: body.jsonId }),
+    syncStatus: () => ({ phase: "idle" }),
+    startSync: async mode => ({ phase: "queued", mode }),
+  };
+  const app = createApp({ store, auth, gallery, distDir: path.resolve("dist") });
   const server = app.listen(0, "127.0.0.1");
   const base = await new Promise(resolve => server.once("listening", () => resolve(`http://127.0.0.1:${server.address().port}`)));
   try {
@@ -30,13 +37,21 @@ test("health, paginated files, file detail and EJS app routes work", async () =>
     assert.equal((await fetch(`${base}/api/v1/files?cursor=bad`)).status, 400);
     const html = await fetch(`${base}/`);
     assert.equal(html.status, 200);
-    assert.match(await html.text(), /<html/);
+    const rootHtml = await html.text();
+    assert.match(rootHtml, /Local Node app/);
+    assert.match(rootHtml, /Search filename or path/);
+    assert.equal((await fetch(`${base}/legacy`)).status, 200);
     assert.equal((await fetch(`${base}/health`)).status, 200);
     assert.equal((await (await fetch(`${base}/api/v1/auth/status`)).json()).connected, true);
     assert.equal((await (await fetch(`${base}/api/v1/auth/code`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ phone: "+911234567890" }) })).json()).phase, "awaiting_code");
     assert.equal((await (await fetch(`${base}/api/v1/auth/verify`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: "12345" }) })).json()).code, "12345");
     assert.equal((await (await fetch(`${base}/api/v1/auth/password`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: "secret" }) })).json()).hasPassword, true);
     assert.equal((await (await fetch(`${base}/api/v1/auth/session`, { method: "DELETE" })).json()).connected, false);
+    assert.equal((await (await fetch(`${base}/api/v1/chats`)).json())[0].id, "json");
+    assert.equal((await (await fetch(`${base}/api/v1/chats/selection`)).json()).json, "json");
+    assert.equal((await (await fetch(`${base}/api/v1/chats/selection`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ binId: "bin", jsonId: "json" }) })).json()).bin, "bin");
+    assert.equal((await (await fetch(`${base}/api/v1/sync`)).json()).phase, "idle");
+    assert.equal((await (await fetch(`${base}/api/v1/sync`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: "latest" }) })).json()).phase, "queued");
   } finally {
     await new Promise(resolve => server.close(resolve));
     store.close();
