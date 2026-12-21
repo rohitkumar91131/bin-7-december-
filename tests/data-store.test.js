@@ -73,3 +73,17 @@ test("hidden items stay out of normal listing and sync state round trips", () =>
     assert.throws(() => f.store.upsertFiles([{ name: "missing id" }]), /file_id/);
   } finally { f.close(); }
 });
+
+test("Work task store validates, upserts, filters and deletes tasks", () => {
+  const f = fixture();
+  try {
+    assert.throws(() => f.store.upsertWorkTasks([{ id: "bad", title: "No date" }]), /YYYY-MM-DD/);
+    const task = { id: "task-1", date: "2026-12-22", title: "Review backup", category: "Admin", status: "pending", attachments: [] };
+    f.store.upsertWorkTasks([task]);
+    f.store.upsertWorkTasks([{ ...task, status: "completed", updated_at: "2026-12-22T12:00:00.000Z" }]);
+    assert.equal(f.store.getWorkTask("task-1").status, "completed");
+    assert.equal(f.store.listWorkTasks({ date: "2026-12-22", status: "completed", q: "backup" }).length, 1);
+    assert.equal(f.store.deleteWorkTask("task-1"), true);
+    assert.equal(f.store.deleteWorkTask("task-1"), false);
+  } finally { f.close(); }
+});

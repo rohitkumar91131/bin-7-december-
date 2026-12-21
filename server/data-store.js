@@ -85,6 +85,11 @@ export function openDataStore(options = {}) {
     CREATE TABLE IF NOT EXISTS likes (
       file_id TEXT PRIMARY KEY, liked INTEGER NOT NULL, updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS work_tasks (
+      id TEXT PRIMARY KEY, date TEXT NOT NULL, title TEXT NOT NULL, category TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending', updated_at TEXT NOT NULL, payload TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS work_tasks_date_idx ON work_tasks(date DESC, updated_at DESC);
     CREATE TABLE IF NOT EXISTS files_search_map (
       file_id TEXT PRIMARY KEY REFERENCES files(file_id) ON DELETE CASCADE,
       search_rowid INTEGER NOT NULL UNIQUE
@@ -184,6 +189,34 @@ export function openDataStore(options = {}) {
     return row ? { file_id: row.file_id, liked: Boolean(row.liked), updated_at: row.updated_at } : null;
   }
   function listLikes() { return db.prepare("SELECT file_id,liked,updated_at FROM likes WHERE liked=1 ORDER BY updated_at DESC").all().map(row => ({ file_id: row.file_id, liked: Boolean(row.liked), updated_at: row.updated_at })); }
+  function upsertWorkTasks(tasks) {
+    if (!Array.isArray(tasks)) throw new TypeError("tasks must be an array");
+    const save = db.prepare(`INSERT INTO work_tasks(id,date,title,category,status,updated_at,payload) VALUES(?,?,?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET date=excluded.date,title=excluded.title,category=excluded.category,status=excluded.status,updated_at=excluded.updated_at,payload=excluded.payload`);
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const task of tasks) {
+        if (!task || typeof task.id !== "string" || !task.id || !/^\d{4}-\d{2}-\d{2}$/.test(String(task.date || "")) || !String(task.title || "").trim()) throw new TypeError("Each task requires id, YYYY-MM-DD date and title");
+        const normalized = { ...task, title: String(task.title).trim(), category: String(task.category || ""), status: ["pending", "in_progress", "completed"].includes(task.status) ? task.status : "pending", updated_at: String(task.updated_at || new Date().toISOString()), attachments: Array.isArray(task.attachments) ? task.attachments : [] };
+        save.run(normalized.id, normalized.date, normalized.title, normalized.category, normalized.status, normalized.updated_at, JSON.stringify(normalized));
+      }
+      db.exec("COMMIT");
+    } catch (error) { db.exec("ROLLBACK"); throw error; }
+    return tasks.length;
+  }
+  function listWorkTasks(query = {}) {
+    const clauses = ["1=1"], params = [];
+    if (query.date) { clauses.push("date=?"); params.push(query.date); }
+    if (query.status && query.status !== "all") { clauses.push("status=?"); params.push(query.status); }
+    if (query.category) { clauses.push("category=?"); params.push(query.category); }
+    if (query.q) { clauses.push("lower(title || ' ' || category || ' ' || payload) LIKE ?"); params.push(`%${String(query.q).toLowerCase()}%`); }
+    return db.prepare(`SELECT payload FROM work_tasks WHERE ${clauses.join(" AND ")} ORDER BY date DESC,updated_at DESC`).all(...params).map(row => JSON.parse(row.payload));
+  }
+  function getWorkTask(id) {
+    const row = db.prepare("SELECT payload FROM work_tasks WHERE id=?").get(id);
+    return row ? JSON.parse(row.payload) : null;
+  }
+  function deleteWorkTask(id) { return Number(db.prepare("DELETE FROM work_tasks WHERE id=?").run(id).changes) > 0; }
   function setSyncState(key, value) {
     db.prepare(`INSERT INTO sync_state(key,value,updated_at) VALUES(?,?,?)
       ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`).run(key, JSON.stringify(value), Date.now());
@@ -194,5 +227,5 @@ export function openDataStore(options = {}) {
   }
 
   chmodSync(dbPath, 0o600);
-  return { db, dbPath, dataDir, cacheDir, upsertFiles, listFiles, countFiles, getFile, deleteFile, setFileHidden, pathExists, setLike, getLike, listLikes, setSyncState, getSyncState, close: () => db.close() };
+  return { db, dbPath, dataDir, cacheDir, upsertFiles, listFiles, countFiles, getFile, deleteFile, setFileHidden, pathExists, setLike, getLike, listLikes, upsertWorkTasks, listWorkTasks, getWorkTask, deleteWorkTask, setSyncState, getSyncState, close: () => db.close() };
 }

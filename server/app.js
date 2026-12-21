@@ -15,7 +15,7 @@ function sendAuthResult(res, action) {
   });
 }
 
-export function createApp({ store, auth, gallery, upload, likes, distDir, appName = "Mr. bean" }) {
+export function createApp({ store, auth, gallery, upload, likes, work, distDir, appName = "Mr. bean" }) {
   const app = express();
   app.disable("x-powered-by");
   app.locals.store = store;
@@ -39,6 +39,10 @@ export function createApp({ store, auth, gallery, upload, likes, distDir, appNam
   app.get("/api/v1/likes", (_req, res) => res.json({ items: likes?.list() || [] }));
   app.post("/api/v1/likes/sync", (req, res) => sendAuthResult(res, () => likes ? likes.sync() : Promise.reject(new Error("Telegram Likes service is unavailable"))));
   app.post("/api/v1/files/:fileId/like", (req, res) => sendAuthResult(res, () => likes ? likes.setLike(req.params.fileId, req.body?.liked) : Promise.reject(new Error("Telegram Likes service is unavailable"))));
+  app.get("/api/v1/work", (req, res) => res.json(work?.list(req.query) || { items: [], categories: [] }));
+  app.post("/api/v1/work/sync", (req, res) => sendAuthResult(res, () => work ? work.sync() : Promise.reject(new Error("Telegram Work service is unavailable"))));
+  app.post("/api/v1/work/tasks", (req, res) => sendAuthResult(res, () => work ? work.save(req.body || {}) : Promise.reject(new Error("Telegram Work service is unavailable"))));
+  app.delete("/api/v1/work/tasks/:taskId", (req, res) => sendAuthResult(res, () => work ? work.remove(req.params.taskId) : Promise.reject(new Error("Telegram Work service is unavailable"))));
   app.post("/api/v1/uploads", (req, res) => sendAuthResult(res, () => upload ? upload.createJob(req.body || {}) : Promise.reject(new Error("Telegram upload service is unavailable"))));
   app.get("/api/v1/uploads/:uploadId", (req, res) => {
     const job = upload?.status(req.params.uploadId);

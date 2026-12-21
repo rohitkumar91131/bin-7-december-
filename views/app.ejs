@@ -29,7 +29,7 @@
 
     <section id="galleryPanel" class="hidden">
       <section class="panel">
-        <div class="footer"><div><h2>Telegram backup chats</h2><div id="accountName" class="sub"></div></div><button id="logoutButton" class="secondary" type="button">Log out</button></div>
+        <div class="footer"><div><h2>Telegram backup chats</h2><div id="accountName" class="sub"></div></div><div class="tabs"><button id="openWork" class="secondary" type="button">Work</button><button id="logoutButton" class="secondary" type="button">Log out</button></div></div>
         <div class="row">
           <label class="field">Bin chat<select id="binChat"></select></label>
           <label class="field">JSON chat<select id="jsonChat"></select></label>
@@ -56,6 +56,19 @@
         <div class="footer"><span id="emptyState" class="muted">Connect Telegram and sync your JSON backup chat to begin.</span><button id="loadMore" class="secondary hidden" type="button">Load more</button></div>
       </section>
     </section>
+    <section id="workPanel" class="hidden">
+      <section class="panel">
+        <div class="footer"><div><h2>Work</h2><div class="sub">Tasks are stored in SQLite and synced to the Telegram Work channel.</div></div><div class="tabs"><button id="backGallery" class="secondary" type="button">Gallery</button><button id="syncWork" type="button">Sync Work</button></div></div>
+        <form id="workForm">
+          <input id="workId" type="hidden">
+          <div class="row"><label class="field">Date<input id="workDate" type="date" required></label><label class="field">Task<input id="workTitle" required maxlength="300"></label><label class="field">Category<input id="workCategory" list="workCategories"><datalist id="workCategories"></datalist></label><label class="field">Status<select id="workStatus"><option value="pending">Pending</option><option value="in_progress">In progress</option><option value="completed">Completed</option></select></label></div>
+          <label class="field" style="margin-top:12px">Notes<textarea id="workDescription" rows="3"></textarea></label>
+          <div class="tabs"><button type="submit">Save task</button><button id="newWorkTask" class="secondary" type="button">New task</button></div>
+        </form>
+        <div id="workStatusText" class="status" role="status" aria-live="polite"></div>
+      </section>
+      <section class="panel"><div class="row"><label class="field">Search tasks<input id="workSearch" type="search"></label><label class="field" style="max-width:180px">Status<select id="workFilterStatus"><option value="all">All</option><option value="pending">Pending</option><option value="in_progress">In progress</option><option value="completed">Completed</option></select></label><label class="field" style="max-width:180px">Date<select id="workFilterDate"><option value="all">All dates</option><option value="today">Today</option></select></label></div><div id="workList" class="list"></div></section>
+    </section>
   </main>
   <script>
     const $ = selector => document.querySelector(selector);
@@ -72,6 +85,8 @@
       $("#loginPanel").classList.add("hidden"); $("#galleryPanel").classList.remove("hidden");
       $("#accountName").textContent = `Connected as ${[account?.firstName, account?.lastName].filter(Boolean).join(" ") || account?.username || "Telegram account"}`;
     }
+    function showGallery() { $("#workPanel").classList.add("hidden"); $("#galleryPanel").classList.remove("hidden"); }
+    async function showWork() { $("#galleryPanel").classList.add("hidden"); $("#workPanel").classList.remove("hidden"); if (!$("#workDate").value) $("#workDate").value = new Date().toLocaleDateString("en-CA"); await loadWork(); }
     function showLogin(phase = "disconnected") {
       $("#galleryPanel").classList.add("hidden"); $("#loginPanel").classList.remove("hidden");
       $("#codeForm").classList.toggle("hidden", phase !== "awaiting_code");
@@ -163,6 +178,27 @@
       });
       $("#uploadStatus").textContent = `${file.name} · uploaded and indexed.`;
     }
+    function renderWork(items, categories) {
+      const list = $("#workList"); list.replaceChildren();
+      const datalist = $("#workCategories"); datalist.replaceChildren();
+      for (const category of categories) { const option = document.createElement("option"); option.value = category; datalist.append(option); }
+      for (const task of items) {
+        const card = document.createElement("article"); card.className = "item";
+        const title = document.createElement("strong"); title.textContent = task.title;
+        const meta = document.createElement("small"); meta.textContent = `${task.date} · ${task.category || "Uncategorized"} · ${task.status.replace("_", " ")}`;
+        const detail = document.createElement("small"); detail.textContent = task.description || "";
+        const actions = document.createElement("span"); actions.className = "tabs";
+        const edit = document.createElement("button"); edit.className = "secondary"; edit.type = "button"; edit.textContent = "Edit"; edit.addEventListener("click", () => { $("#workId").value = task.id; $("#workDate").value = task.date; $("#workTitle").value = task.title; $("#workCategory").value = task.category || ""; $("#workStatus").value = task.status; $("#workDescription").value = task.description || ""; });
+        const remove = document.createElement("button"); remove.className = "secondary"; remove.type = "button"; remove.textContent = "Delete"; remove.addEventListener("click", async () => { if (!confirm(`Delete task ${task.title}?`)) return; try { await api(`/work/tasks/${encodeURIComponent(task.id)}`, { method: "DELETE" }); await loadWork(); } catch (error) { $("#workStatusText").textContent = error.message; } });
+        actions.append(edit, remove); card.append(title, meta, detail, actions); list.append(card);
+      }
+      if (!items.length) { const empty = document.createElement("p"); empty.className = "muted"; empty.textContent = "No tasks match these filters."; list.append(empty); }
+    }
+    async function loadWork() {
+      const params = new URLSearchParams({ q: $("#workSearch").value, status: $("#workFilterStatus").value });
+      if ($("#workFilterDate").value === "today") params.set("date", new Date().toLocaleDateString("en-CA"));
+      const result = await api(`/work?${params}`); renderWork(result.items, result.categories);
+    }
     $("#loginForm").addEventListener("submit", async event => {
       event.preventDefault(); authMessage("Requesting code from Telegram…");
       try { const result = await api("/auth/code", { method: "POST", body: JSON.stringify({ apiId: $("#apiId").value, apiHash: $("#apiHash").value, phone: $("#phone").value }) }); showLogin(result.phase); authMessage(result.delivery?.isCodeViaApp ? "Telegram sent a code in the app." : "Telegram sent a login code."); }
@@ -197,6 +233,12 @@
     for (const selector of ["#type", "#sort", "#visibility"]) $(selector).addEventListener("change", () => loadFiles().catch(error => { $("#searchStatus").textContent = error.message; }));
     $("#search").addEventListener("input", () => { clearTimeout(queryTimer); queryTimer = setTimeout(() => loadFiles().catch(error => { $("#searchStatus").textContent = error.message; }), 180); });
     $("#logoutButton").addEventListener("click", async () => { await api("/auth/session", { method: "DELETE" }); showLogin(); });
+    $("#openWork").addEventListener("click", () => showWork().catch(error => { $("#workStatusText").textContent = error.message; }));
+    $("#backGallery").addEventListener("click", showGallery);
+    $("#newWorkTask").addEventListener("click", () => { $("#workForm").reset(); $("#workId").value = ""; $("#workDate").value = new Date().toLocaleDateString("en-CA"); });
+    $("#workForm").addEventListener("submit", async event => { event.preventDefault(); const task = { id: $("#workId").value || undefined, date: $("#workDate").value, title: $("#workTitle").value, category: $("#workCategory").value, status: $("#workStatus").value, description: $("#workDescription").value }; try { await api("/work/tasks", { method: "POST", body: JSON.stringify(task) }); $("#workStatusText").textContent = "Task saved and synced to Telegram."; $("#workForm").reset(); $("#workId").value = ""; await loadWork(); } catch (error) { $("#workStatusText").textContent = error.message; } });
+    $("#syncWork").addEventListener("click", async () => { $("#workStatusText").textContent = "Syncing Work from Telegram…"; try { const result = await api("/work/sync", { method: "POST", body: "{}" }); $("#workStatusText").textContent = `Synced ${result.tasks} tasks from ${result.scannedDays} day files.`; await loadWork(); } catch (error) { $("#workStatusText").textContent = error.message; } });
+    for (const selector of ["#workSearch", "#workFilterStatus", "#workFilterDate"]) $(selector).addEventListener(selector === "#workSearch" ? "input" : "change", () => loadWork().catch(error => { $("#workStatusText").textContent = error.message; }));
     api("/auth/status").then(async status => { if (status.connected) { setConnected(status.account); await refreshChats(); await loadFiles(); await refreshSyncStatus(); } }).catch(error => authMessage(error.message));
   </script>
 </body>
