@@ -1192,7 +1192,7 @@ async function activateTelegram(user) {
   if (state.liveTimer) clearInterval(state.liveTimer);
   state.liveTimer = setInterval(() => { pollNewJson(); pollTaskStatus(); }, 5 * 60 * 1000);
   if (state.likesTimer) clearInterval(state.likesTimer);
-  state.likesTimer = setInterval(() => { syncLikes(); syncCardPreviews(); }, 60 * 1000);
+  state.likesTimer = setInterval(() => { syncLikes(); syncCardPreviews(); }, 5 * 60 * 1000);
   if (!historyComplete) setTimeout(syncHistory, 1000);
 }
 
