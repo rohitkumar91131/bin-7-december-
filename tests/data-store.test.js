@@ -59,6 +59,13 @@ test("hidden items stay out of normal listing and sync state round trips", () =>
     assert.equal(f.store.listFiles({ hidden: "all" }).items.length, 2);
     assert.equal(f.store.pathExists("yes.txt"), true);
     assert.equal(f.store.pathExists("yes.txt", "visible"), false);
+    assert.equal(f.store.setLike("visible", true, 55), true);
+    assert.equal(f.store.getFile("visible").liked, true);
+    assert.equal(f.store.listFiles({ liked: "1" }).items[0].file_id, "visible");
+    assert.equal(f.store.listLikes()[0].updated_at, 55);
+    assert.equal(f.store.setLike("missing", true), false);
+    assert.equal(f.store.setLike("visible", false, 56), true);
+    assert.equal(f.store.listLikes().length, 0);
     f.store.setSyncState("cursor", { id: 12 });
     assert.deepEqual(f.store.getSyncState("cursor"), { id: 12 });
     assert.equal(f.store.getSyncState("missing"), null);

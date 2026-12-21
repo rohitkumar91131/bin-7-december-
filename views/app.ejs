@@ -35,7 +35,7 @@
           <label class="field">JSON chat<select id="jsonChat"></select></label>
           <button id="saveChats" type="button">Save chats</button>
         </div>
-        <div class="tabs"><button id="latestSync" type="button">Sync latest</button><button id="historySync" class="secondary" type="button">Sync all history</button></div>
+        <div class="tabs"><button id="latestSync" type="button">Sync latest</button><button id="historySync" class="secondary" type="button">Sync all history</button><button id="likesSync" class="secondary" type="button">Sync Likes</button></div>
         <div id="syncStatus" class="status" role="status" aria-live="polite"></div>
       </section>
       <section class="panel">
@@ -49,7 +49,7 @@
           <label class="field">Search filename or path<input id="search" type="search" placeholder="Try a filename, folder, or keyword"></label>
           <label class="field" style="max-width:180px">Type<select id="type"><option value="">All types</option><option value="photo">Photos</option><option value="video">Videos</option><option value="audio">Audio</option><option value="pdf">PDFs</option><option value="html">HTML</option><option value="csv">CSV</option><option value="archive">Archives</option></select></label>
           <label class="field" style="max-width:180px">Order<select id="sort"><option value="newest">Newest</option><option value="oldest">Oldest</option></select></label>
-          <label class="field" style="max-width:180px">View<select id="visibility"><option value="0">Gallery</option><option value="1">Hidden</option></select></label>
+          <label class="field" style="max-width:180px">View<select id="visibility"><option value="gallery">Gallery</option><option value="hidden">Hidden</option><option value="likes">Likes</option></select></label>
         </div>
         <div class="footer"><strong id="resultCount">Gallery</strong><span id="searchStatus" class="sub" role="status" aria-live="polite"></span></div>
         <div id="fileList" class="list"></div>
@@ -99,7 +99,8 @@
       const hide = document.createElement("button"); hide.className = "secondary"; hide.type = "button"; hide.textContent = file.hidden ? "Restore" : "Hide"; hide.addEventListener("click", () => runAction(file, file.hidden ? "restore" : "hide"));
       const rename = document.createElement("button"); rename.className = "secondary"; rename.type = "button"; rename.textContent = "Rename"; rename.addEventListener("click", () => runAction(file, "rename"));
       const remove = document.createElement("button"); remove.className = "secondary"; remove.type = "button"; remove.textContent = "Remove"; remove.addEventListener("click", () => runAction(file, "delete"));
-      actions.append(hide, rename, remove); row.append(link, actions); return row;
+      const like = document.createElement("button"); like.className = "secondary"; like.type = "button"; like.textContent = file.liked ? "Unlike" : "Like"; like.addEventListener("click", () => runLike(file, !file.liked));
+      actions.append(like, hide, rename, remove); row.append(link, actions); return row;
     }
     async function runAction(file, type) {
       let name;
@@ -109,9 +110,14 @@
       try { await api(`/files/${encodeURIComponent(file.file_id)}/actions`, { method: "POST", body: JSON.stringify({ type, name }) }); await loadFiles(); $("#searchStatus").textContent = `${type} complete.`; }
       catch (error) { $("#searchStatus").textContent = error.message; }
     }
+    async function runLike(file, liked) {
+      try { await api(`/files/${encodeURIComponent(file.file_id)}/like`, { method: "POST", body: JSON.stringify({ liked }) }); await loadFiles(); }
+      catch (error) { $("#searchStatus").textContent = error.message; }
+    }
     async function loadFiles(append = false) {
       if (!append) { nextCursor = null; $("#fileList").replaceChildren(); }
-      const params = new URLSearchParams({ limit: "60", q: $("#search").value.trim(), type: $("#type").value, sort: $("#sort").value, hidden: $("#visibility").value });
+      const view = $("#visibility").value;
+      const params = new URLSearchParams({ limit: "60", q: $("#search").value.trim(), type: $("#type").value, sort: $("#sort").value, hidden: view === "hidden" ? "1" : "0", liked: view === "likes" ? "1" : "0" });
       if (append && nextCursor) params.set("cursor", nextCursor);
       $("#searchStatus").textContent = "Searching local index…";
       const result = await api(`/files?${params}`);
@@ -178,6 +184,7 @@
     });
     $("#latestSync").addEventListener("click", () => startSync("latest"));
     $("#historySync").addEventListener("click", () => startSync("history"));
+    $("#likesSync").addEventListener("click", async () => { $("#syncStatus").textContent = "Syncing Likes from Telegram…"; try { const result = await api("/likes/sync", { method: "POST", body: "{}" }); $("#syncStatus").textContent = `Likes synced · ${result.count} liked files`; await loadFiles(); } catch (error) { $("#syncStatus").textContent = error.message; } });
     $("#uploadButton").addEventListener("click", async () => {
       const files = [...$("#uploadFiles").files];
       if (!files.length) { $("#uploadStatus").textContent = "Choose one or more files first."; return; }

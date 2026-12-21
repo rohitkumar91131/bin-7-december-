@@ -82,6 +82,9 @@ export function openDataStore(options = {}) {
     CREATE TABLE IF NOT EXISTS sync_state (
       key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS likes (
+      file_id TEXT PRIMARY KEY, liked INTEGER NOT NULL, updated_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS files_search_map (
       file_id TEXT PRIMARY KEY REFERENCES files(file_id) ON DELETE CASCADE,
       search_rowid INTEGER NOT NULL UNIQUE
@@ -127,6 +130,7 @@ export function openDataStore(options = {}) {
     if (query.folder) { clauses.push("f.path = ? OR f.path LIKE ?"); params.push(query.folder, `${query.folder}/%`); }
     const type = String(query.type || "").toLowerCase();
     if (TYPE_FILTERS[type]) clauses.push(TYPE_FILTERS[type]);
+    if (query.liked === "1" || query.liked === 1 || query.liked === true) clauses.push("EXISTS(SELECT 1 FROM likes l WHERE l.file_id=f.file_id AND l.liked=1)");
     const search = String(query.q || "").trim();
     if (search) {
       const expression = search.split(/\s+/).filter(Boolean).map(word => `"${word.replaceAll('"', '""')}"`).join(" AND ");
@@ -141,23 +145,25 @@ export function openDataStore(options = {}) {
       clauses.push(`(f.modified_at ${operator} ? OR (f.modified_at = ? AND f.file_id ${operator} ?))`);
       params.push(cursor[0], cursor[0], cursor[1]);
     }
-    const rows = db.prepare(`SELECT f.file_id,f.name,f.path,f.mime,f.size,f.modified_at,f.hidden,f.payload
+    const rows = db.prepare(`SELECT f.file_id,f.name,f.path,f.mime,f.size,f.modified_at,f.hidden,f.payload,
+      EXISTS(SELECT 1 FROM likes l WHERE l.file_id=f.file_id AND l.liked=1) AS liked
       FROM files f WHERE ${clauses.map(value => `(${value})`).join(" AND ")}
       ORDER BY f.modified_at ${order}, f.file_id ${order} LIMIT ?`).all(...params, limit + 1);
     const hasMore = rows.length > limit;
-    const page = rows.slice(0, limit).map(row => ({ ...row, payload: JSON.parse(row.payload), hidden: Boolean(row.hidden) }));
+    const page = rows.slice(0, limit).map(row => ({ ...row, payload: JSON.parse(row.payload), hidden: Boolean(row.hidden), liked: Boolean(row.liked) }));
     return { items: page, nextCursor: hasMore ? encodeCursor(page.at(-1)) : null, hasMore };
   }
 
   function countFiles() { return Number(db.prepare("SELECT COUNT(*) AS count FROM files WHERE hidden=0").get().count); }
   function getFile(fileId) {
-    const row = db.prepare("SELECT * FROM files WHERE file_id=?").get(fileId);
-    return row ? { ...row, payload: JSON.parse(row.payload), hidden: Boolean(row.hidden) } : null;
+    const row = db.prepare("SELECT f.*, EXISTS(SELECT 1 FROM likes l WHERE l.file_id=f.file_id AND l.liked=1) AS liked FROM files f WHERE f.file_id=?").get(fileId);
+    return row ? { ...row, payload: JSON.parse(row.payload), hidden: Boolean(row.hidden), liked: Boolean(row.liked) } : null;
   }
   function deleteFile(fileId) {
     const indexed = searchLookup.get(fileId);
     if (indexed) searchDelete.run(indexed.search_rowid);
     const result = db.prepare("DELETE FROM files WHERE file_id=?").run(fileId);
+    db.prepare("DELETE FROM likes WHERE file_id=?").run(fileId);
     return Number(result.changes) > 0;
   }
   function setFileHidden(fileId, hidden = true) {
@@ -167,6 +173,17 @@ export function openDataStore(options = {}) {
   function pathExists(filePath, exceptFileId = "") {
     return Boolean(db.prepare("SELECT 1 AS found FROM files WHERE path=? AND file_id<>? LIMIT 1").get(filePath, exceptFileId));
   }
+  function setLike(fileId, liked, updatedAt = Date.now()) {
+    if (!getFile(fileId)) return false;
+    db.prepare(`INSERT INTO likes(file_id,liked,updated_at) VALUES(?,?,?)
+      ON CONFLICT(file_id) DO UPDATE SET liked=excluded.liked,updated_at=excluded.updated_at`).run(fileId, liked ? 1 : 0, updatedAt);
+    return true;
+  }
+  function getLike(fileId) {
+    const row = db.prepare("SELECT file_id,liked,updated_at FROM likes WHERE file_id=?").get(fileId);
+    return row ? { file_id: row.file_id, liked: Boolean(row.liked), updated_at: row.updated_at } : null;
+  }
+  function listLikes() { return db.prepare("SELECT file_id,liked,updated_at FROM likes WHERE liked=1 ORDER BY updated_at DESC").all().map(row => ({ file_id: row.file_id, liked: Boolean(row.liked), updated_at: row.updated_at })); }
   function setSyncState(key, value) {
     db.prepare(`INSERT INTO sync_state(key,value,updated_at) VALUES(?,?,?)
       ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`).run(key, JSON.stringify(value), Date.now());
@@ -177,5 +194,5 @@ export function openDataStore(options = {}) {
   }
 
   chmodSync(dbPath, 0o600);
-  return { db, dbPath, dataDir, cacheDir, upsertFiles, listFiles, countFiles, getFile, deleteFile, setFileHidden, pathExists, setSyncState, getSyncState, close: () => db.close() };
+  return { db, dbPath, dataDir, cacheDir, upsertFiles, listFiles, countFiles, getFile, deleteFile, setFileHidden, pathExists, setLike, getLike, listLikes, setSyncState, getSyncState, close: () => db.close() };
 }

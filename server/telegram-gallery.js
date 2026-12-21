@@ -209,6 +209,10 @@ export class TelegramGalleryService {
       if (!message?.id) throw new Error("Telegram did not confirm the file update");
       const manifestMessage = { ...message, date: message.date || new Date(), media: message.media || { document: { attributes: [{ fileName: `bean-gallery-${type}.json` }] } } };
       await this.processMessage(manifestMessage, selection.json);
+      if (type === "rename" && file.liked) {
+        this.store.setLike(nextFileId, true, Date.now());
+        this.store.setLike(fileId, false, Date.now());
+      }
     } finally { await rm(filename, { force: true }); }
     const updated = type === "rename" ? this.store.getFile(nextFileId) : this.store.getFile(fileId);
     return { type, oldFileId: fileId, newFileId: type === "rename" ? nextFileId : null, file: updated };
