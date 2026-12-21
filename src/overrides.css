@@ -4,6 +4,9 @@
 .activity{display:grid;justify-items:center;width:100%;text-align:center}.activity .status{min-width:0;max-width:100%;overflow-wrap:anywhere;margin:10px 0 12px;font-size:15px;text-align:center}.waiting{width:100px;height:100px;object-fit:contain;border-radius:12px;margin:0 auto 14px}.modal-waiting{margin:12px auto}
 .head{max-width:1500px;margin:0 auto;padding:0 clamp(16px,4vw,52px)}.activity.is-loading{position:fixed;inset:0;z-index:4;display:flex;flex-direction:column;justify-content:center;align-items:center;background:#111318f2;text-align:center;padding:24px}.activity.is-loading .status{margin:0 0 16px;font-size:16px}.activity.is-loading .waiting{margin:0}
 #toolbar{position:sticky;top:85px;z-index:3;background:#1b1e26f5;backdrop-filter:blur(12px);box-shadow:0 8px 20px #0003}
+#galleryDate{min-height:40px;background:#101218;color:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit}
+.gallery-date-filter{display:flex;flex-direction:column;gap:5px;color:var(--muted);font-size:12px;white-space:nowrap}
+@media(max-width:560px){.gallery-date-filter{flex:1}.gallery-date-filter input{width:100%}}
 header{position:relative;z-index:6;top:auto}#toolbar{top:0}
 .veil{z-index:10}.settings-menu{min-width:228px;max-height:calc(100vh - 112px);overflow-y:auto}.settings-menu button{min-height:42px}.settings-divider{height:1px;background:var(--line);margin:3px 0}
 .changesbox{width:min(850px,100%)}.changes-list{display:grid;gap:10px}.change-card{padding:12px;border:1px solid var(--line);border-radius:10px;background:#14171e}.change-path{display:block;overflow-wrap:anywhere}.change-date{display:block;margin-top:3px;color:var(--muted);font-size:12px}.change-details p{margin:8px 0;color:#e0e2e8;overflow-wrap:anywhere}.change-actions{display:flex;gap:8px;flex-wrap:wrap}.change-actions button{padding:7px 10px;font-size:12px}.empty-change{color:var(--muted);padding:20px;text-align:center}

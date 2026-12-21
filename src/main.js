@@ -38,6 +38,7 @@ const PREVIEWS_VISIBLE_STORAGE_KEY = "bean-gallery-previews-visible";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "recycle-bin-icon.png", "show-preview-icon.png", "hide-preview-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "download-uploader-icon.png", "download-uploader-icon.svg", "copy-run-command-icon.png", "upload-status-icon.png", "sort-new-files-icon.png", "resume-gallery-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
+$("#galleryDate").value = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const state = { client: null, binPeer: null, jsonPeer: null, taskPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], newlyImportedFiles: [], selectedNewItemIds: new Set(), sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
 const telegramCallQueue = [];
 let telegramCallActive = false;
@@ -1365,6 +1366,7 @@ function isVideoFile(file) {
 function filteredFiles() {
   const query = $("#query").value.toLowerCase().trim();
   const onHome = state.activeTab === "gallery" && !state.currentFolderId;
+  const selectedDate = $("#galleryDate").value;
   const tokens = query.split(/\s+/).filter(Boolean);
   const aliases = new Map([
     ["photo", "photo"], ["photos", "photo"], ["image", "photo"], ["images", "photo"], ["picture", "photo"], ["pictures", "photo"], ["pic", "photo"], ["pics", "photo"],
@@ -1378,6 +1380,7 @@ function filteredFiles() {
       : state.activeTab === "likes" ? state.files.filter((item) => state.likedFileIds.has(item.file_id)) : state.files;
   return source.filter((item) => {
     if (onHome && state.hiddenFromHome.has(item.file_id)) return false;
+    if (onHome && !query && selectedDate && uploadedDate(Number(item.uploaded_at || 0), item.file_date) !== selectedDate) return false;
     if (state.activeTab === "gallery" && state.currentFolderId && state.folderAssignments[item.file_id] !== state.currentFolderId) return false;
     const type = typeOf(item);
     if (onHome && !query && !homeTypes.has(type)) return false;
@@ -2267,6 +2270,7 @@ function render(reset = false, preserveCount = false, quiet = false) {
   if (reset) state.rendered = 0;
   if (!quiet || !cachedMatches) cachedMatches = filteredFiles();
   const matches = cachedMatches;
+  $("#galleryDate").parentElement.classList.toggle("hidden", state.activeTab !== "gallery" || Boolean(state.currentFolderId) || Boolean($("#query").value.trim()));
   const grid = $("#grid");
   $("#recycleBinPanel").classList.toggle("hidden", state.activeTab !== "recycleBin");
   const columns = Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(" ").length);
@@ -3204,6 +3208,7 @@ $("#changesList").addEventListener("click", async (event) => {
   await copyText(JSON.stringify(button.dataset.copySide === "old" ? oldData : newData, null, 2), `Copied ${button.dataset.copySide} version data.`);
 });
 $("#query").addEventListener("input", () => { persistSearchQuery($("#query").value); render(true); });
+$("#galleryDate").addEventListener("change", () => { cachedMatches = null; virtualWindowKey = ""; render(true); });
 $("#galleryTab").addEventListener("click", () => { state.activeTab = "gallery"; state.selectedFileIds.clear(); updateSelectionUi(); render(true); });
 $("#likesTab").addEventListener("click", () => { closeSettingsMenu(); state.activeTab = "likes"; state.selectedFileIds.clear(); updateSelectionUi(); render(true); syncLikes().then(() => render(true)).catch((error) => console.warn("Likes refresh failed", error)); });
 $("#openHidden").addEventListener("click", () => {
