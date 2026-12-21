@@ -1,7 +1,8 @@
+import workGif from "../work.gif?url";
 const $ = (selector) => document.querySelector(selector);
 const localKey = "bean-work-cache-v1";
 const dayKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
-const state = { client: null, peer: null, tasks: [], categories: [], range: "today", status: "all", current: null, dayMessages: {}, categoriesMessageId: null, originalDate: null, dirty: false };
+const state = { client: null, peer: null, tasks: [], categories: [], range: "today", status: "all", current: null, dayMessages: {}, categoriesMessageId: null, originalDate: null, dirty: false, resolveFile: null };
 function readLocal() { try { const value = JSON.parse(localStorage.getItem(localKey) || "[]"); return Array.isArray(value) ? value : []; } catch { return []; } }
 function persistLocal() { localStorage.setItem(localKey, JSON.stringify(state.tasks)); }
 async function ensurePeer() {
@@ -118,10 +119,10 @@ function renderAttachments(task) {
     card.addEventListener("click", async () => {
       const w = window.open("about:blank");
       try {
-        const peer = await ensurePeer();
-        const [message] = await state.client.getMessages(peer, { ids: [Number(item.message_id)] });
-        const media = await state.client.downloadMedia(message, {});
-        const blob = media instanceof Blob ? media : new Blob([media], { type: item.type || "application/octet-stream" });
+        let blob;
+        if (item.file_id && state.resolveFile) blob = await state.resolveFile(item.file_id);
+        else { const peer = await ensurePeer(); const [message] = await state.client.getMessages(peer, { ids: [Number(item.message_id)] }); const media = await state.client.downloadMedia(message, {}); blob = media instanceof Blob ? media : new Blob([media], { type: item.type || "application/octet-stream" }); }
+        if (!blob) throw new Error("The linked Bin media is unavailable.");
         const url = URL.createObjectURL(blob);
         if (w) {
           const node = (item.type || "").startsWith("video/") ? w.document.createElement("video") : w.document.createElement("img");
@@ -163,25 +164,35 @@ async function attachFiles(files) {
   }
   catch (error) { alert(`Could not attach files: ${error.message}`); }
 }
-export async function openWorkPicker(file, getClient, getBlob) {
+export async function openWorkPicker(file, getClient) {
   state.client = getClient();
   if (!state.client) throw new Error("Connect Telegram to add media to Work.");
+  $("#workPickerModal").classList.remove("hidden"); $("#workPickerLoading").classList.remove("hidden"); $("#workPickerList").replaceChildren();
   try { await loadRemote(); } catch (error) { console.warn("Could not refresh Work tasks", error); }
+  $("#workPickerLoading").classList.add("hidden");
   const list = $("#workPickerList"); list.replaceChildren();
   const tasks = [...state.tasks].sort((a, b) => b.date.localeCompare(a.date) || b.updated_at.localeCompare(a.updated_at));
   for (const task of tasks) {
     const button = document.createElement("button"); button.type = "button"; button.className = "work-task-card";
     const title = document.createElement("strong"); title.textContent = task.title;
     const meta = document.createElement("span"); meta.className = "sub"; meta.textContent = `${task.date} · ${task.category || "Uncategorized"} · ${task.status.replace("_", " ")}`;
-    button.append(title, meta); button.addEventListener("click", async () => { button.disabled = true; try { const blob = await getBlob(); const originalName = file.display_name || "media"; const wrapped = new File([blob], originalName, { type: blob.type || file.mime_type || "application/octet-stream" }); await uploadAttachment(task, wrapped); $("#workPickerModal").classList.add("hidden"); alert(`Added ${originalName} to ${task.title}.`); } catch (error) { alert(`Could not add media to task: ${error.message}`); } finally { button.disabled = false; } });
+    button.append(title, meta); button.addEventListener("click", async () => {
+      task.attachments ||= [];
+      const base = `${task.date}_${safeFilePart(task.title)}_${file.display_name || "media"}`;
+      if (!task.attachments.some((item) => item.file_id === file.file_id)) task.attachments.push({ file_id: file.file_id, name: base, original_filename: file.display_name || "media", type: file.mime_type || "application/octet-stream", size: file.original_size, source: "Bin" });
+      task.updated_at = new Date().toISOString(); if (!state.tasks.some((item) => item.id === task.id)) state.tasks.push(task); persistLocal(); button.disabled = true;
+      try { await uploadDay(task.date); $("#workPickerModal").classList.add("hidden"); alert(`Added a reference to ${file.display_name} in ${task.title}. The original stays in Bin.`); }
+      catch (error) { alert(`Could not update the task JSON: ${error.message}`); }
+      finally { button.disabled = false; }
+    });
     list.append(button);
   }
   if (!tasks.length) { const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "No tasks yet. Create a task in Work first."; list.append(empty); }
-  $("#workPickerModal").classList.remove("hidden");
 }
-export function initWork(getClient, onOpen) {
+export function initWork(getClient, onOpen, resolveFile) {
+  state.resolveFile = resolveFile; $("#workLoading").src = workGif; $("#workPickerLoading").src = workGif;
   state.client = getClient(); state.tasks = readLocal(); loadCategories(); render();
-  $("#openWork").addEventListener("click", async () => { document.querySelector("#settingsMenu").classList.add("hidden"); state.client = getClient(); $("#workModal").classList.remove("hidden"); try { await loadRemote(); } catch (error) { console.warn("Work channel sync failed", error); } render(); onOpen?.(); });
+  $("#openWork").addEventListener("click", async () => { document.querySelector("#settingsMenu").classList.add("hidden"); state.client = getClient(); $("#workModal").classList.remove("hidden"); $("#workLoading").classList.remove("hidden"); try { await loadRemote(); } catch (error) { console.warn("Work channel sync failed", error); } finally { $("#workLoading").classList.add("hidden"); } render(); onOpen?.(); });
   $("#closeWorkModal").addEventListener("click", () => $("#workModal").classList.add("hidden"));
   $("#workModal").addEventListener("click", (event) => { if (event.target.id === "workModal") $("#workModal").classList.add("hidden"); });
   $("#newWorkTask").addEventListener("click", () => openTask({ id: crypto.randomUUID(), date: dayKey(), title: "", category: "", description: "", status: "pending", attachments: [], created_at: new Date().toISOString(), updated_at: new Date().toISOString() }));

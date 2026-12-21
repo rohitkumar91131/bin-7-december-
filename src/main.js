@@ -3410,7 +3410,7 @@ $("#grid").addEventListener("click", async (event) => {
     const file = sourceFiles.find((item) => item.file_id === mediaAction.dataset.fileId);
     if (!file) return;
     if (mediaAction.dataset.mediaAction === "share") await shareMedia(file);
-    else if (mediaAction.dataset.mediaAction === "add_to_work") await openWorkPicker(file, () => state.client, () => fetchOriginal(file));
+    else if (mediaAction.dataset.mediaAction === "add_to_work") await openWorkPicker(file, () => state.client);
     else if (mediaAction.dataset.mediaAction === "rename") await renameMedia(file);
     else if (mediaAction.dataset.mediaAction === "hide") await hideMedia(file);
     else if (mediaAction.dataset.mediaAction === "restore") {
@@ -3822,4 +3822,4 @@ setupPwa();
   }
 })();
 
-initWork(() => state.client);
+initWork(() => state.client, undefined, async (fileId) => { const file = state.files.find((item) => item.file_id === fileId); return file ? fetchOriginal(file) : null; });
