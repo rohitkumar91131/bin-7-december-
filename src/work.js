@@ -2,7 +2,7 @@ import workGif from "../work.gif?url";
 const $ = (selector) => document.querySelector(selector);
 const localKey = "bean-work-cache-v1";
 const dayKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
-const state = { client: null, peer: null, tasks: [], categories: [], range: "today", status: "all", current: null, dayMessages: {}, categoriesMessageId: null, originalDate: null, dirty: false, getFile: null, getPreview: null, openFile: null, previewUrls: new Set(), resumeDetailAfterPreview: false, toggleLike: null, onMediaAction: null, downloadFile: null };
+const state = { client: null, peer: null, tasks: [], categories: [], range: "today", status: "all", current: null, dayMessages: {}, categoriesMessageId: null, originalDate: null, dirty: false, getFile: null, getPreview: null, openFile: null, previewUrls: new Set(), resumeDetailAfterPreview: false, resumeWorkAfterPicker: false, resumeDetailAfterPicker: false, toggleLike: null, onMediaAction: null, downloadFile: null };
 function readLocal() { try { const value = JSON.parse(localStorage.getItem(localKey) || "[]"); return Array.isArray(value) ? value : []; } catch { return []; } }
 function persistLocal() { localStorage.setItem(localKey, JSON.stringify(state.tasks)); }
 async function ensurePeer() {
@@ -193,10 +193,19 @@ async function attachFiles(files) {
   }
   catch (error) { alert(`Could not attach files: ${error.message}`); }
 }
+function closeWorkPicker() {
+  $("#workPickerModal").classList.add("hidden");
+  if (state.resumeWorkAfterPicker) $("#workModal").classList.remove("hidden");
+  if (state.resumeDetailAfterPicker) $("#workDetailModal").classList.remove("hidden");
+  state.resumeWorkAfterPicker = false; state.resumeDetailAfterPicker = false;
+}
 export async function openWorkPicker(fileOrFiles, getClient) {
   const files = Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles];
   state.client = getClient();
   if (!state.client) throw new Error("Connect Telegram to add media to Work.");
+  state.resumeWorkAfterPicker = !$("#workModal").classList.contains("hidden");
+  state.resumeDetailAfterPicker = !$("#workDetailModal").classList.contains("hidden");
+  $("#workModal").classList.add("hidden"); $("#workDetailModal").classList.add("hidden");
   $("#workPickerModal").classList.remove("hidden"); $("#workPickerLoading").classList.remove("hidden"); $("#workPickerList").replaceChildren();
   try { await loadRemote(); } catch (error) { console.warn("Could not refresh Work tasks", error); }
   $("#workPickerLoading").classList.add("hidden");
@@ -217,7 +226,7 @@ export async function openWorkPicker(fileOrFiles, getClient) {
       task.updated_at = new Date().toISOString();
       if (!state.tasks.some((item) => item.id === task.id)) state.tasks.push(task);
       persistLocal();
-      try { await uploadDay(task.date); $("#workPickerModal").classList.add("hidden"); alert(`Added ${files.length} media reference(s) to ${task.title}. Originals stay in Bin.`); }
+      try { await uploadDay(task.date); closeWorkPicker(); alert(`Added ${files.length} media reference(s) to ${task.title}. Originals stay in Bin.`); }
       catch (error) { alert(`Could not update the task JSON: ${error.message}`); }
       finally { button.disabled = false; }
     });
@@ -267,7 +276,8 @@ export function initWork(getClient, onOpen, getFile, getPreview, openFile, uploa
     if (category && !state.categories.some((item) => item.toLowerCase() === category.toLowerCase())) { state.categories.push(category); state.categories.sort((a, b) => a.localeCompare(b)); try { localStorage.setItem("bean-work-categories-v1", JSON.stringify(state.categories)); } catch {} uploadCategories().catch((error) => console.warn("Could not sync categories.json to Telegram", error)); }
     fillCategoryOptions(category && state.categories.includes(category) ? category : (state.current?.category || ""));
   });
-  $("#closeWorkPicker").addEventListener("click", () => $("#workPickerModal").classList.add("hidden"));
+  $("#closeWorkPicker").addEventListener("click", closeWorkPicker);
+  $("#workPickerModal").addEventListener("click", (event) => { if (event.target.id === "workPickerModal") closeWorkPicker(); });
   $("#closeModal").addEventListener("click", () => { if (state.resumeDetailAfterPreview) { state.resumeDetailAfterPreview = false; $("#workModal").classList.remove("hidden"); $("#workDetailModal").classList.remove("hidden"); } });
   $("#closeWorkDetail").addEventListener("click", () => $("#workDetailModal").classList.add("hidden"));
   $("#workDescription").addEventListener("keydown", (event) => {
