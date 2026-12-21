@@ -19,4 +19,4 @@ Run `npm test`.
 
 ## Remaining actions
 
-Replace, move between Home/folders, likes, bulk selection, Recycle Bin, folder management and cross-device hidden-channel behavior remain to migrate.
+Replace, bulk selection, Recycle Bin and hidden-channel archived records remain to migrate. Folder moves and Likes have separate feature docs.

@@ -79,6 +79,10 @@ export function openDataStore(options = {}) {
       folder_id TEXT PRIMARY KEY, name TEXT NOT NULL, parent_id TEXT,
       payload TEXT NOT NULL DEFAULT '{}'
     );
+    CREATE TABLE IF NOT EXISTS file_folders (
+      file_id TEXT PRIMARY KEY, folder_id TEXT NOT NULL, hidden_from_home INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS file_folders_folder_idx ON file_folders(folder_id);
     CREATE TABLE IF NOT EXISTS sync_state (
       key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL
     );
@@ -133,6 +137,8 @@ export function openDataStore(options = {}) {
     const clauses = [query.hidden === "all" ? "1=1" : query.hidden === "1" || query.hidden === 1 || query.hidden === true ? "f.hidden = 1" : "f.hidden = 0"];
     const params = [];
     if (query.folder) { clauses.push("f.path = ? OR f.path LIKE ?"); params.push(query.folder, `${query.folder}/%`); }
+    if (query.folderId && query.folderId !== "home") { clauses.push("EXISTS(SELECT 1 FROM file_folders ff WHERE ff.file_id=f.file_id AND ff.folder_id=?)"); params.push(query.folderId); }
+    if (query.folderId === "home") clauses.push("NOT EXISTS(SELECT 1 FROM file_folders ff WHERE ff.file_id=f.file_id AND ff.hidden_from_home=1)");
     const type = String(query.type || "").toLowerCase();
     if (TYPE_FILTERS[type]) clauses.push(TYPE_FILTERS[type]);
     if (query.liked === "1" || query.liked === 1 || query.liked === true) clauses.push("EXISTS(SELECT 1 FROM likes l WHERE l.file_id=f.file_id AND l.liked=1)");
@@ -217,6 +223,42 @@ export function openDataStore(options = {}) {
     return row ? JSON.parse(row.payload) : null;
   }
   function deleteWorkTask(id) { return Number(db.prepare("DELETE FROM work_tasks WHERE id=?").run(id).changes) > 0; }
+  function getFolderState() {
+    const folders = db.prepare("SELECT folder_id AS id,name,parent_id AS parentId,payload FROM folders ORDER BY name COLLATE NOCASE").all().map(row => ({ id: row.id, name: row.name, parentId: row.parentId, ...JSON.parse(row.payload) }));
+    const assignments = Object.fromEntries(db.prepare("SELECT file_id,folder_id,hidden_from_home FROM file_folders").all().map(row => [row.file_id, { folderId: row.folder_id, hiddenFromHome: Boolean(row.hidden_from_home) }]));
+    const extra = getSyncState("folder_extra") || {};
+    return { revision: extra.revision || 0, folders, assignments, root_channel_ids: extra.root_channel_ids || {}, updated_at: extra.updated_at || null };
+  }
+  function setFolderState(state) {
+    if (!state || !Array.isArray(state.folders) || !state.assignments || typeof state.assignments !== "object") throw new TypeError("Invalid folder state");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec("DELETE FROM folders; DELETE FROM file_folders;");
+      const saveFolder = db.prepare("INSERT INTO folders(folder_id,name,parent_id,payload) VALUES(?,?,?,?)");
+      for (const folder of state.folders) {
+        if (!folder || typeof folder.id !== "string" || !folder.id || !String(folder.name || "").trim()) throw new TypeError("Every folder requires an ID and name");
+        const { id, name, parentId = null, ...payload } = folder;
+        saveFolder.run(id, String(name).trim(), parentId || null, JSON.stringify(payload));
+      }
+      const known = new Set(state.folders.map(folder => folder.id));
+      const saveAssignment = db.prepare("INSERT INTO file_folders(file_id,folder_id,hidden_from_home) VALUES(?,?,?)");
+      for (const [fileId, value] of Object.entries(state.assignments)) {
+        const folderId = typeof value === "string" ? value : value?.folderId;
+        if (!known.has(folderId)) continue;
+        saveAssignment.run(fileId, folderId, value?.hiddenFromHome || (Array.isArray(state.hidden_from_home) && state.hidden_from_home.includes(fileId)) ? 1 : 0);
+      }
+      setSyncState("folder_extra", { revision: Number(state.revision || 0), root_channel_ids: state.root_channel_ids || {}, updated_at: state.updated_at || null });
+      db.exec("COMMIT");
+    } catch (error) { db.exec("ROLLBACK"); throw error; }
+  }
+  function assignFile(fileId, folderId, hiddenFromHome = false) {
+    if (!getFile(fileId)) return false;
+    if (folderId && !db.prepare("SELECT 1 AS found FROM folders WHERE folder_id=?").get(folderId)) throw new TypeError("Folder does not exist");
+    if (!folderId) db.prepare("DELETE FROM file_folders WHERE file_id=?").run(fileId);
+    else db.prepare(`INSERT INTO file_folders(file_id,folder_id,hidden_from_home) VALUES(?,?,?)
+      ON CONFLICT(file_id) DO UPDATE SET folder_id=excluded.folder_id,hidden_from_home=excluded.hidden_from_home`).run(fileId, folderId, hiddenFromHome ? 1 : 0);
+    return true;
+  }
   function setSyncState(key, value) {
     db.prepare(`INSERT INTO sync_state(key,value,updated_at) VALUES(?,?,?)
       ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`).run(key, JSON.stringify(value), Date.now());
@@ -227,5 +269,5 @@ export function openDataStore(options = {}) {
   }
 
   chmodSync(dbPath, 0o600);
-  return { db, dbPath, dataDir, cacheDir, upsertFiles, listFiles, countFiles, getFile, deleteFile, setFileHidden, pathExists, setLike, getLike, listLikes, upsertWorkTasks, listWorkTasks, getWorkTask, deleteWorkTask, setSyncState, getSyncState, close: () => db.close() };
+  return { db, dbPath, dataDir, cacheDir, upsertFiles, listFiles, countFiles, getFile, deleteFile, setFileHidden, pathExists, setLike, getLike, listLikes, upsertWorkTasks, listWorkTasks, getWorkTask, deleteWorkTask, getFolderState, setFolderState, assignFile, setSyncState, getSyncState, close: () => db.close() };
 }

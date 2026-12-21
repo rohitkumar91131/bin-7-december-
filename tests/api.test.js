@@ -36,7 +36,8 @@ test("health, paginated files, file detail and EJS app routes work", async () =>
   };
   const likes = { list: () => [], sync: async () => ({ count: 1, scanned: 5 }), setLike: async (fileId, liked) => ({ file_id: fileId, liked }) };
   const work = { list: () => ({ items: [], categories: [] }), sync: async () => ({ tasks: 1, scannedDays: 1 }), save: async task => ({ ...task, id: task.id || "task-1" }), remove: async id => ({ deleted: true, id }) };
-  const app = createApp({ store, auth, gallery, upload, likes, work, distDir: path.resolve("dist") });
+  const folders = { get: () => ({ folders: [], assignments: {} }), sync: async () => ({ synced: true }), create: async input => ({ id: "folder-1", name: input.name }), rename: async id => ({ id, name: "Renamed" }), remove: async id => ({ deleted: true, id }), move: async (fileId, input) => ({ fileId, folderId: input.folderId }) };
+  const app = createApp({ store, auth, gallery, upload, likes, work, folders, distDir: path.resolve("dist") });
   const server = app.listen(0, "127.0.0.1");
   const base = await new Promise(resolve => server.once("listening", () => resolve(`http://127.0.0.1:${server.address().port}`)));
   try {
@@ -79,6 +80,12 @@ test("health, paginated files, file detail and EJS app routes work", async () =>
     assert.equal((await (await fetch(`${base}/api/v1/work/sync`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).json()).tasks, 1);
     assert.equal((await (await fetch(`${base}/api/v1/work/tasks`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Test" }) })).json()).id, "task-1");
     assert.equal((await (await fetch(`${base}/api/v1/work/tasks/task-1`, { method: "DELETE" })).json()).deleted, true);
+    assert.equal((await (await fetch(`${base}/api/v1/folders`)).json()).folders.length, 0);
+    assert.equal((await (await fetch(`${base}/api/v1/folders/sync`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).json()).synced, true);
+    assert.equal((await (await fetch(`${base}/api/v1/folders`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Media" }) })).json()).id, "folder-1");
+    assert.equal((await (await fetch(`${base}/api/v1/folders/folder-1`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Renamed" }) })).json()).name, "Renamed");
+    assert.equal((await (await fetch(`${base}/api/v1/files/api-1/move`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ folderId: "folder-1" }) })).json()).folderId, "folder-1");
+    assert.equal((await (await fetch(`${base}/api/v1/folders/folder-1`, { method: "DELETE" })).json()).deleted, true);
     const createdUpload = await fetch(`${base}/api/v1/uploads`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "sample.txt", size: 4 }) });
     assert.equal((await createdUpload.json()).phase, "created");
     assert.equal((await (await fetch(`${base}/api/v1/uploads/upload-1/content`, { method: "PUT", body: "data" })).json()).received, 4);

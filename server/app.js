@@ -15,7 +15,7 @@ function sendAuthResult(res, action) {
   });
 }
 
-export function createApp({ store, auth, gallery, upload, likes, work, distDir, appName = "Mr. bean" }) {
+export function createApp({ store, auth, gallery, upload, likes, work, folders, distDir, appName = "Mr. bean" }) {
   const app = express();
   app.disable("x-powered-by");
   app.locals.store = store;
@@ -43,6 +43,12 @@ export function createApp({ store, auth, gallery, upload, likes, work, distDir, 
   app.post("/api/v1/work/sync", (req, res) => sendAuthResult(res, () => work ? work.sync() : Promise.reject(new Error("Telegram Work service is unavailable"))));
   app.post("/api/v1/work/tasks", (req, res) => sendAuthResult(res, () => work ? work.save(req.body || {}) : Promise.reject(new Error("Telegram Work service is unavailable"))));
   app.delete("/api/v1/work/tasks/:taskId", (req, res) => sendAuthResult(res, () => work ? work.remove(req.params.taskId) : Promise.reject(new Error("Telegram Work service is unavailable"))));
+  app.get("/api/v1/folders", (_req, res) => res.json(folders?.get() || { folders: [], assignments: {} }));
+  app.post("/api/v1/folders/sync", (req, res) => sendAuthResult(res, () => folders ? folders.sync() : Promise.reject(new Error("Telegram folders service is unavailable"))));
+  app.post("/api/v1/folders", (req, res) => sendAuthResult(res, () => folders ? folders.create(req.body || {}) : Promise.reject(new Error("Telegram folders service is unavailable"))));
+  app.patch("/api/v1/folders/:folderId", (req, res) => sendAuthResult(res, () => folders ? folders.rename(req.params.folderId, req.body?.name) : Promise.reject(new Error("Telegram folders service is unavailable"))));
+  app.delete("/api/v1/folders/:folderId", (req, res) => sendAuthResult(res, () => folders ? folders.remove(req.params.folderId) : Promise.reject(new Error("Telegram folders service is unavailable"))));
+  app.post("/api/v1/files/:fileId/move", (req, res) => sendAuthResult(res, () => folders ? folders.move(req.params.fileId, req.body || {}) : Promise.reject(new Error("Telegram folders service is unavailable"))));
   app.post("/api/v1/uploads", (req, res) => sendAuthResult(res, () => upload ? upload.createJob(req.body || {}) : Promise.reject(new Error("Telegram upload service is unavailable"))));
   app.get("/api/v1/uploads/:uploadId", (req, res) => {
     const job = upload?.status(req.params.uploadId);

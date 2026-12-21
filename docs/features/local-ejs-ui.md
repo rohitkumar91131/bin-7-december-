@@ -21,4 +21,4 @@ Run `npm test && npm run build`.
 
 ## Remaining UI migration
 
-Media preview/download, upload queue, folders, Likes, Work, Hidden, Recycle Bin, settings and file operations still need EJS screens and corresponding Node APIs. They remain in `/legacy` until their backend feature steps are complete.
+PDF/CSV/document modal previews, Work daily-series/attachments, folder icons/nested-folder editor, Recycle Bin, watched-folder uploader, video downloader and remaining settings still need migration. The Node local UI now covers core gallery, folder, Likes and Work flows; `/legacy` stays available while the remaining workflows move.

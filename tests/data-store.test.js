@@ -87,3 +87,18 @@ test("Work task store validates, upserts, filters and deletes tasks", () => {
     assert.equal(f.store.deleteWorkTask("task-1"), false);
   } finally { f.close(); }
 });
+
+test("folder state round-trips assignments and filters files by folder", () => {
+  const f = fixture();
+  try {
+    f.store.upsertFiles([{ file_id: "folder-file", name: "a.jpg", path: "a.jpg" }, { file_id: "home-file", name: "b.jpg", path: "b.jpg" }]);
+    f.store.setFolderState({ revision: 2, folders: [{ id: "f1", name: "Photos", parentId: null }], assignments: { "folder-file": { folderId: "f1", hiddenFromHome: true } }, root_channel_ids: { f1: "-100123" } });
+    assert.equal(f.store.getFolderState().folders[0].name, "Photos");
+    assert.equal(f.store.listFiles({ folderId: "f1" }).items[0].file_id, "folder-file");
+    assert.deepEqual(f.store.listFiles({ folderId: "home" }).items.map(file => file.file_id), ["home-file"]);
+    assert.throws(() => f.store.setFolderState({ folders: [{ id: "", name: "" }], assignments: {} }), /folder/);
+    assert.equal(f.store.assignFile("home-file", "f1", false), true);
+    assert.equal(f.store.listFiles({ folderId: "f1" }).items.length, 2);
+    assert.throws(() => f.store.assignFile("home-file", "missing"), /does not exist/);
+  } finally { f.close(); }
+});

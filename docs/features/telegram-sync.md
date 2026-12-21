@@ -22,4 +22,4 @@ Sync runs as a bounded single task in the Node process. `GET /api/v1/sync` expos
 
 Run `npm test`.
 
-The EJS local screen uses these endpoints for chat selection, sync and indexed gallery queries. Folder channel discovery, folder state manifests, likes/work channels, full gallery operations and original/thumbnail streaming are separate feature steps.
+The EJS local screen uses these endpoints for chat selection, sync and indexed gallery queries. Folder state, Likes, Work, media and upload migration are documented as separate feature steps.

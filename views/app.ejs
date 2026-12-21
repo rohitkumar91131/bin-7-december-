@@ -45,6 +45,11 @@
         <div id="uploadStatus" class="status" role="status" aria-live="polite"></div>
       </section>
       <section class="panel">
+        <div class="footer"><div><h2>Folders</h2><div class="sub">Folder assignments sync through the private Telegram Folders channel.</div></div><div class="tabs"><button id="newFolder" class="secondary" type="button">New folder</button><button id="renameFolder" class="secondary" type="button">Rename</button><button id="deleteFolder" class="secondary" type="button">Delete</button><button id="syncFolders" class="secondary" type="button">Sync folders</button></div></div>
+        <div class="row"><label class="field">Show folder<select id="folderView"><option value="all">All files</option><option value="home">Home</option></select></label><label class="field">Move target<select id="moveFolder"><option value="home">Home</option></select></label><label><input id="hideFromHome" type="checkbox"> Hide moved files from Home</label></div>
+        <div id="folderStatus" class="status" role="status" aria-live="polite"></div>
+      </section>
+      <section class="panel">
         <div class="row">
           <label class="field">Search filename or path<input id="search" type="search" placeholder="Try a filename, folder, or keyword"></label>
           <label class="field" style="max-width:180px">Type<select id="type"><option value="">All types</option><option value="photo">Photos</option><option value="video">Videos</option><option value="audio">Audio</option><option value="pdf">PDFs</option><option value="html">HTML</option><option value="csv">CSV</option><option value="archive">Archives</option></select></label>
@@ -102,6 +107,17 @@
       }
       if (!selected && dialogs.length) $("#syncStatus").textContent = "Choose the Bin and JSON backup chats, then save.";
     }
+    async function refreshFolders() {
+      const state = await api("/folders");
+      const view = $("#folderView"), target = $("#moveFolder");
+      const viewValue = view.value || "all", targetValue = target.value || "home";
+      view.replaceChildren(); target.replaceChildren();
+      for (const [select, value, label] of [[view, "all", "All files"], [target, "home", "Home"]]) { const option = document.createElement("option"); option.value = value; option.textContent = label; select.append(option); }
+      const home = document.createElement("option"); home.value = "home"; home.textContent = "Home"; view.append(home);
+      for (const folder of state.folders) for (const select of [view, target]) { const option = document.createElement("option"); option.value = folder.id; option.textContent = `${folder.parentId ? "↳ " : ""}${folder.name}`; select.append(option); }
+      view.value = [...view.options].some(option => option.value === viewValue) ? viewValue : "all";
+      target.value = [...target.options].some(option => option.value === targetValue) ? targetValue : "home";
+    }
     function makeItem(file) {
       const row = document.createElement("article"); row.className = "item";
       const title = document.createElement("strong"); title.textContent = file.name;
@@ -115,7 +131,8 @@
       const rename = document.createElement("button"); rename.className = "secondary"; rename.type = "button"; rename.textContent = "Rename"; rename.addEventListener("click", () => runAction(file, "rename"));
       const remove = document.createElement("button"); remove.className = "secondary"; remove.type = "button"; remove.textContent = "Remove"; remove.addEventListener("click", () => runAction(file, "delete"));
       const like = document.createElement("button"); like.className = "secondary"; like.type = "button"; like.textContent = file.liked ? "Unlike" : "Like"; like.addEventListener("click", () => runLike(file, !file.liked));
-      actions.append(like, hide, rename, remove); row.append(link, actions); return row;
+      const move = document.createElement("button"); move.className = "secondary"; move.type = "button"; move.textContent = "Move"; move.addEventListener("click", async () => { try { await api(`/files/${encodeURIComponent(file.file_id)}/move`, { method: "POST", body: JSON.stringify({ folderId: $("#moveFolder").value === "home" ? null : $("#moveFolder").value, hiddenFromHome: $("#hideFromHome").checked }) }); await loadFiles(); $("#folderStatus").textContent = "Folder assignment synced."; } catch (error) { $("#folderStatus").textContent = error.message; } });
+      actions.append(like, move, hide, rename, remove); row.append(link, actions); return row;
     }
     async function runAction(file, type) {
       let name;
@@ -133,6 +150,8 @@
       if (!append) { nextCursor = null; $("#fileList").replaceChildren(); }
       const view = $("#visibility").value;
       const params = new URLSearchParams({ limit: "60", q: $("#search").value.trim(), type: $("#type").value, sort: $("#sort").value, hidden: view === "hidden" ? "1" : "0", liked: view === "likes" ? "1" : "0" });
+      if ($("#folderView").value === "home") params.set("folderId", "home");
+      else if (!["all", ""].includes($("#folderView").value)) params.set("folderId", $("#folderView").value);
       if (append && nextCursor) params.set("cursor", nextCursor);
       $("#searchStatus").textContent = "Searching local index…";
       const result = await api(`/files?${params}`);
@@ -206,12 +225,12 @@
     });
     $("#codeForm").addEventListener("submit", async event => {
       event.preventDefault(); authMessage("Verifying Telegram code…");
-      try { const result = await api("/auth/verify", { method: "POST", body: JSON.stringify({ code: $("#loginCode").value }) }); if (result.phase === "awaiting_password") { showLogin(result.phase); authMessage("Enter your Telegram two-step verification password."); } else { setConnected(result.account); await refreshChats(); await loadFiles(); } }
+      try { const result = await api("/auth/verify", { method: "POST", body: JSON.stringify({ code: $("#loginCode").value }) }); if (result.phase === "awaiting_password") { showLogin(result.phase); authMessage("Enter your Telegram two-step verification password."); } else { setConnected(result.account); await refreshChats(); await refreshFolders(); await loadFiles(); } }
       catch (error) { showAuthError("#authStatus", error); }
     });
     $("#passwordForm").addEventListener("submit", async event => {
       event.preventDefault(); authMessage("Verifying password…");
-      try { const result = await api("/auth/password", { method: "POST", body: JSON.stringify({ password: $("#twoStepPassword").value }) }); setConnected(result.account); await refreshChats(); await loadFiles(); }
+      try { const result = await api("/auth/password", { method: "POST", body: JSON.stringify({ password: $("#twoStepPassword").value }) }); setConnected(result.account); await refreshChats(); await refreshFolders(); await loadFiles(); }
       catch (error) { showAuthError("#authStatus", error); }
     });
     $("#saveChats").addEventListener("click", async () => {
@@ -221,6 +240,11 @@
     $("#latestSync").addEventListener("click", () => startSync("latest"));
     $("#historySync").addEventListener("click", () => startSync("history"));
     $("#likesSync").addEventListener("click", async () => { $("#syncStatus").textContent = "Syncing Likes from Telegram…"; try { const result = await api("/likes/sync", { method: "POST", body: "{}" }); $("#syncStatus").textContent = `Likes synced · ${result.count} liked files`; await loadFiles(); } catch (error) { $("#syncStatus").textContent = error.message; } });
+    $("#folderView").addEventListener("change", () => loadFiles().catch(error => { $("#folderStatus").textContent = error.message; }));
+    $("#newFolder").addEventListener("click", async () => { const name = prompt("New folder name:")?.trim(); if (!name) return; try { await api("/folders", { method: "POST", body: JSON.stringify({ name }) }); await refreshFolders(); $("#folderStatus").textContent = "Folder created and synced."; } catch (error) { $("#folderStatus").textContent = error.message; } });
+    $("#renameFolder").addEventListener("click", async () => { const id = $("#moveFolder").value; if (id === "home") { $("#folderStatus").textContent = "Choose a folder to rename."; return; } const current = $("#moveFolder").selectedOptions[0]?.textContent.replace(/^↳ /, "") || ""; const name = prompt("Rename folder:", current)?.trim(); if (!name) return; try { await api(`/folders/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ name }) }); await refreshFolders(); $("#folderStatus").textContent = "Folder renamed and synced."; } catch (error) { $("#folderStatus").textContent = error.message; } });
+    $("#deleteFolder").addEventListener("click", async () => { const id = $("#moveFolder").value; if (id === "home") { $("#folderStatus").textContent = "Choose a folder to delete."; return; } if (!confirm("Delete this folder? Assigned files will return to Home.")) return; try { await api(`/folders/${encodeURIComponent(id)}`, { method: "DELETE" }); await refreshFolders(); await loadFiles(); $("#folderStatus").textContent = "Folder deleted and synced."; } catch (error) { $("#folderStatus").textContent = error.message; } });
+    $("#syncFolders").addEventListener("click", async () => { try { const result = await api("/folders/sync", { method: "POST", body: "{}" }); await refreshFolders(); $("#folderStatus").textContent = result.synced ? "Folders synced from Telegram." : "No folder-state manifest found."; } catch (error) { $("#folderStatus").textContent = error.message; } });
     $("#uploadButton").addEventListener("click", async () => {
       const files = [...$("#uploadFiles").files];
       if (!files.length) { $("#uploadStatus").textContent = "Choose one or more files first."; return; }
@@ -239,7 +263,7 @@
     $("#workForm").addEventListener("submit", async event => { event.preventDefault(); const task = { id: $("#workId").value || undefined, date: $("#workDate").value, title: $("#workTitle").value, category: $("#workCategory").value, status: $("#workStatus").value, description: $("#workDescription").value }; try { await api("/work/tasks", { method: "POST", body: JSON.stringify(task) }); $("#workStatusText").textContent = "Task saved and synced to Telegram."; $("#workForm").reset(); $("#workId").value = ""; await loadWork(); } catch (error) { $("#workStatusText").textContent = error.message; } });
     $("#syncWork").addEventListener("click", async () => { $("#workStatusText").textContent = "Syncing Work from Telegram…"; try { const result = await api("/work/sync", { method: "POST", body: "{}" }); $("#workStatusText").textContent = `Synced ${result.tasks} tasks from ${result.scannedDays} day files.`; await loadWork(); } catch (error) { $("#workStatusText").textContent = error.message; } });
     for (const selector of ["#workSearch", "#workFilterStatus", "#workFilterDate"]) $(selector).addEventListener(selector === "#workSearch" ? "input" : "change", () => loadWork().catch(error => { $("#workStatusText").textContent = error.message; }));
-    api("/auth/status").then(async status => { if (status.connected) { setConnected(status.account); await refreshChats(); await loadFiles(); await refreshSyncStatus(); } }).catch(error => authMessage(error.message));
+    api("/auth/status").then(async status => { if (status.connected) { setConnected(status.account); await refreshChats(); await refreshFolders(); await loadFiles(); await refreshSyncStatus(); } }).catch(error => authMessage(error.message));
   </script>
 </body>
 </html>
