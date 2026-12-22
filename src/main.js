@@ -1504,6 +1504,14 @@ function filteredFiles() {
   const query = $("#query").value.toLowerCase().trim();
   const onHome = state.activeTab === "gallery" && !state.currentFolderId;
   const selectedDate = $("#galleryDate").value;
+  // Compare timestamps directly instead of formatting every catalog item with
+  // Intl.DateTimeFormat. On a large desktop gallery, the date filter runs once
+  // across the whole index whenever the view is rebuilt.
+  const dateBounds = selectedDate ? (() => {
+    const [year, month, day] = selectedDate.split("-").map(Number);
+    const start = Date.UTC(year, month - 1, day) - 330 * 60 * 1000;
+    return [start, start + 24 * 60 * 60 * 1000];
+  })() : null;
   const tokens = query.split(/\s+/).filter(Boolean);
   const aliases = new Map([
     ["photo", "photo"], ["photos", "photo"], ["image", "photo"], ["images", "photo"], ["picture", "photo"], ["pictures", "photo"], ["pic", "photo"], ["pics", "photo"],
@@ -1517,7 +1525,10 @@ function filteredFiles() {
       : state.activeTab === "likes" ? state.files.filter((item) => state.likedFileIds.has(item.file_id)) : state.files;
   return source.filter((item) => {
     if (onHome && state.hiddenFromHome.has(item.file_id)) return false;
-    if (onHome && !query && selectedDate && uploadedDate(Number(item.uploaded_at || 0), item.file_date) !== selectedDate) return false;
+    if (onHome && !query && dateBounds) {
+      const uploadedAt = Number(item.uploaded_at || 0);
+      if (uploadedAt ? uploadedAt < dateBounds[0] || uploadedAt >= dateBounds[1] : item.file_date !== selectedDate) return false;
+    }
     if (state.activeTab === "gallery" && state.currentFolderId && state.folderAssignments[item.file_id] !== state.currentFolderId) return false;
     const type = typeOf(item);
     if (onHome && !query && !homeTypes.has(type)) return false;
