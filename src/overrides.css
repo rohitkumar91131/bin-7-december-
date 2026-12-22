@@ -144,6 +144,10 @@ body.previews-hidden .media .thumb{visibility:hidden}body.previews-hidden .media
 #searchHeading .settings-menu { right: auto; left: -40px; width: min(290px, calc(100vw - 64px)); }
 
 .share-file { display: grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0; border-radius: 50%; color: white; }
+.file-info-box { width: min(560px, 100%); }
+#fileInfoRows { display: grid; grid-template-columns: minmax(90px, 25%) minmax(0, 1fr); gap: 8px 14px; margin: 16px 0 0; overflow-wrap: anywhere; }
+#fileInfoRows dt { color: var(--muted); }
+#fileInfoRows dd { margin: 0; }
 .media .share-file { position: absolute; bottom: 8px; right: 8px; z-index: 2; background: #101218dc; }
 .media .share-file:hover, .share-file:focus-visible { background: var(--accent); }
 #shareModal { margin-left: auto; }

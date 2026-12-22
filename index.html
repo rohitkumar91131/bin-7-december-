@@ -67,7 +67,9 @@
   </form></div>
 
   <div id="modal" class="veil hidden"><section class="modalbox">
-    <div class="modalbar"><strong id="modalTitle"></strong><button id="shareModal" class="share-file secondary" type="button" title="Share original" aria-label="Share original">
+    <div class="modalbar"><strong id="modalTitle"></strong><button id="fileInfoModal" class="share-file secondary" type="button" title="File information" aria-label="File information">
+      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"/><path d="M12 11v5m0-9h.01" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>
+    </button><button id="shareModal" class="share-file secondary" type="button" title="Share original" aria-label="Share original">
       <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
         <path d="M6 12 18 5M6 12l12 7" stroke="currentColor" stroke-width="2.2"/>
         <circle cx="6" cy="12" r="3.5"/><circle cx="18" cy="5" r="3.5"/><circle cx="18" cy="19" r="3.5"/>
@@ -91,6 +93,7 @@
     <button id="saveLargeFile" class="hidden" type="button">Download original</button>
     <a id="downloadOriginal" class="download hidden">Full HD download</a>
   </section></div>
+  <div id="fileInfoDialog" class="veil hidden"><section class="modalbox file-info-box" role="dialog" aria-modal="true" aria-labelledby="fileInfoTitle"><div class="modalbar"><strong id="fileInfoTitle">File information</strong><button id="closeFileInfo" class="secondary" type="button">Close</button></div><dl id="fileInfoRows"></dl></section></div>
   <div id="newItemsModal" class="veil hidden"><section class="modalbox new-items-modal" role="dialog" aria-modal="true" aria-labelledby="newItemsModalTitle"><div class="modalbar"><strong id="newItemsModalTitle">New items found</strong><button id="sortLater" class="secondary" type="button">Sort later</button></div><p class="sub">Select files, choose a folder number, then move the selected files.</p><div class="new-items-select-controls"><span id="newItemsSelectedCount" class="sub"></span><button id="selectAllNewItems" class="secondary" type="button">Select all</button><button id="unselectAllNewItems" class="secondary" type="button">Unselect all</button></div><div id="newItemsFileList" class="new-items-file-list"></div><ol id="newItemsFolderList" class="new-items-folder-list"></ol><label class="new-items-number-label">Folder number<input id="newItemsFolderNumber" type="number" inputmode="numeric" min="1" step="1" placeholder="Enter a number"></label><div class="new-items-modal-actions"><button id="cancelNewItems" class="secondary" type="button">Cancel sorting</button><button id="confirmNewItemsMove" type="button">Move selected to this folder</button></div></section></div>
   <div id="changesModal" class="veil hidden"><section class="modalbox changesbox">
     <div class="modalbar"><strong>File changes</strong><button id="closeChanges" class="secondary">Close</button></div>

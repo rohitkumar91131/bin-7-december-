@@ -2818,8 +2818,19 @@ function resetViewers() {
 
 async function openOriginal(file, view = null) {
   const request = resetViewers();
+  $("#fileInfoDialog").classList.add("hidden");
   $("#modal").dataset.fileId = file.file_id;
   $("#shareModal").onclick = () => shareMedia(file);
+  $("#fileInfoModal").onclick = () => {
+    const rows = $("#fileInfoRows");
+    rows.replaceChildren();
+    const info = [["Name", file.display_name], ["Type", (file.extension || "Unknown").toUpperCase()], ["Size", formatSize(file.original_size)], ["Path", file.path], ["Modified", file.mtime_ns ? new Date(Number(file.mtime_ns) / 1e6).toLocaleString() : "Not available"], ["Uploaded", file.uploaded_at ? new Date(Number(file.uploaded_at)).toLocaleString() : "Not available"]];
+    for (const [label, value] of info) {
+      const term = document.createElement("dt"), detail = document.createElement("dd");
+      term.textContent = label; detail.textContent = value || "Not available"; rows.append(term, detail);
+    }
+    $("#fileInfoDialog").classList.remove("hidden");
+  };
   showPreviewDownloads(file, request);
   const photo = photoExtensions.has(file.extension);
   function restoreModalScroll() {
@@ -2900,21 +2911,11 @@ async function openOriginal(file, view = null) {
     }
     else if (file.extension === "csv") showCsv($("#fullCsv"), blob);
     else if (file.extension === "svg") {
-      const raster = await thumbnail(blob, file.display_name, "svg", showMediaDimensions);
-      if (request !== viewerRequest) return;
-      if (raster) {
-        const bitmap = await createImageBitmap(raster);
-        if (request !== viewerRequest) { bitmap.close(); return; }
-        const canvas = document.createElement("canvas");
-        canvas.width = bitmap.width;
-        canvas.height = bitmap.height;
-        canvas.getContext("2d").drawImage(bitmap, 0, 0);
-        bitmap.close();
-        canvas.className = "full";
-        enableEditing(canvas);
-        $("#fileSummary").replaceChildren(canvas);
-        $("#fileSummary").classList.remove("hidden");
-      } else showSummary(file);
+      const image = $("#fullImage");
+      image.onload = () => showMediaDimensions(image.naturalWidth, image.naturalHeight);
+      image.onerror = () => { if (request === viewerRequest) showSummary(file); };
+      image.src = url;
+      image.classList.remove("hidden");
     }
     else if (blob.type.startsWith("image/")) {
       const image = $("#fullImage");
@@ -3820,7 +3821,9 @@ $("#fullVideo").addEventListener("error", () => {
       : "The video could not be loaded. Use Full HD download to try again.";
   $("#modalStatus").textContent = message;
 });
-$("#closeModal").addEventListener("click", () => { resetViewers(); $("#modal").classList.add("hidden"); $("#fullImage").src = ""; const video = $("#fullVideo"); video.pause(); video.removeAttribute("src"); video.load(); $("#fullPdf").classList.add("hidden"); $("#fullHtml").classList.add("hidden"); $("#fullHtml").srcdoc = ""; resetPdfViewer(); if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
+$("#closeModal").addEventListener("click", () => { resetViewers(); $("#modal").classList.add("hidden"); $("#fileInfoDialog").classList.add("hidden"); $("#fullImage").src = ""; const video = $("#fullVideo"); video.pause(); video.removeAttribute("src"); video.load(); $("#fullPdf").classList.add("hidden"); $("#fullHtml").classList.add("hidden"); $("#fullHtml").srcdoc = ""; resetPdfViewer(); if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
+$("#closeFileInfo").addEventListener("click", () => $("#fileInfoDialog").classList.add("hidden"));
+$("#fileInfoDialog").addEventListener("click", (event) => { if (event.target.id === "fileInfoDialog") $("#fileInfoDialog").classList.add("hidden"); });
 $("#modal").addEventListener("click", (event) => { if (event.target.id === "modal") $("#closeModal").click(); });
 
 cacheWaitingGif().catch((error) => console.warn("Waiting GIF could not be saved in IndexedDB", error));
