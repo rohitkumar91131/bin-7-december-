@@ -151,6 +151,38 @@ function updateStorageSummary() {
 function renderStorageSummary(summary) {
   $("#storageSummaryText").textContent = `Storage · ${formatSize(summary.bytes)} used`;
 }
+function ensureJsonProgressUI() {
+  if ($("#jsonParsingProgress")) return;
+  const summary = $("#storageSummary");
+  if (!summary) return;
+  const progress = document.createElement("div");
+  progress.id = "jsonParsingProgress";
+  progress.className = "json-parsing-progress";
+  progress.setAttribute("role", "status");
+  progress.setAttribute("aria-live", "polite");
+  progress.innerHTML = '<svg class="json-progress-ring" viewBox="0 0 44 44" aria-hidden="true"><circle class="json-progress-track" cx="22" cy="22" r="18"></circle><circle id="jsonProgressArc" class="json-progress-arc" cx="22" cy="22" r="18"></circle><text id="jsonProgressPercent" x="22" y="26">0%</text></svg><div><strong>JSON manifests</strong><span id="jsonProgressLabel">0 parsed / 0 found</span></div>';
+  summary.before(progress);
+}
+function renderJsonProgress(parsed, total) {
+  ensureJsonProgressUI();
+  const percent = total ? Math.min(100, Math.round(parsed / total * 100)) : 0;
+  const arc = $("#jsonProgressArc");
+  if (!arc) return;
+  arc.style.strokeDashoffset = String(113.1 * (1 - percent / 100));
+  $("#jsonProgressPercent").textContent = `${percent}%`;
+  $("#jsonProgressLabel").textContent = `${parsed.toLocaleString()} parsed / ${total.toLocaleString()} found`;
+}
+async function initializeJsonProgress() {
+  let parsed = await getMeta("jsonManifestsParsed");
+  let total = await getMeta("jsonManifestsTotal");
+  if (!Number.isFinite(parsed) || !Number.isFinite(total)) {
+    const processed = (await dbRequest("processed", "readonly", "getAll")).filter((item) => typeof item.message_id === "number");
+    total = processed.length;
+    parsed = processed.filter((item) => item.synced_at).length;
+    await Promise.all([setMeta("jsonManifestsParsed", parsed), setMeta("jsonManifestsTotal", total)]);
+  }
+  renderJsonProgress(parsed, total);
+}
 setInterval(() => {
   if (state.historyComplete) updateStorageSummary();
 }, STORAGE_REFRESH_INTERVAL);
@@ -655,8 +687,15 @@ async function processJsonMessages(messages, source = "json", sourcePeer = state
   for (let start = 0; start < pending.length; start += 4) {
     const batch = pending.slice(start, start + 4);
     const bodies = await mapBounded(batch, 4, async (message) => state.client.downloadMedia(message));
+    let batchParsed = 0;
     for (let index = 0; index < batch.length; index++) {
-      if (await processJsonMessage(batch[index], source, sourcePeer, bodies[index])) imported++;
+      if (await processJsonMessage(batch[index], source, sourcePeer, bodies[index])) { imported++; batchParsed++; }
+    }
+    if (source === "json") {
+      const total = Number(await getMeta("jsonManifestsTotal") || 0) + batch.length;
+      const parsed = Number(await getMeta("jsonManifestsParsed") || 0) + batchParsed;
+      await Promise.all([setMeta("jsonManifestsTotal", total), setMeta("jsonManifestsParsed", parsed)]);
+      renderJsonProgress(parsed, total);
     }
   }
   return imported;
@@ -1261,6 +1300,7 @@ async function activateTelegram(user) {
   $("#login").classList.add("hidden");
   $("#toolbar").classList.remove("hidden");
   $("#accountActions").classList.remove("hidden");
+  await initializeJsonProgress();
   await pruneExpiredCaches();
   $("#apiHash").value = ""; $("#phone").value = "";
   const view = readGalleryView(String(user.id));
@@ -3470,7 +3510,8 @@ $("#clear").addEventListener("click", async () => {
   if (pwaRegistration?.periodicSync) await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG).catch(() => {});
   releaseUrls(); state.cards.clear();
   await Promise.all(["files", "thumbs", "originals", "processed"].map((name) => dbRequest(name, "readwrite", "clear")));
-  await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "rootHistoryCursors", "rootLiveCursors", "changeLog", "likedFileIds", "likeRecords", "pendingLikeEvents", "likesCursor", "galleryOperations"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
+  await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "jsonManifestsParsed", "jsonManifestsTotal", "rootHistoryCursors", "rootLiveCursors", "changeLog", "likedFileIds", "likeRecords", "pendingLikeEvents", "likesCursor", "galleryOperations"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
+  renderJsonProgress(0, 0);
   state.historyComplete = false;
   $("#storageSummaryText").textContent = "Storage · not calculated";
   closeSettingsMenu();
