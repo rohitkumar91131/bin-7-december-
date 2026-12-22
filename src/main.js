@@ -2494,9 +2494,12 @@ function render(reset = false, preserveCount = false, quiet = false) {
   $("#likesTab").classList.toggle("active", state.activeTab === "likes");
   $("#galleryTab").setAttribute("aria-selected", String(state.activeTab === "gallery"));
   $("#likesTab").setAttribute("aria-selected", String(state.activeTab === "likes"));
-  $("#likesCount").textContent = String(state.files.filter((file) => state.likedFileIds.has(file.file_id)).length);
+  // Scroll-driven virtual renders run every animation frame. Keep this full
+  // catalog scan out of that hot path; normal renders refresh the count after
+  // file or Likes state changes.
+  if (!quiet) $("#likesCount").textContent = String(state.files.filter((file) => state.likedFileIds.has(file.file_id)).length);
   $("#settingsHiddenCount").textContent = String(state.hiddenFiles.length);
-  renderFolders();
+  if (!quiet) renderFolders();
   updateSelectionUi();
   if (!quiet && !state.working) say(state.activeTab === "likes"
     ? `${matches.length.toLocaleString()} liked files · saved in this browser.`
