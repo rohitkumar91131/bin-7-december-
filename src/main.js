@@ -43,7 +43,13 @@ function updateGalleryDateLabel() {
   $("#galleryDateValue").textContent = new Date(year, month - 1, day).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata" });
 }
 updateGalleryDateLabel();
-const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], newlyImportedFiles: [], selectedNewItemIds: new Set(), sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
+const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], previewFilesById: new Map(), newlyImportedFiles: [], selectedNewItemIds: new Set(), sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, likesSyncing: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
+function rebuildPreviewFileIndex() {
+  state.previewFilesById = new Map();
+  for (const file of state.files) state.previewFilesById.set(file.file_id, file);
+  for (const file of state.hiddenFiles) state.previewFilesById.set(file.file_id, file);
+  for (const file of state.recycleFiles) state.previewFilesById.set(file.file_id, file);
+}
 const telegramCallQueue = [];
 let telegramCallActive = false;
 let telegramCallLabel = "";
@@ -190,9 +196,7 @@ const thumbObserver = new IntersectionObserver((entries) => {
   for (const entry of entries) {
     if (!entry.isIntersecting) continue;
     thumbObserver.unobserve(entry.target);
-    const file = state.files.find((item) => item.file_id === entry.target.dataset.openFile)
-      || state.hiddenFiles.find((item) => item.file_id === entry.target.dataset.openFile)
-      || state.recycleFiles.find((item) => item.file_id === entry.target.dataset.openFile);
+    const file = state.previewFilesById.get(entry.target.dataset.openFile);
     if (file) showPreview(entry.target, file);
   }
 }, { rootMargin: matchMedia("(max-width: 760px)").matches ? "48px 0px" : "250px 0px" });
@@ -875,6 +879,7 @@ async function recycleFilesFromRecords(records, peer) {
 async function loadRecycleBin() {
   state.activeTab = "recycleBin";
   state.recycleFiles = [];
+  rebuildPreviewFileIndex();
   state.cards.clear();
   state.selectedFileIds.clear(); updateSelectionUi();
   cachedMatches = null;
@@ -926,6 +931,7 @@ async function loadRecycleBin() {
       }
       const nextOffset = Math.min(...messages.map((message) => Number(message.id) || Infinity));
       state.recycleFiles = await recycleFilesFromRecords(records, peer);
+      rebuildPreviewFileIndex();
       cachedMatches = null;
       render(true);
       say(`Recycle bin · ${state.recycleFiles.length.toLocaleString()} deleted files loaded · ${scanned} messages scanned`);
@@ -933,11 +939,13 @@ async function loadRecycleBin() {
       offsetId = nextOffset;
     }
     state.recycleFiles = await recycleFilesFromRecords(records, peer);
+    rebuildPreviewFileIndex();
     cachedMatches = null;
     render(true);
     say(state.recycleFiles.length ? `${state.recycleFiles.length.toLocaleString()} deleted files · saved in your Telegram Delete channel.` : "Recycle bin is empty.");
   } catch (error) {
     state.recycleFiles = [];
+    rebuildPreviewFileIndex();
     cachedMatches = null;
     render(true);
     say(`Could not load Recycle bin: ${error.message}`);
@@ -1367,6 +1375,7 @@ async function loadLocalFiles() {
   const currentFiles = files.filter((file) => file.parts?.length && !retiredFileIds.has(file.file_id));
   state.backedUpFiles = [...currentFiles, ...state.hiddenFiles];
   state.files = currentFiles.filter((file) => file.path.startsWith("browser/") || !APP_UI_ASSET_NAMES.has((file.display_name || file.path.split("/").pop() || "").toLowerCase()));
+  rebuildPreviewFileIndex();
   if (state.historyComplete) updateStorageSummary();
   const validLikedIds = [...new Set(likedFileIds || [])];
   state.likedFileIds = new Set(validLikedIds);
