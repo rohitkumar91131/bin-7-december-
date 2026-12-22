@@ -312,6 +312,14 @@ async function syncTelegram() {
     const storageSummary = historyComplete ? await updateStorageSummary() : null;
     await setMeta("backgroundSyncAt", Date.now());
     await setMeta("backgroundSyncError", "");
+    if (imported && self.registration.showNotification && self.Notification?.permission === "granted") {
+      await self.registration.showNotification("Mr. bean backup updated", {
+        body: "New Telegram JSON manifests were synced.",
+        icon: "/favicon.png",
+        badge: "/favicon.png",
+        tag: "bean-gallery-new-files",
+      }).catch((error) => console.warn("Background sync notification failed", error));
+    }
     for (const windowClient of windows) windowClient.postMessage({ type: "gallery-background-sync", imported, historyComplete, storageSummary });
   } catch (error) {
     await setMeta("backgroundSyncAt", Date.now());
@@ -323,6 +331,13 @@ async function syncTelegram() {
 }
 
 self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+    const existing = clients.find((client) => "focus" in client);
+    return existing ? existing.focus() : self.clients.openWindow("/");
+  }));
+});
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener("periodicsync", (event) => {
   if (event.tag === SYNC_TAG) event.waitUntil(syncTelegram());

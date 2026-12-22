@@ -3323,7 +3323,12 @@ $("#backgroundSync").addEventListener("click", async () => {
       say("Background sync disabled.");
     } else {
       await pwaRegistration.periodicSync.register(BACKGROUND_SYNC_TAG, { minInterval: BACKGROUND_SYNC_MIN_INTERVAL });
-      say("Background sync requested for about every 2–3 hours. The browser controls the actual timing.");
+      let notification = "Notifications unavailable";
+      if ("Notification" in window) {
+        const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
+        notification = permission === "granted" ? "new-file notifications enabled" : "notifications not allowed";
+      }
+      say(`Background sync requested for about every 2–3 hours; ${notification}. The browser controls the actual timing.`);
     }
     await refreshPwaControls();
   } catch (error) {
