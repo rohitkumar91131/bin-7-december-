@@ -181,10 +181,11 @@ function setPreviewsVisible(visible) {
 $("#togglePreviews").addEventListener("click", () => setPreviewsVisible(!state.previewsVisible));
 
 const dbReady = new Promise((resolve, reject) => {
-const request = indexedDB.open(DB_NAME, 2);
+const request = indexedDB.open(DB_NAME, 3);
   request.onupgradeneeded = () => {
     const db = request.result;
-    if (!db.objectStoreNames.contains("files")) db.createObjectStore("files", { keyPath: "file_id" });
+    const files = db.objectStoreNames.contains("files") ? request.transaction.objectStore("files") : db.createObjectStore("files", { keyPath: "file_id" });
+    if (!files.indexNames.contains("path")) files.createIndex("path", "path", { unique: false });
     if (!db.objectStoreNames.contains("thumbs")) db.createObjectStore("thumbs", { keyPath: "asset_id" });
     if (!db.objectStoreNames.contains("originals")) db.createObjectStore("originals", { keyPath: "file_id" });
     if (!db.objectStoreNames.contains("processed")) db.createObjectStore("processed", { keyPath: "message_id" });
@@ -203,6 +204,59 @@ async function dbRequest(storeName, mode, method, value) {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+}
+async function dbPutMany(storeName, values) {
+  if (!values.length) return;
+  const db = await dbReady;
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, "readwrite");
+    const store = tx.objectStore(storeName);
+    for (const value of values) store.put(value);
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("IndexedDB batch write aborted"));
+  });
+}
+async function dbGetMany(storeName, keys) {
+  if (!keys.length) return [];
+  const db = await dbReady;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, "readonly"), store = tx.objectStore(storeName);
+    const results = [];
+    for (const key of new Set(keys)) {
+      const request = store.get(key);
+      request.onsuccess = () => { if (request.result) results.push(request.result); };
+    }
+    tx.oncomplete = () => resolve(results);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+async function dbGetByIndexValues(storeName, indexName, values) {
+  if (!values.length) return [];
+  const db = await dbReady;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, "readonly"), index = tx.objectStore(storeName).index(indexName);
+    const results = [];
+    for (const value of new Set(values)) {
+      const request = index.getAll(IDBKeyRange.only(value));
+      request.onsuccess = () => results.push(...request.result);
+    }
+    tx.oncomplete = () => resolve(results);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+async function mapBounded(values, concurrency, callback) {
+  const results = new Array(values.length);
+  let next = 0;
+  async function worker() {
+    while (true) {
+      const index = next++;
+      if (index >= values.length) return;
+      results[index] = await callback(values[index], index);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, values.length) }, worker));
+  return results;
 }
 async function pruneExpiredCaches() {
   for (const storeName of ["thumbs", "originals"]) {
@@ -496,14 +550,23 @@ async function saveManifest(manifest, jsonMessage, sourcePeer = state.jsonPeer) 
     });
   }
 
-  const existingFiles = await dbRequest("files", "readonly", "getAll");
+  const paths = [...new Set([...files.values()].map((record) => record.path))];
+  const [existingFiles, versionsAtPaths] = await Promise.all([
+    dbGetMany("files", [...files.keys()]), dbGetByIndexValues("files", "path", paths),
+  ]);
+  const existingById = new Map(existingFiles.map((file) => [file.file_id, file]));
+  const latestByPath = new Map();
+  for (const file of versionsAtPaths) {
+    const previous = latestByPath.get(file.path);
+    const messageId = Math.max(0, ...(file.parts || []).map((part) => Number(part.manifest_message_id || 0)));
+    const previousMessageId = Math.max(0, ...(previous?.parts || []).map((part) => Number(part.manifest_message_id || 0)));
+    if (!previous || Number(file.uploaded_at || 0) > Number(previous.uploaded_at || 0)
+      || (Number(file.uploaded_at || 0) === Number(previous.uploaded_at || 0) && messageId > previousMessageId)) latestByPath.set(file.path, file);
+  }
+  const writes = [];
   for (const record of files.values()) {
-    const previous = await dbRequest("files", "readonly", "get", record.file_id);
-    const previousVersion = existingFiles
-      .filter((file) => file.path === record.path)
-      .sort((a, b) => Number(b.uploaded_at || 0) - Number(a.uploaded_at || 0)
-        || Math.max(0, ...(b.parts || []).map((part) => Number(part.manifest_message_id || 0)))
-        - Math.max(0, ...(a.parts || []).map((part) => Number(part.manifest_message_id || 0))))[0];
+    const previous = existingById.get(record.file_id);
+    const previousVersion = latestByPath.get(record.path);
     if (!manifest.thumbnail_for && previousVersion && (!previousVersion.uploaded_at || !uploadedAt || uploadedAt >= previousVersion.uploaded_at)) {
       const differences = fileVersionChanges(previousVersion, record);
       if (differences.length && (previousVersion.file_id !== record.file_id || fileSignature(previousVersion) !== fileSignature(record))) {
@@ -526,8 +589,9 @@ async function saveManifest(manifest, jsonMessage, sourcePeer = state.jsonPeer) 
     record.uploaded_at = Math.max(uploadedAt, Number(previous?.uploaded_at || 0));
     record.parts = merge(previous?.parts, record.parts, "part_id");
     record.assets = merge(previous?.assets, record.assets, "asset_id");
-    await dbRequest("files", "readwrite", "put", record);
+    writes.push(record);
   }
+  await dbPutMany("files", writes);
   const operations = (manifest.gallery_operations || []).filter((operation) =>
     ["rename", "replace", "delete", "hide", "restore"].includes(operation.type)
     && typeof operation.old_file_id === "string"
@@ -543,13 +607,13 @@ async function saveManifest(manifest, jsonMessage, sourcePeer = state.jsonPeer) 
   return true;
 }
 
-async function processJsonMessage(message, source = "json", sourcePeer = state.jsonPeer) {
+async function processJsonMessage(message, source = "json", sourcePeer = state.jsonPeer, downloadedBytes = null) {
   if (!message || !message.media || !messageName(message).toLowerCase().endsWith(".json")) return false;
   const id = Number(message.id);
   const processedId = source === "json" ? id : `${source}:${peerId(sourcePeer)}:${id}`;
   const processed = await dbRequest("processed", "readonly", "get", processedId);
   if (processed?.parser_version >= PARSER_VERSION) return false;
-  const downloaded = await state.client.downloadMedia(message);
+  const downloaded = downloadedBytes || await state.client.downloadMedia(message);
   if (!downloaded) return false;
   const text = await bytesToBlob(downloaded, "application/json").text();
   let manifest;
@@ -580,6 +644,22 @@ async function processJsonMessage(message, source = "json", sourcePeer = state.j
   await saveManifest(manifest, message, sourcePeer);
   await dbRequest("processed", "readwrite", "put", { message_id: processedId, parser_version: PARSER_VERSION, synced_at: Date.now() });
   return true;
+}
+
+async function processJsonMessages(messages, source = "json", sourcePeer = state.jsonPeer) {
+  const candidates = messages.filter((message) => message?.media && messageName(message).toLowerCase().endsWith(".json"));
+  const ids = candidates.map((message) => source === "json" ? Number(message.id) : `${source}:${peerId(sourcePeer)}:${Number(message.id)}`);
+  const processedById = new Map((await dbGetMany("processed", ids)).map((record) => [String(record.message_id), record]));
+  const pending = candidates.filter((message, index) => (processedById.get(String(ids[index]))?.parser_version || 0) < PARSER_VERSION);
+  let imported = 0;
+  for (let start = 0; start < pending.length; start += 4) {
+    const batch = pending.slice(start, start + 4);
+    const bodies = await mapBounded(batch, 4, async (message) => state.client.downloadMedia(message));
+    for (let index = 0; index < batch.length; index++) {
+      if (await processJsonMessage(batch[index], source, sourcePeer, bodies[index])) imported++;
+    }
+  }
+  return imported;
 }
 
 async function persistFolderState() {
@@ -2399,9 +2479,8 @@ async function syncHistory() {
     await syncCardPreviews(true);
     say("Checking recent JSON manifests…");
     const recentMessages = Array.from(await state.client.getMessages(state.jsonPeer, { limit: 60 }));
-    for (const message of recentMessages.slice().reverse()) {
-      if (messageName(message).toLowerCase().endsWith(".json") && await processJsonMessage(message)) latestImported++;
-    }
+    latestImported = await processJsonMessages(recentMessages.slice().reverse());
+    await loadLocalFiles();
     if (recentMessages.length) {
       const newestId = Math.max(...recentMessages.map((message) => Number(message.id)));
       await setMeta("liveCursor", Math.max(Number(await getMeta("liveCursor") || 0), newestId));
@@ -2413,15 +2492,12 @@ async function syncHistory() {
       const messages = Array.from(await state.client.getMessages(state.jsonPeer, { limit: HISTORY_PAGE, offsetId: cursor }));
       if (!messages.length) { await setMeta("historyComplete", true); break; }
       const nextCursor = Math.min(...messages.map((message) => Number(message.id)));
-      for (const message of messages) {
-        scanned++;
-        if (messageName(message).toLowerCase().endsWith(".json")) {
-          try { if (await processJsonMessage(message)) imported++; }
-          catch (error) { console.warn(`Manifest ${message.id} failed and will retry`, error); throw error; }
-        }
-      }
+      scanned += messages.length;
+      try { imported += await processJsonMessages(messages); }
+      catch (error) { console.warn(`Manifest page failed and will retry`, error); throw error; }
       cursor = nextCursor; await setMeta("historyCursor", cursor); await setMeta("historyScanned", scanned); await setMeta("historyImported", imported);
       say(`Reading JSON chat…\n${scanned.toLocaleString()} messages scanned · ${imported.toLocaleString()} manifests parsed`);
+      if (scanned <= HISTORY_PAGE || scanned % (HISTORY_PAGE * 10) < messages.length) await loadLocalFiles();
       if (messages.length < HISTORY_PAGE) { await setMeta("historyComplete", true); break; }
       await new Promise((resolve) => setTimeout(resolve, 180));
     }
