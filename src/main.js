@@ -1770,13 +1770,13 @@ async function moveLikeToReplacement(oldFileId, newFileId) {
   ]);
   render(true);
 }
-async function renameMedia(file) {
+async function renameMedia(file, requestedBaseName = null) {
   const currentFilename = file.path.split("/").pop() || file.display_name;
   const dotIndex = currentFilename.lastIndexOf(".");
   const extensionSuffix = dotIndex > 0 ? currentFilename.slice(dotIndex) : "";
   const currentBaseName = extensionSuffix ? currentFilename.slice(0, -extensionSuffix.length) : currentFilename;
   const promptLabel = extensionSuffix ? `New name only (${extensionSuffix} stays unchanged):` : "New name only:";
-  const enteredName = window.prompt(promptLabel, currentBaseName)?.trim();
+  const enteredName = (requestedBaseName === null ? window.prompt(promptLabel, currentBaseName) : requestedBaseName)?.trim();
   if (!enteredName) return;
   const nextBaseName = extensionSuffix && enteredName.toLowerCase().endsWith(extensionSuffix.toLowerCase())
     ? enteredName.slice(0, -extensionSuffix.length).trim()
@@ -2356,6 +2356,7 @@ function showSelectionMenu(x, y) {
     ["move", currentFolder ? "Copy to another folder" : "Copy to this folder"],
   );
   if (count === 1) options.push(["rename", "Rename"], ["replace", "Replace"]);
+  else if (!hidden && !recycleBin) options.push(["bulk_rename", "Rename (add prefix)"]);
   options.push(["unselect", "Unselect all"]);
   menu.replaceChildren();
   const heading = document.createElement("strong"); heading.textContent = `${count} selected`; menu.append(heading);
@@ -2460,6 +2461,21 @@ async function runSelectionAction(action, files, destinationNumber = null) {
     }
     showActionToast(`${completed} of ${files.length} downloads prepared.`, completed === files.length ? "success" : "error");
   } else if (files.length === 1 && action === "rename") await renameMedia(files[0]);
+  else if (action === "bulk_rename") {
+    const prefix = window.prompt(`Text to add before each of the ${files.length} selected file names:`, "")?.trim();
+    if (prefix) {
+      if (/[\\/\0]/.test(prefix)) showActionToast("Enter text only; folders are not allowed in file names.", "error");
+      else {
+        for (const file of files) {
+          const currentFilename = file.path.split("/").pop() || file.display_name;
+          const dotIndex = currentFilename.lastIndexOf(".");
+          const extensionSuffix = dotIndex > 0 ? currentFilename.slice(dotIndex) : "";
+          const currentBaseName = extensionSuffix ? currentFilename.slice(0, -extensionSuffix.length) : currentFilename;
+          await renameMedia(file, `${prefix} ${currentBaseName}`);
+        }
+      }
+    }
+  }
   else if (files.length === 1 && action === "replace") {
     const input = $("#replaceFileInput"); input.dataset.fileId = files[0].file_id; input.value = ""; input.click();
   }
