@@ -37,7 +37,7 @@ SIDECARS = (".aria2", ".part", ".crdownload", ".download", ".td.cfg", ".ytdl")
 # deliberately opt-in so selecting a broad folder does not back up a project tree.
 DEFAULT_EXTENSIONS = set("""
 jpg jpeg jpe png webp gif bmp tif tiff avif heic heif ico jxl svg
-mp4 mov mkv webm avi m4v 3gp mpeg mpg ts m2ts flv wmv ogv
+mp4 mov mkv webm avi m4v 3gp mpeg mpg m2ts flv wmv ogv
 mp3 m4a aac wav flac ogg opus wma aiff aif alac amr
 pdf doc docx odt rtf txt md csv xls xlsx ods ppt pptx odp html htm xhtml epub
 """.split())
