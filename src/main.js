@@ -37,7 +37,7 @@ const SEASONAL_ASSETS = {
   "resume-gallery-icon.png": "resume-gallery-icon(2).webp", "background-sync-icon.png": "background-sync-icon.webp", "folder-icon.png": "folder-icon.webp",
   "folder-icons-icon.png": "folder-icons-icon.webp", "delete-all-files-icon.png": "delete-all-files-icon.webp", "folder-add-icon.png": "folder-add-icon.webp",
   "folder-delete-icon.png": "folder-delete-icon.webp", "folder-back-icon.png": "folder-back-icon.webp", "folder-move-icon.png": "folder-move-icon.webp",
-  "folder-rename-icon.png": "folder-rename-icon.webp", "logout-icon.png": "logout-icon(1).webp", "mr-bean-sync-v2.gif": "mr-bean-sync-v2.gif",
+  "folder-rename-icon.png": "folder-rename-icon.webp", "logout-icon.png": "logout-icon(1).webp", "mr-bean-sync-v2.gif": "mr-bean-sync-v2.gif", "waiting.gif": "waiting.gif",
 };
 function activeSeasonalPack() {
   const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -174,7 +174,7 @@ try { state.currentFolderId = localStorage.getItem(CURRENT_FOLDER_STORAGE_KEY) |
 try { state.previewsVisible = localStorage.getItem(PREVIEWS_VISIBLE_STORAGE_KEY) !== "false"; } catch {}
 document.body.classList.toggle("previews-hidden", !state.previewsVisible);
 $("#togglePreviews").setAttribute("aria-pressed", String(state.previewsVisible));
-$("#previewToggleIcon").src = state.previewsVisible ? "/hide-preview-icon.png" : "/show-preview-icon.png";
+$("#previewToggleIcon").src = state.previewsVisible ? "/general/hide-preview-icon.png" : "/general/show-preview-icon.png";
 $("#previewToggleLabel").textContent = state.previewsVisible ? "Hide previews" : "Show previews";
   let suppressSelectionClick = false;
 let pwaRegistration = null;
@@ -251,7 +251,7 @@ function setPreviewsVisible(visible) {
   catch (error) { console.warn("Could not save preview visibility", error); }
   const toggle = $("#togglePreviews");
   toggle.setAttribute("aria-pressed", String(visible));
-  $("#previewToggleIcon").src = visible ? "/hide-preview-icon.png" : "/show-preview-icon.png";
+  $("#previewToggleIcon").src = visible ? "/general/hide-preview-icon.png" : "/general/show-preview-icon.png";
   $("#previewToggleLabel").textContent = visible ? "Hide previews" : "Show previews";
   if (!visible) {
     thumbObserver.disconnect();
@@ -368,7 +368,7 @@ async function saveChange(change) {
 async function cacheWaitingGif() {
   let blob = await getMeta("waitingGif");
   if (!(blob instanceof Blob)) {
-    const response = await fetch("/waiting.gif");
+    const response = await fetch("/general/waiting.gif");
     if (!response.ok) throw new Error("Could not load the waiting GIF.");
     blob = await response.blob();
     await setMeta("waitingGif", blob);
@@ -457,7 +457,7 @@ function openNewItemsModal() {
     const showPreview = hasPreview && state.previewsVisible;
     const preview = document.createElement(showPreview ? "img" : "div"); preview.className = "new-item-preview";
     if (showPreview) {
-      preview.alt = "Preview"; preview.src = "/waiting.gif"; preview.dataset.openFile = file.file_id; thumbObserver.observe(preview);
+      preview.alt = "Preview"; preview.src = "/general/waiting.gif"; preview.dataset.openFile = file.file_id; thumbObserver.observe(preview);
     } else {
       preview.classList.add("preview-placeholder"); preview.textContent = hasPreview ? "Preview hidden" : "No preview";
     }
@@ -1061,7 +1061,7 @@ function renderFolders() {
     const nested = state.folders.filter((child) => child.parentId === folder.id).length;
     const count = Object.values(state.folderAssignments).filter((id) => id === folder.id).length;
     const iconWrap = document.createElement("span"); iconWrap.className = "folder-icon-wrap";
-    const icon = document.createElement("img"); icon.src = folder.iconData || "/folder-icon.png"; icon.alt = "";
+    const icon = document.createElement("img"); icon.src = folder.iconData || "/general/folder-icon.png"; icon.alt = "";
     iconWrap.append(icon);
     if (!folder.iconData) {
       const initial = document.createElement("span"); initial.className = "folder-initial"; initial.setAttribute("aria-hidden", "true"); initial.textContent = [...folder.name.trim()][0]?.toLocaleUpperCase() || "?";
@@ -1081,7 +1081,7 @@ function renderFolderIconSettings() {
   if (!folders.length) { const empty = document.createElement("p"); empty.className = "sub"; empty.textContent = "Create a folder first to set its icon."; list.append(empty); return; }
   for (const folder of folders) {
     const row = document.createElement("div"); row.className = "folder-icon-setting-row";
-    const icon = document.createElement("img"); icon.className = "folder-icon-setting-preview"; icon.src = folder.iconData || "/folder-icon.png"; icon.alt = "";
+    const icon = document.createElement("img"); icon.className = "folder-icon-setting-preview"; icon.src = folder.iconData || "/general/folder-icon.png"; icon.alt = "";
     const name = document.createElement("span"); name.className = "folder-icon-setting-name"; name.textContent = folderPath(folder.id);
     const change = document.createElement("button"); change.type = "button"; change.className = "secondary"; change.dataset.folderIcon = folder.id; change.textContent = folder.iconData ? "Change" : "Set icon";
     row.append(icon, name, change);
@@ -2284,8 +2284,8 @@ function makeCard(file) {
   const image = hasPreview ? document.createElement(playClip ? "video" : "img") : fileCard(file);
   image.classList.add("thumb");
   image.dataset.openFile = file.file_id;
-  if (playClip) { image.muted = true; image.loop = true; image.autoplay = true; image.playsInline = true; image.preload = "none"; image.poster = "/waiting.gif"; image.setAttribute("aria-label", "Video preview"); }
-  else if (hasPreview) { image.loading = "lazy"; image.alt = "Thumbnail"; image.src = "/waiting.gif"; }
+  if (playClip) { image.muted = true; image.loop = true; image.autoplay = true; image.playsInline = true; image.preload = "none"; image.poster = "/general/waiting.gif"; image.setAttribute("aria-label", "Video preview"); }
+  else if (hasPreview) { image.loading = "lazy"; image.alt = "Thumbnail"; image.src = "/general/waiting.gif"; }
   if (hasPreview) image.onerror = () => image.replaceWith(fileCard(file));
   article.dataset.assetVersion = assetVersion(file);
   const media = document.createElement("div"); media.className = "media";
@@ -2373,7 +2373,7 @@ function showSelectionMenu(x, y) {
   const heading = document.createElement("strong"); heading.textContent = `${count} selected`; menu.append(heading);
   for (const [action, label] of options) {
     const button = document.createElement("button"); button.type = "button"; button.dataset.selectionAction = action;
-    if (action === "move" || action === "move_hide") { const icon = document.createElement("img"); icon.src = "/folder-move-icon.png"; icon.alt = ""; icon.className = "selection-action-icon"; button.append(icon); }
+    if (action === "move" || action === "move_hide") { const icon = document.createElement("img"); icon.src = "/general/folder-move-icon.png"; icon.alt = ""; icon.className = "selection-action-icon"; button.append(icon); }
     const text = document.createElement("span"); text.textContent = label; button.append(text); button.setAttribute("role", "menuitem"); menu.append(button);
   }
   menu.classList.remove("hidden");
@@ -2589,7 +2589,7 @@ async function syncHistory() {
   if (!state.client || state.working) return;
   const previousFileIds = new Set(state.files.map((file) => file.file_id));
   const hadCompletedHistory = state.historyComplete;
-  state.working = true; $("#sync").disabled = true; $("#syncIcon").src = "/mr-bean-sync-v2.gif";
+  state.working = true; $("#sync").disabled = true; $("#syncIcon").src = "/general/mr-bean-sync-v2.gif";
   try {
     let latestImported = 0;
     say("Syncing folder channels and Likes…");
@@ -2627,7 +2627,7 @@ async function syncHistory() {
     say(`Sync complete · folder channels, Likes, and JSON checked · ${latestImported.toLocaleString()} recent manifests updated · ${scanned.toLocaleString()} history messages scanned · ${imported.toLocaleString()} older manifests parsed · saved in this browser.`);
   } catch (error) { await loadLocalFiles(); say(`Sync paused: ${error.message}\nClick Sync latest + history to resume.`); }
   finally {
-    state.working = false; $("#sync").disabled = false; $("#syncIcon").src = "/sync-icon.png";
+    state.working = false; $("#sync").disabled = false; $("#syncIcon").src = "/general/sync-icon.png";
     scrollObserver.unobserve($("#sentinel")); scrollObserver.observe($("#sentinel"));
   }
 }
@@ -3500,7 +3500,7 @@ function setSettingsMenuOpen(open) {
   }
   $("#settingsMenu").classList.toggle("hidden", !open);
   $("#settingsToggle").setAttribute("aria-expanded", String(open));
-  $("#settingsIcon").src = open ? "/settings-open.png" : "/settings-closed.png";
+  $("#settingsIcon").src = open ? "/general/settings-open.png" : "/general/settings-closed.png";
 }
 function closeMediaMenu() {
   const toggle = $("#grid").querySelector('[data-media-menu][aria-expanded="true"]');

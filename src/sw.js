@@ -315,8 +315,8 @@ async function syncTelegram() {
     if (imported && self.registration.showNotification && self.Notification?.permission === "granted") {
       await self.registration.showNotification("Mr. bean backup updated", {
         body: "New Telegram JSON manifests were synced.",
-        icon: "/favicon.png",
-        badge: "/favicon.png",
+        icon: "/general/favicon.png",
+        badge: "/general/favicon.png",
         tag: "bean-gallery-new-files",
       }).catch((error) => console.warn("Background sync notification failed", error));
     }

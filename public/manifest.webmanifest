@@ -9,7 +9,7 @@
   "theme_color": "#111318",
   "icons": [
     {
-      "src": "/favicon.png",
+      "src": "/general/favicon.png",
       "sizes": "640x640",
       "type": "image/png",
       "purpose": "any"
