@@ -85,9 +85,25 @@
 .christmas-theme button.danger{background:linear-gradient(145deg,#a72938,#7c202d)}
 .christmas-theme button:hover{filter:brightness(1.13)}
 .christmas-theme input,.christmas-theme select{background:#0d1c16!important;border-color:#456447!important}
-.christmas-theme .tab-icon,.christmas-theme .settings-action-icon,.christmas-theme .changes-icon,
-.christmas-theme .hidden-folder-icon,.christmas-theme .storage-icon,.christmas-theme .clear-index-icon,
-.christmas-theme #syncIcon,.christmas-theme .folder-controls img,.christmas-theme .brand-icon{
+.christmas-theme .christmas-icon-wrap{
+  position:relative;
+  display:inline-flex;
+  flex:0 0 auto;
+  align-items:center;
+  justify-content:center;
+  line-height:1;
+}
+.christmas-theme .christmas-icon-wrap::after{
+  content:"🎅";
+  position:absolute;
+  z-index:1;
+  top:-8px;
+  right:-8px;
+  font:11px/1 system-ui,sans-serif;
+  filter:drop-shadow(0 1px 1px #111);
+  pointer-events:none;
+}
+.christmas-theme .christmas-icon-wrap img{
   filter:sepia(.22) saturate(1.25) hue-rotate(75deg);
 }
 .christmas-theme .folder-panel,.christmas-theme .new-items-suggestion{border-color:#456447}

@@ -49,6 +49,26 @@ const CURRENT_FOLDER_STORAGE_KEY = "bean-gallery-current-folder";
 const PREVIEWS_VISIBLE_STORAGE_KEY = "bean-gallery-previews-visible";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "recycle-bin-icon.png", "show-preview-icon.png", "hide-preview-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "download-uploader-icon.png", "download-uploader-icon.svg", "copy-run-command-icon.png", "upload-status-icon.png", "sort-new-files-icon.png", "resume-gallery-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
+function decorateChristmasIcons(root = document) {
+  if (!document.documentElement.classList.contains("christmas-theme")) return;
+  for (const icon of root.querySelectorAll?.("img") || []) {
+    const assetName = new URL(icon.currentSrc || icon.src, location.href).pathname.split("/").pop();
+    if (!APP_UI_ASSET_NAMES.has(assetName) || assetName.endsWith(".gif") || icon.closest(".christmas-icon-wrap")) continue;
+    const wrap = document.createElement("span");
+    wrap.className = "christmas-icon-wrap";
+    icon.before(wrap);
+    wrap.append(icon);
+  }
+}
+decorateChristmasIcons();
+new MutationObserver((records) => {
+  for (const record of records) for (const node of record.addedNodes) {
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if (node.matches?.("img")) decorateChristmasIcons(node.parentElement || document);
+      else decorateChristmasIcons(node);
+    }
+  }
+}).observe(document.body, { childList: true, subtree: true });
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
 $("#galleryDate").value = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 function updateGalleryDateLabel() {
