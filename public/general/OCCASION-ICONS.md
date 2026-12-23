@@ -21,4 +21,4 @@ Keep the everyday app icons in this `general` folder. The app uses these files b
 | 2027-10-29 | `diwali-2027-pack` |
 | 2027-12-25 | `christmas theme icons` |
 
-Only app images and the favicon switch on these dates. The app's layout, colors, and other styling stay the same.
+App images and the favicon switch on these dates. Christmas also enables the scoped design in `public/christmas.css` on the gallery and uploader pages. Other occasion dates keep the standard app styling.

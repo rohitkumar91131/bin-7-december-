@@ -60,4 +60,4 @@ Other recurring UI colors include `#272b35` for folder tiles, `#14171e` for inse
 
 ## Icon usage
 
-Everyday UI icons live in `public/general/`. Seasonal packs replace only app image assets on their configured dates; the page's colors, type, and layout remain unchanged. Keep logical asset names and folder mappings aligned with [OCCASION-ICONS.md](./OCCASION-ICONS.md).
+Everyday UI icons live in `public/general/`. Seasonal packs replace app image assets on their configured dates. Christmas also applies the scoped redesign documented in `public/christmas theme icons/CHRISTMAS-UI-DESIGN-REFERENCE.md`; other occasion dates keep the normal palette and layout. Keep logical asset names and folder mappings aligned with [OCCASION-ICONS.md](./OCCASION-ICONS.md).

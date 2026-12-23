@@ -18,15 +18,7 @@ import "./overrides.css";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-// Seasonal icon packs are selected by the India-local calendar date.
-const SEASONAL_PACKS = [
-  { date: "2027-01-01", folder: "happy new year icons" },
-  { date: "2027-01-26", folder: "republic-day-2027-pack" },
-  { date: "2027-03-23", folder: "holi-2027-pack" },
-  { date: "2027-04-01", folder: "april-fools-2027-pack" },
-  { date: "2027-10-29", folder: "diwali-2027-pack" },
-  { date: "2027-12-25", folder: "christmas theme icons" },
-];
+// Read the occasion chosen before stylesheets are painted.
 const SEASONAL_ASSETS = {
   "favicon.png": "favicon.webp", "gallery-icon.png": "gallery-icon.webp", "likes-icon.png": "likes-icon.webp",
   "sync-icon.png": "sync-icon(1).webp", "settings-open.png": "settings-open(1).webp", "settings-closed.png": "settings-closed(1).webp",
@@ -39,11 +31,7 @@ const SEASONAL_ASSETS = {
   "folder-delete-icon.png": "folder-delete-icon.webp", "folder-back-icon.png": "folder-back-icon.webp", "folder-move-icon.png": "folder-move-icon.webp",
   "folder-rename-icon.png": "folder-rename-icon.webp", "logout-icon.png": "logout-icon(1).webp", "mr-bean-sync-v2.gif": "mr-bean-sync-v2.gif", "waiting.gif": "waiting.gif",
 };
-function activeSeasonalPack() {
-  const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-  return SEASONAL_PACKS.find((pack) => pack.date === date) || null;
-}
-const seasonalPack = activeSeasonalPack();
+const seasonalPack = window.beanSeasonalPack || null;
 function useSeasonalAssets(root = document) {
   if (!seasonalPack) return;
   for (const icon of root.querySelectorAll?.("img") || []) {
