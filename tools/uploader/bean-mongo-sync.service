@@ -1,0 +1,7 @@
+[Unit]
+Description=Sync Bean Telegram backups to MongoDB
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I %h/.bean-uploader/uploader.zip --sync-mongodb

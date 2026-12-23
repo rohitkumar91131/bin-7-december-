@@ -2,6 +2,12 @@
 
 Use Python 3.10+ with SQLite and SSL. No extraction or pip install required.
 Open /download-uploader on your trusted Bean Gallery site for commands.
+
+## Force update and MongoDB mirror
+
+`--force-update` installs the newest release immediately when idle. If an uploader run or desktop Telegram transfer is active, it queues the request and updates once those transfers finish. The existing `--check` keeps its normal update-check behavior.
+
+On Ubuntu with systemd, run `--enable-mongodb-sync` once to configure a MongoDB URI and database and enable the 10-minute user timer. MongoDB can run locally or be reached over a trusted network. The initial sync walks all JSON manifests in the Telegram JSON channel; later runs process newer manifests and retry incomplete records. It downloads referenced media from the Bin channel and verifies size and SHA-256 before storage. BSON metadata is stored in MongoDB collections and binary payloads in GridFS, which supports files larger than MongoDB's 16 MB document limit. Run `--sync-mongodb` for a manual sync. Requests during an active uploader run queue until it releases the Telegram session.
 To install a manually downloaded ZIP use python3 -I bean-uploader.zip --install https://YOUR-GALLERY-HOST
 On Windows use PowerShell. If necessary, define python3 for this session with Set-Alias python3 (py -3 -c 'import sys; print(sys.executable)'). Only install from a host you trust to deliver executable updates.
 

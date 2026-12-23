@@ -83,7 +83,7 @@ function render(os) {
   ].join("; ");
   command("#install", "Install and start", prefix + python + ' -I -c "' + bootstrap + '"');
   command("#manual", "Install local ZIP", prefix + python + " -I bean-uploader.zip --install " + site);
-  for (const [label, flag] of [["Start or resume", ""], ["Scan once and exit", " --once"], ["Repair missing thumbnails", " --redo-thumbnails"], ["Change folders", " --folders"], ["Re-enter Telegram API credentials", " --credentials"], ["Check and install updates", " --check"]]) {
+  for (const [label, flag] of [["Start or resume", ""], ["Scan once and exit", " --once"], ["Repair missing thumbnails", " --redo-thumbnails"], ["Change folders", " --folders"], ["Re-enter Telegram API credentials", " --credentials"], ["Check and install updates", " --check"], ["Force update after current upload", " --force-update"], ["Enable Ubuntu MongoDB sync every 10 minutes", " --enable-mongodb-sync"], ["Sync all Telegram backups to MongoDB now", " --sync-mongodb"]]) {
     command("#commands", label, run + flag);
   }
 }

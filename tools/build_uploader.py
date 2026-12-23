@@ -13,7 +13,7 @@ PUBLIC = ROOT / "public"
 def build():
     output = PUBLIC / "bean-uploader.zip"
     files = {name: (SOURCE / name).read_bytes() for name in
-             ("__main__.py", "backup.py", "previews.py", "file_cards.py", "README.md", "bean-uploader.service", "VERSION", "requirements.txt")}
+             ("__main__.py", "backup.py", "previews.py", "file_cards.py", "mongo_sync.py", "README.md", "bean-uploader.service", "bean-mongo-sync.service", "bean-mongo-sync.timer", "VERSION", "requirements.txt")}
     for line in files["requirements.txt"].decode().splitlines():
         name, version = line.split("==")
         package = distribution(name)
@@ -22,7 +22,7 @@ def build():
         for entry in package.files:
             if entry.name.lower().startswith("license"):
                 target = f"licenses/{name}/{entry.name}"
-            elif entry.parts[0] == name and entry.suffix == ".py":
+            elif entry.suffix == ".py" and not entry.parts[0].endswith((".dist-info", ".egg-info")):
                 target = entry.as_posix()
             else:
                 continue

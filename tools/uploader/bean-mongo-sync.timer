@@ -1,0 +1,11 @@
+[Unit]
+Description=Sync Bean Telegram backups to MongoDB every 10 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+Persistent=true
+Unit=bean-mongo-sync.service
+
+[Install]
+WantedBy=timers.target

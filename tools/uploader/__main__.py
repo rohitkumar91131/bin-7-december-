@@ -130,7 +130,7 @@ def check(site, current):
         with zipfile.ZipFile(BytesIO(data)) as archive:
             if archive.testzip():
                 raise ValueError("Corrupt ZIP")
-            for name in ("__main__.py", "backup.py", "previews.py", "file_cards.py"):
+            for name in ("__main__.py", "backup.py", "previews.py", "file_cards.py", "mongo_sync.py"):
                 compile(archive.read(name), name, "exec")
         return data
     except Exception as error:
@@ -138,16 +138,92 @@ def check(site, current):
         return None
 
 
-async def midnight(site, current, now=datetime.now, sleep=asyncio.sleep, marker=None):
+def check_strict(site, current):
+    release = json.loads(fetch(site + "/uploader-release.json", 4096))
+    if int(release["version"]) <= current:
+        return None
+    data = fetch(site + "/bean-uploader.zip", LIMIT)
+    if hashlib.sha256(data).hexdigest() != release["sha256"] or version(data) != release["version"]:
+        raise ValueError("Update release checksum/version mismatch")
+    with zipfile.ZipFile(BytesIO(data)) as archive:
+        if archive.testzip():
+            raise ValueError("Corrupt ZIP")
+        for name in ("__main__.py", "backup.py", "previews.py", "file_cards.py", "mongo_sync.py"):
+            compile(archive.read(name), name, "exec")
+    return data
+
+
+async def midnight(site, current, now=datetime.now, sleep=asyncio.sleep, marker=None, force_path=None):
     day = now().date()
     while marker is None or lock_owner() == marker:
         moment = now()
-        if moment.date() != day:
+        forced = force_path is not None and force_path.exists()
+        if forced and not desktop_transfers():
+            try:
+                data = await asyncio.to_thread(check_strict, site, current)
+            except Exception as error:
+                print(f"Queued force update will retry: {error}", file=sys.stderr, flush=True)
+                data = None
+            else:
+                if data:
+                    return data
+                force_path.unlink(missing_ok=True)
+                print("Force update complete; already up to date.", flush=True)
+        elif not forced and moment.date() != day:
             day = moment.date()
             data = await asyncio.to_thread(check, site, current)
             if data:
                 return data
-        await sleep(60 - moment.second - moment.microsecond / 1e6)
+        await sleep(5 if forced else 60 - moment.second - moment.microsecond / 1e6)
+
+
+def ubuntu_systemd():
+    return sys.platform == "linux" and not os.getenv("TERMUX_VERSION") and Path("/run/systemd/system").is_dir()
+
+
+def configure_mongodb():
+    if not ubuntu_systemd():
+        raise SystemExit("MongoDB sync timer setup is supported on Ubuntu with systemd only.")
+    import getpass
+    import sqlite3
+    try:
+        values = {}
+        with sqlite3.connect(ROOT / "progress.sqlite3") as db:
+            values = {key: json.loads(value) for key, value in db.execute("SELECT id,value FROM settings")}
+    except (OSError, sqlite3.Error, json.JSONDecodeError) as error:
+        raise SystemExit(f"Complete Telegram uploader setup first: {error}")
+    if not all(values.get(key) for key in ("api_id", "api_hash", "owner", "bin_id", "json_id")):
+        raise SystemExit("Complete Telegram uploader setup before MongoDB sync.")
+    old_uri = values.get("mongodb_uri", "")
+    typed = getpass.getpass("MongoDB URI (blank keeps current or uses local MongoDB): ").strip()
+    uri = typed or old_uri or "mongodb://127.0.0.1:27017"
+    database = input(f"MongoDB database [{values.get('mongodb_database') or 'bean_gallery'}]: ").strip() or values.get("mongodb_database") or "bean_gallery"
+    if not uri.startswith(("mongodb://", "mongodb+srv://")) or not database:
+        raise SystemExit("Enter a valid MongoDB URI and database name.")
+    from pymongo import MongoClient
+    try:
+        client = MongoClient(uri, serverSelectionTimeoutMS=12000, appname="BeanUploaderMongoSync")
+        client.admin.command("ping")
+        client.close()
+    except Exception as error:
+        raise SystemExit(f"MongoDB connection failed: {error}")
+    with sqlite3.connect(ROOT / "progress.sqlite3") as db:
+        db.executemany("INSERT OR REPLACE INTO settings(id,value) VALUES (?,?)", [
+            ("mongodb_uri", json.dumps(uri)), ("mongodb_database", json.dumps(database)),
+        ])
+    cfg = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd/user"
+    cfg.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(APP) as archive:
+        for name in ("bean-mongo-sync.service", "bean-mongo-sync.timer"):
+            (cfg / name).write_bytes(archive.read(name))
+    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "--user", "enable", "--now", "bean-mongo-sync.timer"], check=True)
+    print(f"MongoDB sync enabled. Initial full scan starts now; timer repeats every 10 minutes. Database: {database}")
+
+
+def do_sync():
+    import mongo_sync
+    return asyncio.run(mongo_sync.sync_all(ROOT))
 
 
 def publish_status(marker, rows, active=()):
@@ -278,7 +354,7 @@ async def run(site, current, args, marker):
     import backup
     backup.report_status = lambda rows, active=(): publish_status(marker, rows, active)
     backup.report_status(["Connecting to Telegram or waiting for input…"])
-    watcher = asyncio.create_task(midnight(site, current))
+    watcher = asyncio.create_task(midnight(site, current, force_path=ROOT / "force-update"))
     try:
         def setup(*, first_setup):
             if args.once or not offer_automatic_backup(first_setup=first_setup):
@@ -286,9 +362,16 @@ async def run(site, current, args, marker):
             args.once = True  # Release the lock instead of starting an idle watcher.
             return True
 
-        await backup.upload(ROOT, args.folders, watcher.done, args.credentials, setup,
+        force_path = ROOT / "force-update"
+        await backup.upload(ROOT, args.folders,
+                            lambda: watcher.done() and not force_path.exists(), args.credentials, setup,
                             redo=getattr(args, 'redo_thumbnails', False), repair_batch=50 if args.once else None,
                             types=getattr(args, 'types', False))
+        if watcher.done():
+            force_path.unlink(missing_ok=True)
+        if (ROOT / "mongo-sync-queued").exists() and not watcher.done():
+            do_sync()
+            (ROOT / "mongo-sync-queued").unlink(missing_ok=True)
         if watcher.done():
             return watcher.result()
     finally:
@@ -321,6 +404,9 @@ def main():
     parser.add_argument("--status", action="store_true", help="View desktop upload progress without starting a backup")
     parser.add_argument("--current-upload", action="store_true", help="Watch both upload queues through file transfer, preview and JSON confirmation")
     parser.add_argument("--redo-thumbnails", action="store_true", help="Repair missing thumbnails for existing backups only")
+    parser.add_argument("--force-update", action="store_true", help="Install the newest uploader after current transfers finish")
+    parser.add_argument("--enable-mongodb-sync", action="store_true", help="Configure Ubuntu MongoDB sync every 10 minutes")
+    parser.add_argument("--sync-mongodb", action="store_true", help="Sync all Telegram manifests and media into MongoDB now")
     args = parser.parse_args()
     if args.redo_thumbnails:
         if args.install or args.check or args.folders or args.types or args.credentials or args.status or args.current_upload:
@@ -354,6 +440,16 @@ def main():
                 print(f"V{version(data)} verified. Backup active. Installation deferred "
                       "until the next startup or midnight update check.")
             return
+        if args.force_update:
+            if source != APP.resolve() or not SITE.exists():
+                raise SystemExit("Use the installation command on /download-uploader first.")
+            atomic_write(ROOT / "force-update", b"1")
+            print("Force update queued. It will install after current Telegram transfers finish.")
+            return
+        if args.sync_mongodb:
+            atomic_write(ROOT / "mongo-sync-queued", b"1")
+            print("MongoDB sync queued. It will run after the current uploader releases Telegram.")
+            return
         # Explicit operations (including systemd --once) still need exclusive access.
         if any(vars(args).values()):
             raise
@@ -376,6 +472,23 @@ def launch(args, source):
         else:
             site = origin(SITE.read_text())
             current = version(APP.read_bytes())
+            if args.enable_mongodb_sync:
+                configure_mongodb()
+                return
+            if args.sync_mongodb:
+                do_sync()
+                return
+            if args.force_update:
+                while desktop_transfers():
+                    print("Waiting for current Telegram transfers before force update…", flush=True)
+                    time.sleep(5)
+                data = check_strict(site, current)
+                if data:
+                    atomic_write(APP, data)
+                    print(f"Installed v{version(data)}.", flush=True)
+                else:
+                    print("Force update complete; already up to date.")
+                return
             publish_status(marker, ["Checking for uploader updates…"])
             data = check(site, current)
             if not data and not args.check:
