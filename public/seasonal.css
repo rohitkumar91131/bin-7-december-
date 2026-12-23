@@ -1,0 +1,666 @@
+/* Theme palettes share the same component system; each date supplies only the occasion tokens. */
+html[data-occasion="new-year"] {
+  --bg: #0B1023;
+  --panel: #171F39;
+  --panel-raised: #202B48;
+  --inset: #10182D;
+  --input-bg: #0D152A;
+  --text: #FFF7E9;
+  --muted: #C0C9DD;
+  --line: #39476A;
+  --control-line: #8594B4;
+  --accent: #F6CF78;
+  --accent-hover: #FFE4A2;
+  --on-accent: #171D32;
+  --secondary: #2A3757;
+  --selected-bg: #36425D;
+  --link: #FFE0A0;
+  --festive-detail: #A88CFF;
+  --danger: #9A3046;
+  --danger-hover: #AD3850;
+  --danger-line: #AD3850;
+  --error: #FFACBA;
+  --success: #86E6B4;
+  --warning: #FFDA8B;
+  --info: #A9D9FF;
+  --viewer-bg: #080C17;
+  --overlay: rgba(3, 10, 7, .79);
+  --sticky-bg: rgba(10,16,35,.95);
+  --primary-gradient: linear-gradient(180deg, var(--accent-hover), var(--accent));
+  --page-gradient: radial-gradient(ellipse at 4% 0%, rgba(64,99,192,.31), transparent 44%), radial-gradient(ellipse at 100% 4%, rgba(129,70,215,.27), transparent 42%), radial-gradient(ellipse at 84% 100%, rgba(224,172,64,.12), transparent 48%), linear-gradient(135deg, #182747 0%, #0B1023 56%, #241A36 100%);
+  --folder-gradient: linear-gradient(145deg,#202B48,#171F39);
+  --card-shadow: 0 8px 24px rgba(0,0,0,.25);
+  --floating-shadow: 0 18px 54px rgba(0,0,0,.44);
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-dialog: 16px;
+  --brand-mark: "✦";
+  --brand-ring: #f6cf7888;
+  --brand-glow: #f6cf7830;
+  --accent-shadow: #f6cf7830;
+  --accent-shadow-strong: #f6cf7830;
+  --hover-line: #f6cf78;
+  --badge-bg: #0d152af0;
+  --initial-bg: #0b1023dd;
+  --loading-bg: #0b1023ef;
+  --error-bg: #301d2b;
+  --table-head: #263b66;
+  --secondary-hover: #35466a;
+  --accent-line: #c4a755;
+  --marquee-fill: rgba(246,207,120,.12);
+  --disabled-fg: #C0C9DD99;
+  --disabled-bg: #202B4899;
+}
+
+html[data-occasion="republic-day"] {
+  --bg: #0B1827;
+  --panel: #14283A;
+  --panel-raised: #1D3747;
+  --inset: #0E202F;
+  --input-bg: #0C1C2B;
+  --text: #FFF8EC;
+  --muted: #BFCCD6;
+  --line: #3A5262;
+  --control-line: #8297A5;
+  --accent: #FFB76C;
+  --accent-hover: #FFD099;
+  --on-accent: #17222B;
+  --secondary: #294353;
+  --selected-bg: #37463E;
+  --link: #FFD6A5;
+  --festive-detail: #5EC98A;
+  --danger: #9A3046;
+  --danger-hover: #AC3A50;
+  --danger-line: #AC3A50;
+  --error: #FFA8B4;
+  --success: #83E3A5;
+  --warning: #FFD58E;
+  --info: #9CCFF9;
+  --viewer-bg: #070F19;
+  --overlay: rgba(3, 10, 7, .79);
+  --sticky-bg: rgba(11,24,39,.95);
+  --primary-gradient: linear-gradient(180deg, var(--accent-hover), var(--accent));
+  --page-gradient: radial-gradient(ellipse at 4% 0%, rgba(225,121,33,.31), transparent 44%), radial-gradient(ellipse at 100% 4%, rgba(38,143,81,.27), transparent 42%), radial-gradient(ellipse at 84% 100%, rgba(40,96,181,.12), transparent 48%), linear-gradient(135deg,#202A36 0%,#0B1827 56%,#102B27 100%);
+  --folder-gradient: linear-gradient(145deg,#1D3747,#14283A);
+  --card-shadow: 0 8px 24px rgba(0,0,0,.25);
+  --floating-shadow: 0 18px 54px rgba(0,0,0,.44);
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-dialog: 16px;
+  --brand-mark: "✦";
+  --brand-ring: #ffd099aa;
+  --brand-glow: #ffb76c30;
+  --accent-shadow: #ffb76c30;
+  --accent-shadow-strong: #ffb76c30;
+  --hover-line: #ffb76c;
+  --badge-bg: #0c1c2bf0;
+  --initial-bg: #0b1827dd;
+  --loading-bg: #0b1827ef;
+  --error-bg: #301c25;
+  --table-head: #185347;
+  --secondary-hover: #355566;
+  --accent-line: #d59a56;
+  --marquee-fill: rgba(255,183,108,.12);
+  --disabled-fg: #BFCCD699;
+  --disabled-bg: #1D374799;
+}
+
+html[data-occasion="holi"] {
+  --bg: #170F29;
+  --panel: #25203D;
+  --panel-raised: #30284B;
+  --inset: #1C1730;
+  --input-bg: #170F28;
+  --text: #FFF7FF;
+  --muted: #D2C5E1;
+  --line: #58486E;
+  --control-line: #A18DBA;
+  --accent: #65E3DA;
+  --accent-hover: #A0FFF0;
+  --on-accent: #14272C;
+  --secondary: #403659;
+  --selected-bg: #294747;
+  --link: #A5F5EC;
+  --festive-detail: #F28BCF;
+  --danger: #A33054;
+  --danger-hover: #B43D62;
+  --danger-line: #B43D62;
+  --error: #FFACC0;
+  --success: #91E7AB;
+  --warning: #FFDA79;
+  --info: #B2CEFF;
+  --viewer-bg: #100B19;
+  --overlay: rgba(3, 10, 7, .79);
+  --sticky-bg: rgba(23,15,41,.95);
+  --primary-gradient: linear-gradient(180deg, var(--accent-hover), var(--accent));
+  --page-gradient: radial-gradient(ellipse at 4% 0%, rgba(197,50,154,.31), transparent 44%), radial-gradient(ellipse at 100% 4%, rgba(38,176,185,.27), transparent 42%), radial-gradient(ellipse at 84% 100%, rgba(243,181,55,.12), transparent 48%), linear-gradient(135deg,#29183F 0%,#170F29 56%,#24172D 100%);
+  --folder-gradient: linear-gradient(145deg,#30284B,#25203D);
+  --card-shadow: 0 8px 24px rgba(0,0,0,.25);
+  --floating-shadow: 0 18px 54px rgba(0,0,0,.44);
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-dialog: 16px;
+  --brand-mark: "✦";
+  --brand-ring: #65e3da99;
+  --brand-glow: #65e3da30;
+  --accent-shadow: #65e3da30;
+  --accent-shadow-strong: #65e3da30;
+  --hover-line: #65e3da;
+  --badge-bg: #170f28f0;
+  --initial-bg: #170f29dd;
+  --loading-bg: #170f29ef;
+  --error-bg: #321b2a;
+  --table-head: #36525b;
+  --secondary-hover: #51436d;
+  --accent-line: #65cfc4;
+  --marquee-fill: rgba(101,227,218,.12);
+  --disabled-fg: #D2C5E199;
+  --disabled-bg: #30284B99;
+}
+
+html[data-occasion="april-fools"] {
+  --bg: #181127;
+  --panel: #272039;
+  --panel-raised: #352A48;
+  --inset: #20172E;
+  --input-bg: #1A1228;
+  --text: #FFF9F2;
+  --muted: #D4C6DF;
+  --line: #58446C;
+  --control-line: #A993BE;
+  --accent: #C4F477;
+  --accent-hover: #E2FFA1;
+  --on-accent: #202A19;
+  --secondary: #453652;
+  --selected-bg: #34432E;
+  --link: #D7FF9C;
+  --festive-detail: #FFAD62;
+  --danger: #A02F4D;
+  --danger-hover: #B13A59;
+  --danger-line: #B13A59;
+  --error: #FFACBE;
+  --success: #91E5BA;
+  --warning: #FFDB86;
+  --info: #B6D4FF;
+  --viewer-bg: #110B18;
+  --overlay: rgba(3, 10, 7, .79);
+  --sticky-bg: rgba(24,17,39,.95);
+  --primary-gradient: linear-gradient(180deg, var(--accent-hover), var(--accent));
+  --page-gradient: radial-gradient(ellipse at 4% 0%, rgba(125,65,193,.31), transparent 44%), radial-gradient(ellipse at 100% 4%, rgba(239,112,45,.27), transparent 42%), radial-gradient(ellipse at 84% 100%, rgba(145,205,58,.12), transparent 48%), linear-gradient(135deg,#302044 0%,#181127 56%,#2C172E 100%);
+  --folder-gradient: linear-gradient(145deg,#352A48,#272039);
+  --card-shadow: 0 8px 24px rgba(0,0,0,.25);
+  --floating-shadow: 0 18px 54px rgba(0,0,0,.44);
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-dialog: 16px;
+  --brand-mark: "✷";
+  --brand-ring: #c4f47799;
+  --brand-glow: #c4f47730;
+  --accent-shadow: #c4f47730;
+  --accent-shadow-strong: #c4f47730;
+  --hover-line: #c4f477;
+  --badge-bg: #1a1228f0;
+  --initial-bg: #181127dd;
+  --loading-bg: #181127ef;
+  --error-bg: #321b2a;
+  --table-head: #43364e;
+  --secondary-hover: #584461;
+  --accent-line: #a7ca65;
+  --marquee-fill: rgba(196,244,119,.12);
+  --disabled-fg: #D4C6DF99;
+  --disabled-bg: #352A4899;
+}
+
+html[data-occasion="diwali"] {
+  --bg: #20111C;
+  --panel: #301E2B;
+  --panel-raised: #402736;
+  --inset: #261622;
+  --input-bg: #20131F;
+  --text: #FFF5E6;
+  --muted: #E1C9C9;
+  --line: #62434D;
+  --control-line: #AD8A94;
+  --accent: #FFC66C;
+  --accent-hover: #FFE0A3;
+  --on-accent: #30201E;
+  --secondary: #513442;
+  --selected-bg: #513B2C;
+  --link: #FFDE9B;
+  --festive-detail: #E891B6;
+  --danger: #982C43;
+  --danger-hover: #AE3850;
+  --danger-line: #AE3850;
+  --error: #FFABB3;
+  --success: #96E2AC;
+  --warning: #FFDC8E;
+  --info: #B9D5FF;
+  --viewer-bg: #130C14;
+  --overlay: rgba(3, 10, 7, .79);
+  --sticky-bg: rgba(32,17,28,.95);
+  --primary-gradient: linear-gradient(180deg, var(--accent-hover), var(--accent));
+  --page-gradient: radial-gradient(ellipse at 4% 0%, rgba(155,47,75,.31), transparent 44%), radial-gradient(ellipse at 100% 4%, rgba(202,110,35,.27), transparent 42%), radial-gradient(ellipse at 84% 100%, rgba(240,180,73,.12), transparent 48%), linear-gradient(135deg,#3B1C2B 0%,#20111C 56%,#29192C 100%);
+  --folder-gradient: linear-gradient(145deg,#402736,#301E2B);
+  --card-shadow: 0 8px 24px rgba(0,0,0,.25);
+  --floating-shadow: 0 18px 54px rgba(0,0,0,.44);
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-dialog: 16px;
+  --brand-mark: "✧";
+  --brand-ring: #ffc66c99;
+  --brand-glow: #ffc66c30;
+  --accent-shadow: #ffc66c30;
+  --accent-shadow-strong: #ffc66c30;
+  --hover-line: #ffc66c;
+  --badge-bg: #20131ff0;
+  --initial-bg: #20111cdd;
+  --loading-bg: #20111cef;
+  --error-bg: #341a23;
+  --table-head: #57352e;
+  --secondary-hover: #684252;
+  --accent-line: #d2a45b;
+  --marquee-fill: rgba(255,198,108,.12);
+  --disabled-fg: #E1C9C999;
+  --disabled-bg: #40273699;
+}
+
+html[data-occasion="christmas"] {
+  --bg: #091B16;
+  --panel: #142F25;
+  --panel-raised: #1C3A2E;
+  --inset: #0D211B;
+  --input-bg: #0B2119;
+  --text: #FFF8E9;
+  --muted: #BDCBBF;
+  --line: #355447;
+  --control-line: #6A8A78;
+  --accent: #F2C66D;
+  --accent-hover: #FFDB8B;
+  --on-accent: #19251B;
+  --secondary: #274638;
+  --selected-bg: #304638;
+  --link: #F6D991;
+  --festive-detail: #B92E45;
+  --danger: #95283B;
+  --danger-hover: #AC3247;
+  --danger-line: #AC3247;
+  --error: #FF9DAA;
+  --success: #80E1AA;
+  --warning: #FFD68B;
+  --info: #A8DCF1;
+  --viewer-bg: #080D0B;
+  --overlay: rgba(3, 10, 7, .79);
+  --sticky-bg: rgba(10,29,22,.94);
+  --primary-gradient: linear-gradient(180deg, var(--accent-hover), var(--accent));
+  --page-gradient: radial-gradient(ellipse at 5% 0%, rgba(44,113,75,.32), transparent 42%), radial-gradient(ellipse at 100% 0%, rgba(159,39,62,.28), transparent 35%), radial-gradient(ellipse at 85% 100%, rgba(204,155,61,.09), transparent 48%), linear-gradient(135deg,#112E24 0%,#091B16 55%,#27141A 100%);
+  --folder-gradient: linear-gradient(145deg,#1C3A2E,#142F25);
+  --card-shadow: 0 8px 24px rgba(0,0,0,.25);
+  --floating-shadow: 0 18px 54px rgba(0,0,0,.44);
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-dialog: 16px;
+  --brand-mark: "✦";
+  --brand-ring: #f2c66d88;
+  --brand-glow: #f2c66d30;
+  --accent-shadow: #f2c66d30;
+  --accent-shadow-strong: #f2c66d30;
+  --hover-line: #d6b867;
+  --badge-bg: #0b2119ef;
+  --initial-bg: #091b16d9;
+  --loading-bg: #091b16ef;
+  --error-bg: #301e20;
+  --table-head: #185347;
+  --secondary-hover: #31523f;
+  --accent-line: #c9a958;
+  --marquee-fill: rgba(242,198,109,.12);
+  --disabled-fg: #BDCBBF99;
+  --disabled-bg: #1C3A2E99;
+}
+
+html[data-occasion] body {
+  color: var(--text);
+  background-color: var(--bg);
+  background-image: var(--page-gradient);
+  background-repeat: no-repeat;
+  background-size: cover;
+  min-height: 100vh;
+  min-height: 100dvh;
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+html[data-occasion] a[href]:not(#viewTelegram) { color: var(--link); }
+
+html[data-occasion] :where(button, a[href], input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+html[data-occasion] header {
+  color: var(--text);
+  background: var(--sticky-bg);
+  border-color: var(--line);
+  backdrop-filter: blur(14px);
+}
+html[data-occasion] .head { position: relative; }
+html[data-occasion] .brand { color: var(--text); font-size: 22px; line-height: 1.2; }
+html[data-occasion] .brand::after {
+  content: var(--brand-mark);
+  align-self: flex-start;
+  margin: 1px 0 0 -5px;
+  color: var(--accent);
+  font-size: 12px;
+  text-shadow: 0 0 12px var(--brand-ring);
+}
+html[data-occasion="republic-day"] .brand { position: relative; padding-bottom: 4px; }
+html[data-occasion="republic-day"] .brand::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -5px;
+  width: 70px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #FF9933 0 33%, #FFF8EC 33% 66%, #138808 66%);
+  box-shadow: none;
+}
+html[data-occasion="holi"] .brand::after { color: var(--festive-detail); }
+html[data-occasion="april-fools"] .brand::after { color: var(--festive-detail); transform: rotate(-9deg); }
+html[data-occasion="diwali"] .brand::after { color: var(--accent); }
+html[data-occasion] .brand-icon {
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--brand-ring);
+  box-shadow: 0 0 14px var(--brand-glow);
+}
+html[data-occasion] .sub,
+html[data-occasion] .meta,
+html[data-occasion] .path,
+html[data-occasion] .status,
+html[data-occasion] .selection-count { color: var(--muted); }
+
+html[data-occasion] .panel,
+html[data-occasion] .card,
+html[data-occasion] .folder-panel,
+html[data-occasion] .login,
+html[data-occasion] .modalbox,
+html[data-occasion] .share-dialog,
+html[data-occasion] .media-editor {
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: var(--card-shadow);
+}
+html[data-occasion] #toolbar {
+  background: var(--sticky-bg);
+  border-color: var(--line);
+  backdrop-filter: blur(14px);
+}
+html[data-occasion] .settings-menu,
+html[data-occasion] .selection-context-menu,
+html[data-occasion] .media-menu {
+  color: var(--text);
+  background: var(--panel-raised);
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-dialog);
+  box-shadow: var(--floating-shadow);
+}
+html[data-occasion] .settings-divider { background: color-mix(in srgb, var(--control-line) 40%, transparent); }
+html[data-occasion] .settings-menu button { border-radius: 10px; }
+html[data-occasion] .settings-menu button:hover,
+html[data-occasion] .selection-context-menu button:hover,
+html[data-occasion] .media-menu button:hover { background: var(--secondary); }
+html[data-occasion] #toolbar,
+html[data-occasion] .panel,
+html[data-occasion] .folder-panel { border-color: var(--line); }
+
+html[data-occasion] button,
+html[data-occasion] .view-tab {
+  min-height: 40px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  background: var(--secondary);
+  font-weight: 650;
+  transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease;
+}
+html[data-occasion] button:hover { border-color: var(--accent); background: var(--secondary-hover); }
+html[data-occasion] button:disabled { border-color: var(--line); color: var(--disabled-fg); background: var(--disabled-bg); }
+html[data-occasion] button:not(.secondary):not(.danger):not(.settings-toggle):not(.share-file):not(.view-tab):not(.folder-item):not(.folder-crumb):not(.selection-context-menu button):not(.media-menu button) {
+  color: var(--on-accent);
+  border-color: var(--accent);
+  background: var(--primary-gradient);
+}
+html[data-occasion] button:not(.secondary):not(.danger):not(.settings-toggle):not(.share-file):not(.view-tab):not(.folder-item):not(.folder-crumb):hover {
+  color: var(--on-accent);
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+  box-shadow: 0 3px 14px var(--accent-shadow);
+}
+html[data-occasion] button.secondary,
+html[data-occasion] .view-tab,
+html[data-occasion] .share-file { color: var(--text); background: var(--secondary); }
+html[data-occasion] button.danger { color: var(--text); border-color: var(--danger-line); background: var(--danger); }
+html[data-occasion] button.danger:hover { background: var(--danger-hover); }
+html[data-occasion] #galleryTab[aria-selected="true"],
+html[data-occasion] #likesTab[aria-selected="true"],
+html[data-occasion] .view-tab.active {
+  color: var(--on-accent);
+  border-color: var(--accent);
+  background: var(--primary-gradient);
+  box-shadow: 0 0 14px var(--brand-glow);
+}
+html[data-occasion] #likesCount,
+html[data-occasion] .like-toggle[aria-pressed="true"] { color: var(--error); }
+html[data-occasion] .settings-toggle { background: transparent; border-color: transparent; }
+html[data-occasion] .settings-toggle:hover,
+html[data-occasion] .settings-toggle[aria-expanded="true"] { background: var(--secondary); border-color: var(--accent); }
+html[data-occasion] .settings-action[aria-checked="true"] { background: var(--selected-bg); border-color: var(--accent); }
+html[data-occasion] #resumeGallery[aria-checked="true"] #resumeGalleryStatus,
+html[data-occasion] #sortNewFiles[aria-checked="true"] #sortNewFilesStatus { color: var(--on-accent); background: var(--accent); }
+html[data-occasion] #frontendUpdateStatus { color: var(--link); }
+html[data-occasion] #frontendUpdate.update-available { background: #203c39; box-shadow: inset 0 0 0 1px #418776; }
+html[data-occasion] #frontendUpdate.update-available small:last-child { color: var(--success); }
+html[data-occasion] .storage-menu-summary { color: var(--link); background: var(--inset); border-color: var(--line); }
+
+html[data-occasion] input,
+html[data-occasion] select,
+html[data-occasion] textarea,
+html[data-occasion] .folder-picker select,
+html[data-occasion] #galleryDate {
+  color: var(--text);
+  background: var(--input-bg);
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius-control);
+  accent-color: var(--accent);
+}
+html[data-occasion] input::placeholder,
+html[data-occasion] textarea::placeholder,
+html[data-occasion] input::placeholder { color: color-mix(in srgb, var(--muted) 65%, transparent); }
+html[data-occasion] input[type="checkbox"],
+html[data-occasion] input[type="radio"] { accent-color: var(--accent); }
+html[data-occasion] #toolbar .search,
+html[data-occasion] #toolbar .gallery-date-filter { color: var(--muted); }
+html[data-occasion] .view-tabs { padding: 3px; border: 1px solid var(--line); border-radius: 13px; background: var(--inset); }
+html[data-occasion] .view-tab { border-color: transparent; }
+html[data-occasion] .gallery-date-value { color: var(--text); }
+
+html[data-occasion] .grid { gap: 16px; }
+html[data-occasion] .card {
+  overflow: hidden;
+  background: var(--panel);
+  border-radius: var(--radius-card);
+  transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease;
+}
+html[data-occasion] .card.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-color: var(--accent);
+  background: var(--selected-bg);
+}
+html[data-occasion] .card:hover { border-color: var(--hover-line); box-shadow: var(--card-shadow); }
+html[data-occasion] .card .info { background: var(--panel); }
+html[data-occasion] .name { color: var(--text); font-size: 14px; font-weight: 600; }
+html[data-occasion] .date { color: var(--text); background: var(--badge-bg); border: 1px solid color-mix(in srgb, var(--control-line) 47%, transparent); font-variant-numeric: tabular-nums; }
+html[data-occasion] .like-toggle { color: color-mix(in srgb, var(--text) 82%, var(--error)); background: var(--badge-bg); }
+html[data-occasion] .like-toggle[aria-pressed="true"] { color: var(--error); }
+html[data-occasion] .card-select-handle { background: var(--badge-bg); }
+html[data-occasion] .card.selected .card-select-handle { color: var(--on-accent); border-color: var(--accent); background: var(--accent); }
+html[data-occasion] .card-hide { color: var(--text); background: var(--secondary); }
+html[data-occasion] .card-hide:hover { color: var(--on-accent); background: var(--accent); }
+html[data-occasion] .selection-marquee { border-color: var(--accent); background: var(--marquee-fill); }
+html[data-occasion] .thumb-placeholder,
+html[data-occasion] body.previews-hidden .media::after { color: var(--muted); background: var(--panel-raised); }
+html[data-occasion] .media .share-file { color: var(--text); border-color: color-mix(in srgb, var(--control-line) 53%, transparent); background: var(--badge-bg); }
+@media (hover: hover) and (pointer: fine) {
+  html[data-occasion] .card:hover { transform: translateY(-2px); }
+}
+
+html[data-occasion] .folder-panel { background: var(--panel); border-top-color: color-mix(in srgb, var(--control-line) 53%, transparent); }
+html[data-occasion] .folder-heading strong { color: var(--text); font-size: 16px; }
+html[data-occasion] .folder-breadcrumbs { color: var(--muted); }
+html[data-occasion] .folder-crumb { color: var(--link); }
+html[data-occasion] .folder-item {
+  color: var(--text);
+  background: var(--folder-gradient);
+  border-color: var(--line);
+  border-radius: var(--radius-card);
+}
+html[data-occasion] .folder-item:hover { border-color: var(--accent); }
+html[data-occasion] .folder-card .folder-item { min-height: 72px; }
+html[data-occasion] .folder-initial {
+  padding: 1px 4px;
+  border-radius: 5px;
+  color: var(--accent);
+  background: var(--initial-bg);
+  text-shadow: none;
+}
+html[data-occasion] .folder-icon-setting-row { background: var(--panel-raised); border-color: var(--line); }
+html[data-occasion] .folder-icon-setting-row:focus-within { border-color: var(--accent); }
+
+html[data-occasion] .veil { background: var(--overlay); padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); }
+html[data-occasion] .login,
+html[data-occasion] .modalbox,
+html[data-occasion] .share-dialog,
+html[data-occasion] .media-editor {
+  color: var(--text);
+  background: var(--panel);
+  border-color: color-mix(in srgb, var(--control-line) 53%, transparent);
+  border-radius: var(--radius-dialog);
+  box-shadow: var(--floating-shadow);
+}
+html[data-occasion] .modalbar { background: var(--panel); border-color: var(--line); }
+html[data-occasion] .modalbar strong,
+html[data-occasion] .login h2 { color: var(--text); font-size: 17px; }
+html[data-occasion] .error,
+html[data-occasion] .action-toast[data-kind="error"] { color: var(--error); }
+html[data-occasion] .full,
+html[data-occasion] .pdf-viewer,
+html[data-occasion] .edit-stage { background-color: var(--viewer-bg); }
+html[data-occasion] .pdf-viewer { border: 1px solid var(--line); }
+html[data-occasion] .csv-scroll { border-color: var(--line); }
+html[data-occasion] .csv-scroll th { color: var(--text); background: var(--table-head); }
+html[data-occasion] .csv-scroll td { color: var(--text); background: var(--panel); border-color: var(--line); }
+html[data-occasion] .csv-scroll tr:nth-child(even) td { background: var(--panel-raised); }
+html[data-occasion] #photoDetails details,
+html[data-occasion] .change-card,
+html[data-occasion] .new-items-file-row,
+html[data-occasion] .json-parsing-progress { color: var(--text); background: var(--inset); border-color: var(--line); }
+html[data-occasion] #photoDetails summary,
+html[data-occasion] #photoDetails a { color: var(--link); }
+html[data-occasion] #previewDownloads .edit-media { color: var(--link); background: var(--secondary); }
+html[data-occasion] #previewDownloads .edit-media:hover { color: var(--on-accent); background: var(--accent); }
+html[data-occasion] #photoDetails dl { border-color: var(--line); }
+html[data-occasion] .json-progress-track { stroke: var(--line); }
+html[data-occasion] .json-progress-arc { stroke: var(--accent); }
+html[data-occasion] .json-progress-ring text { fill: var(--text); }
+html[data-occasion] .selection-context-menu strong,
+html[data-occasion] .change-date,
+html[data-occasion] .json-parsing-progress span { color: var(--muted); }
+
+html[data-occasion] .activity.is-loading { color: var(--text); background: var(--loading-bg); }
+html[data-occasion] .activity .status,
+html[data-occasion] #backgroundSyncStatus,
+html[data-occasion] #telegramQueueStatus { color: var(--info); }
+html[data-occasion] #telegramQueueStatus {
+  width: fit-content;
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--control-line) 53%, transparent);
+  border-radius: 10px;
+  background: var(--inset);
+}
+html[data-occasion] .new-items-suggestion { color: var(--text); border-color: var(--accent-line); background: var(--panel); }
+html[data-occasion] .action-toast {
+  color: var(--text);
+  border-color: var(--line);
+  border-left: 3px solid var(--accent);
+  background: var(--panel-raised);
+  box-shadow: var(--floating-shadow);
+}
+html[data-occasion] .action-toast[data-kind="working"] { border-left-color: var(--accent); }
+html[data-occasion] .action-toast[data-kind="error"] { border-left-color: var(--error); background: var(--error-bg); }
+html[data-occasion] #dropOverlay:not([hidden]) { color: var(--text); background: var(--loading-bg); border-color: var(--accent); }
+html[data-occasion] #uploadPanel:not([hidden]) { color: var(--text); background: var(--panel-raised); border-color: var(--line); }
+
+html[data-occasion] .media-editor::backdrop { background: var(--overlay); }
+html[data-occasion] .media-editor select { color: var(--text); background: var(--secondary); border: 1px solid var(--control-line); }
+html[data-occasion] .crop-frame i::before { background: var(--accent); border-color: var(--text); }
+html[data-occasion] .media-editor p { color: var(--muted); }
+html[data-occasion] .card-updated { animation-name: seasonal-card-updated-flash; }
+@keyframes seasonal-card-updated-flash {
+  0%, 35% { outline: 3px solid var(--accent); box-shadow: 0 0 24px var(--accent-shadow-strong); }
+  100% { outline: 3px solid transparent; box-shadow: none; }
+}
+html[data-occasion] #viewTelegram { color: #d9f1ff; background: #193649; }
+html[data-occasion] #viewTelegram:hover { background: #224962; }
+
+html[data-occasion] body.uploader-page { color: var(--text); }
+html[data-occasion] body.uploader-page header { background: var(--sticky-bg); }
+html[data-occasion] body.uploader-page nav a,
+html[data-occasion] body.uploader-page summary { color: var(--link); }
+html[data-occasion] body.uploader-page nav a:first-child { color: var(--text); }
+html[data-occasion] body.uploader-page nav img { width: 42px !important; height: 42px; border: 1px solid var(--brand-ring); border-radius: 50%; box-shadow: 0 0 14px var(--brand-glow); }
+html[data-occasion] body.uploader-page main > .panel {
+  padding: clamp(16px, 4vw, 28px);
+  border-radius: 18px;
+  background: var(--panel);
+  box-shadow: var(--floating-shadow);
+}
+html[data-occasion] body.uploader-page .primary { color: var(--on-accent); background: var(--primary-gradient); }
+html[data-occasion] body.uploader-page button { color: var(--text); background: var(--secondary); border-color: var(--control-line); }
+html[data-occasion] body.uploader-page button[aria-pressed="true"] { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+html[data-occasion] body.uploader-page .command { color: var(--text); background: var(--inset); border-color: var(--line); }
+html[data-occasion] body.uploader-page .command button { color: var(--link); background: var(--secondary); }
+html[data-occasion] body.uploader-page code { color: var(--success); }
+html[data-occasion] body.uploader-page aside { color: var(--text); background: var(--panel-raised); border-left-color: var(--accent); }
+html[data-occasion] body.uploader-page li::marker,
+html[data-occasion] body.uploader-page b { color: var(--link); }
+
+@media (max-width: 560px) {
+  html[data-occasion] .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  html[data-occasion] .brand { font-size: 19px; }
+  html[data-occasion] .brand-icon { width: 38px; height: 38px; }
+  html[data-occasion] .settings-menu { max-height: calc(100dvh - 112px); }
+  html[data-occasion] .folder-card .folder-item { min-height: 72px; }
+  html[data-occasion] .modalbox,
+  html[data-occasion] .login { max-height: calc(100dvh - 32px); overflow: auto; }
+  html[data-occasion] .full { max-height: calc(100dvh - 190px); }
+  html[data-occasion] .media-editor { max-height: calc(100dvh - 24px); overflow: auto; }
+}
+
+@media (hover: none) {
+  html[data-occasion] .card:hover { transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-occasion] *,
+  html[data-occasion] *::before,
+  html[data-occasion] *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+  html[data-occasion] #waiting,
+  html[data-occasion] #modalWaiting,
+  html[data-occasion] #syncIcon[src$=".gif"] { visibility: hidden; }
+}
+
+@media (forced-colors: active) {
+  html[data-occasion] :where(button, a[href], input, select, textarea, [tabindex]):focus-visible { outline-color: Highlight; }
+}
