@@ -162,6 +162,14 @@ body.previews-hidden .media .thumb{visibility:hidden}body.previews-hidden .media
 #searchHeading .settings-toggle img { width: 21px; height: 21px; }
 #searchHeading .settings-menu { right: auto; left: -40px; width: min(290px, calc(100vw - 64px)); }
 
+@media(min-width:561px){
+  #toolbar .search{display:grid;grid-template-columns:minmax(0,1fr) 154px;grid-template-rows:auto auto;align-items:end;gap:5px 14px}
+  #toolbar #searchHeading{display:contents}
+  #toolbar #searchHeading>label:first-child{grid-column:1;grid-row:1}
+  #toolbar #searchHeading>.gallery-date-filter{grid-column:2;grid-row:1/span 2}
+  #toolbar #query{grid-column:1;grid-row:2;width:100%;min-width:0}
+}
+
 .share-file { display: grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0; border-radius: 50%; color: white; }
 .file-info-box { width: min(560px, 100%); }
 #fileInfoRows { display: grid; grid-template-columns: minmax(90px, 25%) minmax(0, 1fr); gap: 8px 14px; margin: 16px 0 0; overflow-wrap: anywhere; }
