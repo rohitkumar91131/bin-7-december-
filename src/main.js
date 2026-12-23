@@ -231,6 +231,18 @@ const request = indexedDB.open(DB_NAME, 3);
   request.onerror = () => reject(request.error);
 });
 
+// Gallery metadata and cached previews are the user's durable local index. Ask
+// the browser to protect this origin from automatic storage eviction.
+async function protectLocalStorage() {
+  if (!navigator.storage?.persist || await navigator.storage.persisted?.()) return;
+  try {
+    const persisted = await navigator.storage.persist();
+    if (!persisted) console.info("Browser storage remains eligible for automatic eviction.");
+  } catch (error) {
+    console.warn("Could not request persistent browser storage", error);
+  }
+}
+
 async function dbRequest(storeName, mode, method, value) {
   const db = await dbReady;
   return new Promise((resolve, reject) => {
@@ -1305,6 +1317,7 @@ async function restoreGalleryView(view) {
 }
 
 async function activateTelegram(user) {
+  await protectLocalStorage();
   $("#login").classList.add("hidden");
   $("#toolbar").classList.remove("hidden");
   $("#accountActions").classList.remove("hidden");
