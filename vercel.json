@@ -1,6 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "rewrites": [{ "source": "/download-uploader", "destination": "/download-uploader.html" }],
+  "rewrites": [
+    { "source": "/download-uploader", "destination": "/download-uploader.html" },
+    { "source": "/christmas-theme", "destination": "/index.html" }
+  ],
   "headers": [
     { "source": "/", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
     { "source": "/index.html", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] },
