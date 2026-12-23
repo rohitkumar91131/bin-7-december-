@@ -19,6 +19,41 @@
     var(--bg);
   font-family:Georgia,"Palatino Linotype",serif;
 }
+.christmas-theme body::before,.christmas-theme body::after{
+  content:"";
+  position:fixed;
+  inset:-100vh 0 0;
+  z-index:4;
+  pointer-events:none;
+  background-repeat:repeat;
+  will-change:transform;
+}
+.christmas-theme body::before{
+  opacity:.62;
+  background-image:
+    radial-gradient(2px 2px at 24px 38px,#fff 98%,transparent),
+    radial-gradient(3px 3px at 112px 91px,#fff 98%,transparent),
+    radial-gradient(2px 2px at 183px 17px,#fff 98%,transparent),
+    radial-gradient(2px 2px at 239px 133px,#fff 98%,transparent);
+  background-size:260px 170px;
+  animation:christmas-snowfall 11s linear infinite;
+}
+.christmas-theme body::after{
+  opacity:.38;
+  background-image:
+    radial-gradient(3px 3px at 55px 67px,#fff 98%,transparent),
+    radial-gradient(2px 2px at 143px 26px,#fff 98%,transparent),
+    radial-gradient(3px 3px at 224px 116px,#fff 98%,transparent);
+  background-size:290px 190px;
+  animation:christmas-snowfall 17s linear infinite;
+}
+@keyframes christmas-snowfall{
+  from{transform:translateY(0)}
+  to{transform:translateY(100vh)}
+}
+@media(prefers-reduced-motion:reduce){
+  .christmas-theme body::before,.christmas-theme body::after{animation:none;inset:0}
+}
 .christmas-theme header{
   background:#10251ded;
   border-bottom-color:#54744d;
