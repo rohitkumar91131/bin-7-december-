@@ -18,18 +18,13 @@ import "./overrides.css";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-// Keep the seasonal theme aligned with the app's India-local date.
+// The Christmas look is a dedicated preview route inside the web app.
 function syncSeasonalTheme() {
-  const now = new Date();
-  const indiaDate = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
-  }).format(now);
-  const isChristmas = indiaDate.endsWith("-12-25") || location.pathname === "/christmas-theme";
+  const isChristmas = location.pathname.replace(/\/$/, "") === "/christmas-theme";
   document.documentElement.classList.toggle("christmas-theme", isChristmas);
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", isChristmas ? "#10251d" : "#111318");
 }
 syncSeasonalTheme();
-setInterval(syncSeasonalTheme, 60_000);
 
 const BIN_CHAT_ID = "-1005959711219";
 const JSON_CHAT_ID = "-1005818508537";
