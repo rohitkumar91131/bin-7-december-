@@ -287,7 +287,8 @@ async def run(site, current, args, marker):
             return True
 
         await backup.upload(ROOT, args.folders, watcher.done, args.credentials, setup,
-                            redo=getattr(args, 'redo_thumbnails', False), repair_batch=50 if args.once else None)
+                            redo=getattr(args, 'redo_thumbnails', False), repair_batch=50 if args.once else None,
+                            types=getattr(args, 'types', False))
         if watcher.done():
             return watcher.result()
     finally:
@@ -314,6 +315,7 @@ def main():
     parser.add_argument("--install", metavar="HTTPS_ORIGIN")
     parser.add_argument("--credentials", action="store_true", help="Enter API ID and hash again")
     parser.add_argument("--folders", action="store_true", help="Choose folders again")
+    parser.add_argument("--types", action="store_true", help="Choose which file types to upload")
     parser.add_argument("--once", action="store_true", help="Exit after one scan")
     parser.add_argument("--check", action="store_true", help="Only check for updates")
     parser.add_argument("--status", action="store_true", help="View desktop upload progress without starting a backup")
@@ -321,7 +323,7 @@ def main():
     parser.add_argument("--redo-thumbnails", action="store_true", help="Repair missing thumbnails for existing backups only")
     args = parser.parse_args()
     if args.redo_thumbnails:
-        if args.install or args.check or args.folders or args.credentials or args.status or args.current_upload:
+        if args.install or args.check or args.folders or args.types or args.credentials or args.status or args.current_upload:
             parser.error("Use --redo-thumbnails on its own.")
         args.once = True
         if not APP.exists() or not SITE.exists():
@@ -378,7 +380,7 @@ def launch(args, source):
             data = check(site, current)
             if not data and not args.check:
                 data = asyncio.run(run(site, current, args, marker))
-                args.folders = args.credentials = False
+                args.folders = args.types = args.credentials = False
             if data:
                 atomic_write(APP, data)
                 print(f"Installed v{version(data)}.", flush=True)
@@ -390,7 +392,7 @@ def launch(args, source):
                 return
     if idle and not asyncio.run(idle_updates(site, current, marker)):
         return
-    flags = [flag for flag in ("once", "folders", "credentials", "redo_thumbnails") if getattr(args, flag)]
+    flags = [flag for flag in ("once", "folders", "types", "credentials", "redo_thumbnails") if getattr(args, flag)]
     command = [sys.executable, "-I", str(APP), *("--" + f.replace("_", "-") for f in flags)]
     if os.name == "nt":
         # execv on Windows can lose the terminal and mishandle spaces in paths.

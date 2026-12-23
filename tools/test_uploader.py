@@ -170,7 +170,7 @@ class ReleaseTests(unittest.TestCase):
                                     "bean-uploader.service"], check=True)
 
     def test_once_never_enables_automatic_backup(self):
-        async def upload(root, folders, updating, credentials, setup, redo=False, repair_batch=None):
+        async def upload(root, folders, updating, credentials, setup, redo=False, repair_batch=None, types=False):
             self.assertEqual(repair_batch, 50)
             self.assertFalse(setup(first_setup=False))
 
@@ -302,6 +302,18 @@ class FolderPickerTests(unittest.TestCase):
         with patch("builtins.print") as log:
             self.assertEqual(list(backup.files([str(missing)], self.root)), [])
             self.assertIsInstance(log.call_args.args[0], FileNotFoundError)
+
+    def test_default_file_types_exclude_source_and_keep_modern_images(self):
+        folder = self.base / "formats"
+        folder.mkdir()
+        expected = ("photo.svg", "photo.avif", "photo.jpg", "clip.mp4", "sound.flac",
+                    "notes.pdf", "table.csv", "page.html", "book.epub")
+        for name in (*expected, "app.js", "component.tsx", "style.css", "bundle.zip"):
+            (folder / name).write_bytes(b"data")
+        selected = {path.name for path in backup.files([str(folder)], self.root)}
+        self.assertEqual(selected, set(expected))
+        all_selected = {path.name for path in backup.files([str(folder)], self.root, all_files=True)}
+        self.assertEqual(len(all_selected), len(expected) + 4)
 
     def test_sorted_visible_and_multiple(self):
         self.assertEqual([p.name for p in backup.discover_folders([self.base], self.root)],

@@ -33,6 +33,14 @@ DOWNLOAD_SUFFIXES = (".crdownload", ".part", ".partial", ".download", ".opdownlo
                      ".tmp", ".temp", ".aria2", ".filepart", ".!ut", ".!qb", ".bc!",
                      ".td", ".td.cfg", ".ytdl", ".crswap")
 SIDECARS = (".aria2", ".part", ".crdownload", ".download", ".td.cfg", ".ytdl")
+# Common personal media and documents. Source code, dependencies and archives are
+# deliberately opt-in so selecting a broad folder does not back up a project tree.
+DEFAULT_EXTENSIONS = set("""
+jpg jpeg jpe png webp gif bmp tif tiff avif heic heif ico jxl svg
+mp4 mov mkv webm avi m4v 3gp mpeg mpg ts m2ts flv wmv ogv
+mp3 m4a aac wav flac ogg opus wma aiff aif alac amr
+pdf doc docx odt rtf txt md csv xls xlsx ods ppt pptx odp html htm xhtml epub
+""".split())
 
 
 def temporary(path):
@@ -267,7 +275,7 @@ def choose_folders(root):
     return [str(path) for path in folders]
 
 
-def scan_entries(folders, root, denied, status, cancelled):
+def scan_entries(folders, root, denied, status, cancelled, all_files=False):
     """Read each directory once, reusing the stat result for every regular file."""
     stack = [Path(name) for name in reversed(folders)]
     seen = set()
@@ -299,6 +307,8 @@ def scan_entries(folders, root, denied, status, cancelled):
                             continue
                         if not entry.is_file(follow_symlinks=False):
                             continue
+                        if not all_files and path.suffix.lower().lstrip(".") not in DEFAULT_EXTENSIONS:
+                            continue
                         info = entry.stat(follow_symlinks=False)
                         if stat.S_ISREG(info.st_mode) and os.access(path, os.R_OK):
                             yield path, stat_key(info)
@@ -312,19 +322,19 @@ def scan_entries(folders, root, denied, status, cancelled):
             print(error)
 
 
-def files(folders, root, denied=None):
-    entries = scan_entries(folders, root, denied if denied is not None else set(), {}, threading.Event())
+def files(folders, root, denied=None, all_files=False):
+    entries = scan_entries(folders, root, denied if denied is not None else set(), {}, threading.Event(), all_files)
     for path, _ in entries:
         yield path
 
 
-async def scan_pending(db, folders, root, history, denied, updating, *, known=None):
+async def scan_pending(db, folders, root, history, denied, updating, *, known=None, all_files=False):
     pending = {}
     checked = backed_up = pending_bytes = 0
     status = {"folder": "Starting…", "downloads": set()}
     started = time.monotonic()
     cancelled = threading.Event()
-    entries = scan_entries(folders, root, denied, status, cancelled)
+    entries = scan_entries(folders, root, denied, status, cancelled, all_files)
 
     def report(label):
         elapsed = int(time.monotonic() - started)
@@ -1020,7 +1030,7 @@ async def sign_in(root, db, config, save, replace=False):
     raise SystemExit("Sign-in stopped. Check your API credentials and run again. Backup history is intact.")
 
 
-async def upload(root, reselect, updating, credentials=False, setup=None, redo=False, repair_batch=None):
+async def upload(root, reselect, updating, credentials=False, setup=None, redo=False, repair_batch=None, types=False):
     with closing(sqlite3.connect(root / "progress.sqlite3", uri=True)) as db:
         db.executescript("""
             CREATE TABLE IF NOT EXISTS chunks(id TEXT PRIMARY KEY, message INTEGER NOT NULL);
@@ -1041,6 +1051,11 @@ async def upload(root, reselect, updating, credentials=False, setup=None, redo=F
         first_setup = not (config.get("owner") and config.get("folders"))
         if reselect or not config.get("folders"):
             save(folders=choose_folders(root), denied_paths=[])
+        if types or "all_files" not in config:
+            print("Default uploads common photos, videos, audio, documents, spreadsheets, presentations, HTML and EPUB.")
+            print("Source code, dependencies and archives are excluded. Use all files to include them.")
+            choice = input("Upload [1] common formats or [2] all files? [1] ").strip()
+            save(all_files=choice == "2")
         client, owner = await sign_in(root, db, config, save, credentials)
         try:
             bin_id, json_id = config.get("bin_id"), config.get("json_id")
@@ -1079,7 +1094,8 @@ async def upload(root, reselect, updating, credentials=False, setup=None, redo=F
             report_status(["Scanning folders for pending files…"])
             print("Scanning folders for pending files…", flush=True)
             denied = set(config.get("denied_paths", []))
-            pending = await scan_pending(db, config["folders"], root, history, denied, updating)
+            pending = await scan_pending(db, config["folders"], root, history, denied, updating,
+                                         all_files=config.get("all_files", False))
             if updating():
                 return
             if len(denied) > len(config.get("denied_paths", [])):
@@ -1097,7 +1113,7 @@ async def upload(root, reselect, updating, credentials=False, setup=None, redo=F
                     await asyncio.sleep(min(5, remaining))
             async def rescan(known):
                 return await scan_pending(db, config["folders"], root, history, denied.copy(), updating,
-                                          known=known)
+                                          known=known, all_files=config.get("all_files", False))
 
             await upload_queues(client, db, media, manifests, pending, updating, history,
                                 rescan=rescan if sys.platform == "linux" and not os.getenv("TERMUX_VERSION") else None)
