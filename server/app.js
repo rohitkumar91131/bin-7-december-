@@ -82,13 +82,15 @@ export function createApp({ store, auth, gallery, upload, likes, folders, distDi
     }
   });
 
-  app.get("/", async (_req, res, next) => {
+  const serveApp = async (_req, res, next) => {
     try {
       const template = await readFile(path.join(moduleDir, "..", "views", "app.ejs"), "utf8");
       const markup = await readFile(path.join(distDir, "index.html"), "utf8");
       res.type("html").send(ejs.render(template, { markup }));
     } catch (error) { next(error); }
-  });
+  };
+  app.get("/", serveApp);
+  app.get("/christmas-theme", serveApp);
   app.get("/legacy", (_req, res) => res.sendFile(path.join(distDir, "index.html")));
 
   app.use((error, _req, res, _next) => {

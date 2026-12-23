@@ -24,7 +24,7 @@ function syncSeasonalTheme() {
   const indiaDate = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
   }).format(now);
-  const isChristmas = indiaDate.endsWith("-12-25");
+  const isChristmas = indiaDate.endsWith("-12-25") || location.pathname === "/christmas-theme";
   document.documentElement.classList.toggle("christmas-theme", isChristmas);
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", isChristmas ? "#10251d" : "#111318");
 }
