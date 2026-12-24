@@ -281,21 +281,26 @@ def choose_folders(root, web=False):
 
 
 def configure_web_folders(root):
-    """Save a browser selection without starting a Telegram upload scan."""
+    """Save a browser selection; the restarted service performs the next scan."""
     root = root.resolve()
     bases = storage_roots()
+    with closing(sqlite3.connect(root / "progress.sqlite3")) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS settings(id TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        row = db.execute("SELECT value FROM settings WHERE id='folders'").fetchone()
+    initial = json.loads(row[0]) if row else []
     import web_picker
     folders = web_picker.choose(
         root, bases, discover_folders,
         lambda path: path.is_dir() and can_list(path) and path not in bases
         and path != Path(path.anchor) and not private_folder(path, root),
+        initial=initial,
     )
     with closing(sqlite3.connect(root / "progress.sqlite3")) as db:
         db.execute("CREATE TABLE IF NOT EXISTS settings(id TEXT PRIMARY KEY, value TEXT NOT NULL)")
         db.executemany("INSERT OR REPLACE INTO settings VALUES (?,?)", [
             ("folders", json.dumps(folders)), ("denied_paths", "[]")
         ])
-    print("Folder selection saved. No upload scan was started.", flush=True)
+    print("Folder selection saved. Restart the uploader service to rescan the selected folders.", flush=True)
 
 
 def scan_entries(folders, root, denied, status, cancelled, all_files=False):
