@@ -315,6 +315,24 @@ class FolderPickerTests(unittest.TestCase):
         all_selected = {path.name for path in backup.files([str(folder)], self.root, all_files=True)}
         self.assertEqual(len(all_selected), len(expected) + 5)
 
+    def test_nested_picker_exclusion_stays_out_of_recursive_scan(self):
+        parent = self.base / "Videos"
+        excluded = parent / "Private"
+        included_again = excluded / "Share"
+        excluded.mkdir()
+        included_again.mkdir()
+        root_file = parent / "keep.jpg"
+        private_file = excluded / "skip.jpg"
+        nested_file = included_again / "keep-again.jpg"
+        root_file.write_bytes(b"image")
+        private_file.write_bytes(b"image")
+        nested_file.write_bytes(b"image")
+        rows = list(backup.files([str(parent)], self.root, excluded=[str(excluded)], all_files=True))
+        self.assertEqual(rows, [root_file])
+        rows = list(backup.files([str(parent), str(included_again)], self.root,
+                                 excluded=[str(excluded)], all_files=True))
+        self.assertEqual(rows, [root_file, nested_file])
+
     def test_sorted_visible_and_multiple(self):
         self.assertEqual([p.name for p in backup.discover_folders([self.base], self.root)],
                          ["DCIM", "Music", "Videos"])

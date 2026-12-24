@@ -286,31 +286,43 @@ def configure_web_folders(root):
     bases = storage_roots()
     with closing(sqlite3.connect(root / "progress.sqlite3")) as db:
         db.execute("CREATE TABLE IF NOT EXISTS settings(id TEXT PRIMARY KEY, value TEXT NOT NULL)")
-        row = db.execute("SELECT value FROM settings WHERE id='folders'").fetchone()
-    initial = json.loads(row[0]) if row else []
+        values = dict(db.execute("SELECT id, value FROM settings WHERE id IN ('folders','excluded_folders')"))
+    initial = json.loads(values.get("folders", "[]"))
+    initial_excluded = json.loads(values.get("excluded_folders", "[]"))
     import web_picker
-    folders = web_picker.choose(
+    selection = web_picker.choose(
         root, bases, discover_folders,
         lambda path: path.is_dir() and can_list(path) and path not in bases
         and path != Path(path.anchor) and not private_folder(path, root),
-        initial=initial,
+        initial=initial, initial_excluded=initial_excluded,
     )
+    folders, excluded = selection["folders"], selection["excluded"]
     with closing(sqlite3.connect(root / "progress.sqlite3")) as db:
         db.execute("CREATE TABLE IF NOT EXISTS settings(id TEXT PRIMARY KEY, value TEXT NOT NULL)")
         db.executemany("INSERT OR REPLACE INTO settings VALUES (?,?)", [
-            ("folders", json.dumps(folders)), ("denied_paths", "[]")
+            ("folders", json.dumps(folders)), ("excluded_folders", json.dumps(excluded)),
+            ("denied_paths", "[]")
         ])
     print("Folder selection saved. Restart the uploader service to rescan the selected folders.", flush=True)
 
 
-def scan_entries(folders, root, denied, status, cancelled, all_files=False):
+def scan_entries(folders, root, denied, status, cancelled, all_files=False, excluded=()):
     """Read each directory once, reusing the stat result for every regular file."""
+    included = {Path(name) for name in folders}
+    excluded = {Path(name) for name in excluded}
+
+    def selected(path):
+        matches = [(len(root.parts), True) for root in included if path == root or root in path.parents]
+        matches.extend((len(root.parts), False) for root in excluded if path == root or root in path.parents)
+        return max(matches, default=(0, False))[1]
+
     stack = [Path(name) for name in reversed(folders)]
     seen = set()
     while stack and not cancelled.is_set():
         directory = stack.pop()
         status["folder"] = directory
-        if directory in seen or str(directory) in denied or any(str(p) in denied for p in directory.parents):
+        if (directory in seen or str(directory) in denied
+                or any(str(p) in denied for p in directory.parents)):
             continue
         seen.add(directory)
         try:
@@ -330,10 +342,13 @@ def scan_entries(folders, root, denied, status, cancelled, all_files=False):
                         if temporary(path) or entry.is_symlink():
                             continue
                         if entry.is_dir(follow_symlinks=False):
-                            if not getattr(path, "is_junction", lambda: False)():
+                            if (not getattr(path, "is_junction", lambda: False)()
+                                    and (selected(path) or any(path in root.parents for root in included))):
                                 stack.append(path)
                             continue
                         if not entry.is_file(follow_symlinks=False):
+                            continue
+                        if not selected(path):
                             continue
                         if not all_files and path.suffix.lower().lstrip(".") not in DEFAULT_EXTENSIONS:
                             continue
@@ -350,19 +365,19 @@ def scan_entries(folders, root, denied, status, cancelled, all_files=False):
             print(error)
 
 
-def files(folders, root, denied=None, all_files=False):
-    entries = scan_entries(folders, root, denied if denied is not None else set(), {}, threading.Event(), all_files)
+def files(folders, root, denied=None, all_files=False, excluded=()):
+    entries = scan_entries(folders, root, denied if denied is not None else set(), {}, threading.Event(), all_files, excluded)
     for path, _ in entries:
         yield path
 
 
-async def scan_pending(db, folders, root, history, denied, updating, *, known=None, all_files=False):
+async def scan_pending(db, folders, root, history, denied, updating, *, known=None, all_files=False, excluded=()):
     pending = {}
     checked = backed_up = pending_bytes = 0
     status = {"folder": "Starting…", "downloads": set()}
     started = time.monotonic()
     cancelled = threading.Event()
-    entries = scan_entries(folders, root, denied, status, cancelled, all_files)
+    entries = scan_entries(folders, root, denied, status, cancelled, all_files, excluded)
 
     def report(label):
         elapsed = int(time.monotonic() - started)
@@ -805,13 +820,13 @@ async def repair_thumbnail(client, db, media, manifests, path, initial, updating
     return True
 
 
-async def repair_thumbnails(client, db, media, manifests, folders, root, denied, updating, *, batch_size=None):
+async def repair_thumbnails(client, db, media, manifests, folders, root, denied, updating, *, batch_size=None, excluded=()):
     db.execute("CREATE TABLE IF NOT EXISTS thumbnail_repairs(id TEXT PRIMARY KEY, asset INTEGER, notice INTEGER)")
     # Directory order can change across restarts. Track file versions, not scan offsets.
     db.execute("CREATE TABLE IF NOT EXISTS thumbnail_checks(id TEXT PRIMARY KEY)")
     resumed = db.execute("SELECT COUNT(*) FROM thumbnail_checks").fetchone()[0]
     checked = repaired = failed = 0
-    for path, initial in scan_entries(folders, root, denied, {}, threading.Event()):
+    for path, initial in scan_entries(folders, root, denied, {}, threading.Event(), excluded=excluded):
         if updating():
             return
         key = file_key(path, initial[2], str(initial[3]))
@@ -1084,7 +1099,7 @@ async def upload(root, reselect, updating, credentials=False, setup=None, redo=F
             raise SystemExit("Finish uploader setup before repairing thumbnails.")
         first_setup = not (config.get("owner") and config.get("folders"))
         if reselect or not config.get("folders"):
-            save(folders=choose_folders(root, web=web_picker), denied_paths=[])
+            save(folders=choose_folders(root, web=web_picker), excluded_folders=[], denied_paths=[])
         if types or "all_files" not in config:
             print("Default uploads common photos, videos, audio, documents, spreadsheets, presentations, HTML and EPUB.")
             print("Source code, dependencies and archives are excluded. Use all files to include them.")
@@ -1115,7 +1130,8 @@ async def upload(root, reselect, updating, credentials=False, setup=None, redo=F
             async def repair(batch_size=None):
                 complete = await repair_thumbnails(client, db, media, manifests, config["folders"], root,
                                                    set(config.get("denied_paths", [])), updating,
-                                                   batch_size=batch_size)
+                                                   batch_size=batch_size,
+                                                   excluded=config.get("excluded_folders", []))
                 if complete:
                     request.unlink(missing_ok=True)
 
@@ -1129,7 +1145,8 @@ async def upload(root, reselect, updating, credentials=False, setup=None, redo=F
             print("Scanning folders for pending files…", flush=True)
             denied = set(config.get("denied_paths", []))
             pending = await scan_pending(db, config["folders"], root, history, denied, updating,
-                                         all_files=config.get("all_files", False))
+                                         all_files=config.get("all_files", False),
+                                         excluded=config.get("excluded_folders", []))
             if updating():
                 return
             if len(denied) > len(config.get("denied_paths", [])):
@@ -1147,7 +1164,8 @@ async def upload(root, reselect, updating, credentials=False, setup=None, redo=F
                     await asyncio.sleep(min(5, remaining))
             async def rescan(known):
                 return await scan_pending(db, config["folders"], root, history, denied.copy(), updating,
-                                          known=known, all_files=config.get("all_files", False))
+                                          known=known, all_files=config.get("all_files", False),
+                                          excluded=config.get("excluded_folders", []))
 
             await upload_queues(client, db, media, manifests, pending, updating, history,
                                 rescan=rescan if sys.platform == "linux" and not os.getenv("TERMUX_VERSION") else None)
