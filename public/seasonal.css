@@ -664,3 +664,37 @@ html[data-occasion] body.uploader-page b { color: var(--link); }
 @media (forced-colors: active) {
   html[data-occasion] :where(button, a[href], input, select, textarea, [tabindex]):focus-visible { outline-color: Highlight; }
 }
+/* Christmas soundtrack controls */
+.christmas-player {
+  position: sticky;
+  z-index: 1000;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 7px max(14px, calc((100vw - 1120px) / 2));
+  color: #fff8e9;
+  background: linear-gradient(100deg, #17472c, #1d5838 48%, #751f2a);
+  border-bottom: 1px solid #d4b75e;
+  box-shadow: 0 3px 14px #0005;
+}
+.christmas-player-santa { font-size: 26px; }
+.christmas-player-copy { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.christmas-player-copy strong { font-size: 14px; }
+.christmas-player-copy span { font-size: 12px; opacity: .82; }
+.christmas-player button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  color: #fff8e9;
+  background: #ffffff1c;
+  border: 1px solid #ffffff55;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.christmas-player button:hover { background: #ffffff35; }
+.christmas-player button:focus-visible { outline: 2px solid #ffe49a; outline-offset: 2px; }
+.christmas-player audio { display: none; }
