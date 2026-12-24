@@ -2,7 +2,13 @@
   const player = document.getElementById('christmasPlayer');
   const audio = document.getElementById('christmasAudio');
   const status = document.getElementById('christmasPlayerStatus');
-  if (!player || !audio || localStorage.getItem('bean-christmas-player-removed') === '1') {
+  if (!player || !audio) {
+    player?.remove();
+    return;
+  }
+  let removed = false;
+  try { removed = localStorage.getItem('bean-christmas-player-removed') === '1'; } catch {}
+  if (removed) {
     player?.remove();
     return;
   }
@@ -24,7 +30,7 @@
   document.getElementById('christmasRemove').addEventListener('click', () => {
     audio.pause();
     audio.currentTime = 0;
-    localStorage.setItem('bean-christmas-player-removed', '1');
+    try { localStorage.setItem('bean-christmas-player-removed', '1'); } catch {}
     player.remove();
   });
   audio.addEventListener('playing', () => { status.textContent = 'Jingle all the way!'; });
@@ -32,15 +38,32 @@
     if (!audio.ended && player.isConnected) status.textContent = 'Music paused';
   });
 
-  // Start when the app opens. If the browser blocks audible autoplay, the Play button remains ready.
-  play();
-
-  // Also start at midnight on Dec 25 in India while the app is open.
   const now = new Date();
-  const indiaYear = new Intl.DateTimeFormat('en', { timeZone: 'Asia/Kolkata', year: 'numeric' })
-    .formatToParts(now).find((part) => part.type === 'year').value;
-  let year = Number(indiaYear);
-  let target = Date.UTC(year, 11, 24, 18); // 00:00 Dec 25 IST
-  if (target <= now.getTime()) target = Date.UTC(++year, 11, 24, 18);
-  setTimeout(play, target - now.getTime());
+  const indiaParts = new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(now);
+  const indiaPart = (type) => indiaParts.find((part) => part.type === type)?.value;
+  const indiaYear = Number(indiaPart('year'));
+  const isChristmasDay = indiaPart('month') === '12' && indiaPart('day') === '25';
+
+  const showAndPlay = () => {
+    player.hidden = false;
+    play();
+  };
+
+  if (isChristmasDay) {
+    // Start on app open only during Christmas Day in India.
+    showAndPlay();
+    return;
+  }
+
+  // If the app stays open, reveal and start the player at 00:00 Dec 25 IST.
+  let target = Date.UTC(indiaYear, 11, 24, 18, 30);
+  if (target <= now.getTime()) target = Date.UTC(indiaYear + 1, 11, 24, 18, 30);
+  const waitUntilChristmas = () => {
+    const remaining = target - Date.now();
+    if (remaining <= 0) showAndPlay();
+    else setTimeout(waitUntilChristmas, Math.min(remaining, 2_147_000_000));
+  };
+  waitUntilChristmas();
 })();
