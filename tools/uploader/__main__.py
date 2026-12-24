@@ -437,6 +437,11 @@ def main():
         raise SystemExit("Python 3.10 or newer required")
     os.umask(0o077)
     ROOT.mkdir(mode=0o700, exist_ok=True)
+    if args.folders and args.web_picker:
+        with single_instance():
+            import backup
+            backup.configure_web_folders(ROOT)
+        return
     source = Path(sys.argv[0]).resolve()
     try:
         launch(args, source)

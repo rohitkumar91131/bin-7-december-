@@ -176,4 +176,4 @@ uses a temporary lookup table without modifying the original files table.
 
 ## Browser folder picker
 
-Run `python3 -I "$HOME/.bean-uploader/uploader.zip" --folders --web-picker` to open a temporary localhost folder picker. Press `>` to expand subfolders and tick the folders to include. The picker exits when the selection is saved or its browser page is closed.
+Run `python3 -I "$HOME/.bean-uploader/uploader.zip" --folders --web-picker` to open a temporary localhost folder picker. Press `>` to expand subfolders and tick the folders to include. The picker saves the selection and exits without starting an upload scan. Stop the automatic uploader service first, then start it again after the picker exits.

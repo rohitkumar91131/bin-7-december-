@@ -280,6 +280,24 @@ def choose_folders(root, web=False):
     return [str(path) for path in folders]
 
 
+def configure_web_folders(root):
+    """Save a browser selection without starting a Telegram upload scan."""
+    root = root.resolve()
+    bases = storage_roots()
+    import web_picker
+    folders = web_picker.choose(
+        root, bases, discover_folders,
+        lambda path: path.is_dir() and can_list(path) and path not in bases
+        and path != Path(path.anchor) and not private_folder(path, root),
+    )
+    with closing(sqlite3.connect(root / "progress.sqlite3")) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS settings(id TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        db.executemany("INSERT OR REPLACE INTO settings VALUES (?,?)", [
+            ("folders", json.dumps(folders)), ("denied_paths", "[]")
+        ])
+    print("Folder selection saved. No upload scan was started.", flush=True)
+
+
 def scan_entries(folders, root, denied, status, cancelled, all_files=False):
     """Read each directory once, reusing the stat result for every regular file."""
     stack = [Path(name) for name in reversed(folders)]
