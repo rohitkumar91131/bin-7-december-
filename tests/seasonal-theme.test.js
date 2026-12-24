@@ -24,6 +24,17 @@ function themeAt(instant, choice = null) {
   return window.beanSeasonalPack;
 }
 
+test("Lust Edition runs on June 6 each year in India", () => {
+  for (const year of [2027, 2028, 2035]) {
+    assert.equal(themeAt(`${year}-06-05T18:29:59Z`), null);
+    const pack = themeAt(`${year}-06-05T18:30:00Z`);
+    assert.equal(pack.occasion, "lust");
+    assert.equal(pack.date, `${year}-06-06`);
+    assert.equal(themeAt(`${year}-06-06T18:29:59Z`).folder, "lust");
+    assert.equal(themeAt(`${year}-06-06T18:30:00Z`), null);
+  }
+});
+
 test("July 11 follows India midnight every year", () => {
   for (const year of [2027, 2028, 2035]) {
     assert.equal(themeAt(`${year}-07-10T18:29:59Z`), null);

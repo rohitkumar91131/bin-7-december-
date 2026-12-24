@@ -20,6 +20,7 @@ Keep the everyday app icons in this `general` folder. The app uses these files b
 | 2027-01-26 | `republic-day-2027-pack` |
 | 2027-03-23 | `holi-2027-pack` |
 | 2027-04-01 | `april-fools-2027-pack` |
+| June 6 every year (IST) · Lust / Distorted Perception (custom) | `lust` |
 | July 11 every year (IST) · Cheer Up the Lonely Day | `loneliness` |
 | 2027-10-29 | `diwali-2027-pack` |
 

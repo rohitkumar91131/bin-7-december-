@@ -317,7 +317,67 @@ html[data-occasion="christmas"] {
   --disabled-bg: #1C3A2E99;
 }
 
+html[data-occasion="lust"] {
+  color-scheme: dark;
+  --theme-base: #573B48;
+  --bg: #2C202A;
+  --panel: #48303D;
+  --panel-raised: #573B48;
+  --inset: #382734;
+  --input-bg: #301F2B;
+  --text: #F8EEF1;
+  --muted: #DEC9D0;
+  --line: #846575;
+  --control-line: #B28D9B;
+  --accent: #D9B3C3;
+  --accent-hover: #F0CDDA;
+  --on-accent: #371F2D;
+  --secondary: #573B48;
+  --selected-bg: #714F60;
+  --link: #EAC6D1;
+  --viewer-bg: #1D141C;
+  --danger: #9A3445;
+  --danger-hover: #B94458;
+  --error: #FFD0D4;
+  --success: #A9E2CB;
+  --warning: #F5D4A0;
+  --info: #B9D5F2;
+  --overlay: rgba(26,15,23,.82);
+  --sticky-bg: #2C202A;
+  --primary-gradient: linear-gradient(180deg,#F0CDDA,#D9B3C3);
+  --folder-gradient: linear-gradient(145deg,#573B48,#48303D);
+  --page-gradient:
+    radial-gradient(ellipse at 50% 0%,rgba(218,167,190,.14),transparent 55%),
+    radial-gradient(ellipse at 95% 95%,rgba(29,14,24,.42),transparent 55%),
+    linear-gradient(145deg,#6C4B59 0%,#573B48 43%,#2C202A 100%);
+  --card-shadow: 0 8px 24px rgba(24,11,20,.27);
+  --floating-shadow: 0 18px 54px rgba(24,11,20,.48);
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-dialog: 16px;
+  --festive-detail: #D9B3C3;
+  --danger-line: #DA8698;
+  --brand-mark: "◇";
+  --brand-ring: #D9B3C399;
+  --brand-glow: #D9B3C330;
+  --accent-shadow: #D9B3C326;
+  --accent-shadow-strong: #D9B3C340;
+  --hover-line: #D9B3C3;
+  --badge-bg: #2C202AF5;
+  --initial-bg: #2C202ADD;
+  --loading-bg: #2C202AEF;
+  --error-bg: #502535;
+  --table-head: #382734;
+  --secondary-hover: #714F60;
+  --accent-line: #B28D9B;
+  --marquee-fill: rgba(217,179,195,.16);
+  --disabled-fg: #DEC9D099;
+  --disabled-bg: #573B4899;
+  --uploader-art: url("/lust/download-uploader-icon.webp");
+}
+
 html[data-occasion="loneliness"] {
+  --uploader-art: url("/loneliness/download-uploader-icon.webp");
   color-scheme: dark;
   --theme-base: #46566F;
   --bg: #263142;
@@ -375,11 +435,11 @@ html[data-occasion="loneliness"] {
   --disabled-bg: #46566F99;
 }
 
-html[data-occasion="loneliness"] #downloadUploader svg {
-  background: url("/loneliness/download-uploader-icon.webp") center top / 70% auto no-repeat;
+html:is([data-occasion="loneliness"], [data-occasion="lust"]) #downloadUploader svg {
+  background: var(--uploader-art) center top / 70% auto no-repeat;
 }
-html[data-occasion="loneliness"] #downloadUploader svg path { display: none; }
-html[data-occasion="loneliness"] #downloadUploader svg rect { stroke: var(--accent); fill: var(--bg); }
+html:is([data-occasion="loneliness"], [data-occasion="lust"]) #downloadUploader svg path { display: none; }
+html:is([data-occasion="loneliness"], [data-occasion="lust"]) #downloadUploader svg rect { stroke: var(--accent); fill: var(--bg); }
 
 html[data-occasion] body {
   color: var(--text);

@@ -8,6 +8,7 @@
     { date: "2027-01-26", folder: "republic-day-2027-pack", occasion: "republic-day", color: "#0B1827" },
     { date: "2027-03-23", folder: "holi-2027-pack", occasion: "holi", color: "#170F29" },
     { date: "2027-04-01", folder: "april-fools-2027-pack", occasion: "april-fools", color: "#181127" },
+    { date: `${year}-06-06`, folder: "lust", occasion: "lust", color: "#2C202A" },
     { date: `${year}-07-11`, folder: "loneliness", occasion: "loneliness", color: "#263142" },
     { date: "2027-10-29", folder: "diwali-2027-pack", occasion: "diwali", color: "#20111C" },
     { date: "2026-12-25", folder: "christmas theme icons", occasion: "christmas", color: "#091B16" },
