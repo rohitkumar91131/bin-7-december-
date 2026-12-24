@@ -28,7 +28,7 @@
   #toolbar .view-tabs{grid-column:1;grid-row:auto;justify-self:start}
   #toolbar #sync{grid-column:2;width:44px;min-width:44px;height:44px}
   #toolbar #sync img{width:40px;height:32px}
-  #toolbar #selectionCount,#toolbar #selectionActions{grid-column:1/-1}
+  #toolbar #selectionCount,#toolbar #selectAllResults,#toolbar #selectionActions{grid-column:1/-1}
 }
 header{position:relative;z-index:6;top:auto}#toolbar{top:0}
 .veil{z-index:10}.settings-menu{min-width:228px;max-height:calc(100vh - 112px);overflow-y:auto}.settings-menu button{min-height:42px}.settings-divider{height:1px;background:var(--line);margin:3px 0}

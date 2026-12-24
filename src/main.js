@@ -2328,11 +2328,18 @@ function makeCard(file) {
 function selectionSource() { return state.activeTab === "hidden" ? state.hiddenFiles : state.activeTab === "recycleBin" ? state.recycleFiles : state.files; }
 function updateSelectionUi() {
   const count = state.selectedFileIds.size;
+  const matches = cachedMatches || filteredFiles();
+  const allMatchesSelected = matches.length > 0 && matches.every((file) => state.selectedFileIds.has(file.file_id));
   if (count === 0) state.selectMode = false;
   $("#grid").classList.toggle("select-mode", state.selectMode);
   $("#selectionCount").textContent = `${count.toLocaleString()} selected`;
   $("#selectionCount").classList.toggle("hidden", !state.selectMode && count === 0);
   $("#selectionActions").classList.toggle("hidden", count === 0);
+  const selectAll = $("#selectAllResults");
+  selectAll.textContent = allMatchesSelected ? "Unselect all" : "Select all";
+  selectAll.disabled = matches.length === 0;
+  selectAll.setAttribute("aria-pressed", String(allMatchesSelected));
+  selectAll.title = allMatchesSelected ? `Unselect the ${matches.length.toLocaleString()} matching files` : `Select all ${matches.length.toLocaleString()} matching files`;
   for (const [id, card] of state.cards) card.classList.toggle("selected", state.selectedFileIds.has(id));
 }
 function toggleSelected(fileId) {
@@ -2487,6 +2494,10 @@ function render(reset = false, preserveCount = false, quiet = false) {
   if (reset) state.rendered = 0;
   if (!quiet || !cachedMatches) cachedMatches = filteredFiles();
   const matches = cachedMatches;
+  if (state.selectedFileIds.size) {
+    const matchingIds = new Set(matches.map((file) => file.file_id));
+    for (const id of state.selectedFileIds) if (!matchingIds.has(id)) state.selectedFileIds.delete(id);
+  }
   $("#galleryDate").parentElement.classList.toggle("hidden", state.activeTab !== "gallery" || Boolean(state.currentFolderId) || Boolean($("#query").value.trim()));
   const grid = $("#grid");
   $("#recycleBinPanel").classList.toggle("hidden", state.activeTab !== "recycleBin");
@@ -3712,6 +3723,18 @@ $("#grid").addEventListener("contextmenu", (event) => {
 $("#selectionContextMenu").addEventListener("click", (event) => {
   const button = event.target.closest("[data-selection-action]");
   if (button) runSelectionAction(button.dataset.selectionAction, $("#selectionContextMenu")._files || []);
+});
+$("#selectAllResults").addEventListener("click", () => {
+  const matches = cachedMatches || filteredFiles();
+  const allSelected = matches.length > 0 && matches.every((file) => state.selectedFileIds.has(file.file_id));
+  state.selectedFileIds.clear();
+  if (!allSelected) {
+    for (const file of matches) state.selectedFileIds.add(file.file_id);
+    state.selectMode = matches.length > 0;
+  } else {
+    state.selectMode = false;
+  }
+  updateSelectionUi();
 });
 $("#selectionActions").addEventListener("click", (event) => {
   const rect = event.currentTarget.getBoundingClientRect();
