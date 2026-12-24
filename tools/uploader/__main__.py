@@ -419,7 +419,7 @@ async def run(site, current, args, marker):
                             types=getattr(args, 'types', False), web_picker=getattr(args, 'web_picker', False))
         if (ROOT / "mongo-sync-queued").exists() and not watcher.done():
             import mongo_sync
-            publish_status(marker, ["Folder scan finished. Syncing queued MongoDB backup…"])
+            publish_status(marker, ["Folder scan finished. Syncing metadata and JSON to MongoDB…"])
             await mongo_sync.sync_all(ROOT)
             (ROOT / "mongo-sync-queued").unlink(missing_ok=True)
         if watcher.done():
@@ -457,7 +457,7 @@ def main():
     parser.add_argument("--redo-thumbnails", action="store_true", help="Repair missing thumbnails for existing backups only")
     parser.add_argument("--force-update", action="store_true", help="Install the newest uploader after current transfers finish")
     parser.add_argument("--enable-mongodb-sync", action="store_true", help="Configure Ubuntu MongoDB sync every 10 minutes")
-    parser.add_argument("--sync-mongodb", action="store_true", help="Sync all Telegram manifests and media into MongoDB now")
+    parser.add_argument("--sync-mongodb", action="store_true", help="Sync Telegram manifests and metadata into MongoDB now")
     args = parser.parse_args()
     if args.redo_thumbnails:
         if args.install or args.check or args.folders or args.web_picker or args.types or args.credentials or args.status or args.current_upload:
