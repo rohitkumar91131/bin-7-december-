@@ -1,11 +1,14 @@
 (() => {
   const player = document.getElementById('christmasPlayer');
   const audio = document.getElementById('christmasAudio');
+  const video = document.getElementById('christmasVideo');
   const status = document.getElementById('christmasPlayerStatus');
-  if (!player || !audio) {
+  if (!player || !audio || !video) {
     player?.remove();
     return;
   }
+  const tracks = [audio, video];
+  let currentTrack = 0;
   let removed = false;
   try { removed = localStorage.getItem('bean-christmas-player-removed') === '1'; } catch {}
   if (removed) {
@@ -14,29 +17,46 @@
   }
 
   const play = async () => {
-    try {
-      await audio.play();
-      status.textContent = 'Jingle all the way!';
-    } catch {
-      status.textContent = 'Tap Play to start the Christmas music';
+    const track = tracks[currentTrack];
+    for (const other of tracks) {
+      if (other !== track) other.pause();
     }
+    video.hidden = track !== video;
+    try {
+      await track.play();
+      status.textContent = track === video ? 'Now playing: Jingle Bells video' : 'Now playing: Christmas song';
+    } catch {
+      status.textContent = 'Tap Play to start the Christmas playlist';
+    }
+  };
+
+  const nextTrack = () => {
+    currentTrack = (currentTrack + 1) % tracks.length;
+    play();
   };
 
   document.getElementById('christmasPlay').addEventListener('click', play);
   document.getElementById('christmasPause').addEventListener('click', () => {
-    audio.pause();
+    for (const track of tracks) track.pause();
     status.textContent = 'Music paused';
   });
   document.getElementById('christmasRemove').addEventListener('click', () => {
-    audio.pause();
-    audio.currentTime = 0;
+    for (const track of tracks) {
+      track.pause();
+      track.currentTime = 0;
+    }
     try { localStorage.setItem('bean-christmas-player-removed', '1'); } catch {}
     player.remove();
   });
-  audio.addEventListener('playing', () => { status.textContent = 'Jingle all the way!'; });
-  audio.addEventListener('pause', () => {
-    if (!audio.ended && player.isConnected) status.textContent = 'Music paused';
-  });
+  for (const track of tracks) {
+    track.addEventListener('ended', nextTrack);
+    track.addEventListener('playing', () => {
+      status.textContent = track === video ? 'Now playing: Jingle Bells video' : 'Now playing: Christmas song';
+    });
+    track.addEventListener('pause', () => {
+      if (!track.ended && player.isConnected && tracks.every((item) => item.paused)) status.textContent = 'Playlist paused';
+    });
+  }
 
   const now = new Date();
   const indiaParts = new Intl.DateTimeFormat('en', {

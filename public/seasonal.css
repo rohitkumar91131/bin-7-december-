@@ -670,6 +670,7 @@ html[data-occasion] body.uploader-page b { color: var(--link); }
   z-index: 1000;
   top: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   min-height: 54px;
@@ -699,6 +700,8 @@ html[data-occasion] body.uploader-page b { color: var(--link); }
 .christmas-player button:hover { background: #ffffff35; }
 .christmas-player button:focus-visible { outline: 2px solid #ffe49a; outline-offset: 2px; }
 .christmas-player audio { display: none; }
+.christmas-player video { display: block; flex-basis: 100%; width: min(100%, 640px); max-height: 45vh; margin: 4px auto 0; border-radius: 10px; background: #000; }
+.christmas-player video[hidden] { display: none; }
 .seasonal-stay-overlay {
   position: fixed;
   z-index: 2000;
