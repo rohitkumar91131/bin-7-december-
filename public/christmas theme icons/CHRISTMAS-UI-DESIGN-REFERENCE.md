@@ -75,7 +75,8 @@ background-image:
 
 | Surface | Treatment |
 | --- | --- |
-| Header and search toolbar | Solid `#0A1D16` on both surfaces, thin border, no backdrop blur |
+| Gallery header | Transparent with no divider so the page background continues behind the brand |
+| Search toolbar | Solid `#0A1D16` without backdrop blur |
 | Standard card | `#142F25`, 1px `#355447` border, 14px radius |
 | Folder tile | Subtle internal gradient `#1C3A2E → #142F25`, 14px radius |
 | Dropdown / dialog | `#142F25` or `#1C3A2E`, 16px radius, stronger shadow |

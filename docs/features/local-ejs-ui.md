@@ -4,7 +4,7 @@
 
 The brand header scrolls with the page. The search toolbar sticks to the top, directly below the music player when visible. Its offset tracks the player’s full height as controls wrap and returns to zero when the player closes.
 
-The header and toolbar use the same opaque `--sticky-bg` without backdrop blur. The default comes from `src/style.css`. Occasion palettes override it in `public/seasonal.css`.
+The transparent gallery header shows the page background without a divider. The sticky search toolbar uses opaque `--sticky-bg` without backdrop blur. The default comes from `src/style.css`. Occasion palettes override it in `public/seasonal.css`.
 
 ## Original browser interface
 

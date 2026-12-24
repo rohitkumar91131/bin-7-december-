@@ -9,7 +9,7 @@ Keep the everyday app icons in this `general` folder. The app uses these files b
 3. Add the occasion's India calendar date and exact folder name to `packs` in `public/seasonal-theme.js`. Use a fixed `YYYY-MM-DD` for a single year or the current India year for an annual date.
 4. Add any new source-icon to pack-file pairing to `SEASONAL_ASSETS` in `src/main.js`. Keys are the everyday icon filenames from this folder; values are the corresponding files inside each occasion pack.
 5. Keep everyday source filenames and existing occasion folder names unchanged. Update every occasion pack with any new mapped file so the date switch has a matching asset.
-6. Set an opaque `--sticky-bg` in the pack’s `public/seasonal.css` rule and record it in the design reference. Check that the gallery header and search toolbar match before and after scrolling.
+6. Set an opaque `--sticky-bg` in the pack’s `public/seasonal.css` rule and record it in the design reference. Keep the gallery header transparent without a divider. Check that the sticky search toolbar stays opaque while scrolling.
 
 ## Current dates
 

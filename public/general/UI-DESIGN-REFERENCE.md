@@ -48,7 +48,7 @@ Other recurring UI colors include `#272b35` for folder tiles, `#14171e` for inse
 - Panels use a thin `--line` border and `--panel` fill. Menus and floating surfaces add a soft black shadow. Backdrops are translucent black.
 - Main content is capped at `1500px`, centered, with responsive horizontal padding `clamp(16px, 4vw, 52px)`. Gallery cards use a fluid grid with a `190px` minimum and `16px` gaps on larger screens.
 - Media thumbnails are square (`aspect-ratio: 1/1`) and use `object-fit: cover`; full previews use `object-fit: contain`.
-- The header and search toolbar share one opaque `--sticky-bg` color without backdrop blur. The default is `#111318`. Each occasion supplies its own solid shade.
+- The gallery header is transparent with no divider. The search toolbar uses an opaque `--sticky-bg` without backdrop blur. The default is `#111318`. Each occasion supplies its own solid shade.
 - The brand header scrolls with the page. The search toolbar sticks to the top, directly below the music player when visible. Its offset tracks the player’s full height as controls wrap and returns to zero when the player closes.
 - Dialogs and menus sit above the page with explicit z-index layers.
 

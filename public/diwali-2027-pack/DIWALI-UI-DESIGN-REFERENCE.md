@@ -68,7 +68,8 @@ Keep ambient color behind panels and limit opacity so content remains calm. No e
 
 | Component | Treatment |
 | --- | --- |
-| Header and search toolbar | Solid `#20111C` on both surfaces, thin border, no backdrop blur |
+| Gallery header | Transparent with no divider so the page background continues behind the brand |
+| Search toolbar | Solid `#20111C` without backdrop blur |
 | Standard media card | `--panel`, 14px radius, 1px `--line` |
 | Folder tile | `linear-gradient(145deg, #402736, #301E2B)`, 14px radius |
 | Settings / context menu | `--panel-raised`, 16px radius, elevated shadow |

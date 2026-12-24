@@ -68,7 +68,8 @@ The exact theme base appears in the middle of the gradient and raised surfaces. 
 
 | Surface | Treatment |
 |---|---|
-| Header + toolbar | Solid `#263142` for both, no backdrop blur |
+| Gallery header | Transparent with no divider so the page background continues behind the brand |
+| Search toolbar | Solid `#263142` without backdrop blur |
 | Gallery cards | Panel fill, 1px line, 14px radius |
 | Folder tiles | Lightly raised slate gradient, 14px radius |
 | Menus/dialogs | Raised panel, 16px radius, soft dark shadow |

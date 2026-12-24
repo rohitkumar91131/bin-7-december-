@@ -458,11 +458,7 @@ html[data-occasion] :where(button, a[href], input, select, textarea, [tabindex])
   outline-offset: 3px;
 }
 
-html[data-occasion] header {
-  color: var(--text);
-  background: var(--sticky-bg);
-  border-color: var(--line);
-}
+html[data-occasion] header { color: var(--text); }
 html[data-occasion] .head { position: relative; }
 html[data-occasion] .brand { color: var(--text); font-size: 22px; line-height: 1.2; }
 html[data-occasion] .brand::after {

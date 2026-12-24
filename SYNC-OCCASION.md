@@ -29,7 +29,7 @@ Use the following order for each pack. Select and implement the date directly wh
 
 - Add or update the pack in [public/seasonal-theme.js](public/seasonal-theme.js). Match the exact folder, unique occasion ID and browser theme color. Use the resolver's Asia/Kolkata year for annual dates, for example the JavaScript template literal `` `${year}-06-06` ``. Use a full date for a one-year entry. Keep one effective pack per day.
 - Use the existing page-load resolver on the gallery and uploader. Preserve scheduled-date priority, Keep icons choices, expiry and the normal fallback. Check the favicon, brand, dynamically created controls, waiting and sync images, and the live uploader version badge.
-- Scope the palette in [public/seasonal.css](public/seasonal.css) to the matching `html[data-occasion]` value. Reuse shared components. Keep the header and search toolbar on the same opaque `--sticky-bg`, without backdrop blur. Keep search below the visible player's measured height and at the top when it closes.
+- Scope the palette in [public/seasonal.css](public/seasonal.css) to the matching `html[data-occasion]` value. Reuse shared components. Keep the gallery header transparent without a divider so the page background shows through. Use opaque `--sticky-bg` for the search toolbar without backdrop blur. Keep search below the visible player's measured height and at the top when it closes.
 - Hide the Folders panel when Home has no folders. Keep navigation and actions available inside an empty folder. Preserve mobile layout, readable contrast, reduced motion and original media colors.
 
 ## 5. Correct and link the Markdown
