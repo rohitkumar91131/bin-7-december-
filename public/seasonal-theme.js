@@ -10,7 +10,18 @@
   const today = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
   }).format(new Date());
-  const pack = packs.find((item) => item.date === today) || null;
+  const todayPack = packs.find((item) => item.date === today) || null;
+  const mostRecentPastPack = [...packs].reverse().find((item) => item.date < today) || null;
+  const preferenceKey = "bean-seasonal-stay-choice";
+  let savedChoice = null;
+  try { savedChoice = JSON.parse(localStorage.getItem(preferenceKey) || "null"); } catch {}
+
+  let pack = todayPack;
+  if (!pack && mostRecentPastPack && savedChoice?.date === mostRecentPastPack.date &&
+      savedChoice.choice === "stay" && Number(savedChoice.expiresAt) > Date.now()) {
+    pack = mostRecentPastPack;
+  }
+
   window.beanSeasonalPack = pack;
   if (pack) {
     document.documentElement.dataset.occasion = pack.occasion;
@@ -22,5 +33,44 @@
     }, { once: true });
   } else {
     delete document.documentElement.dataset.occasion;
+  }
+
+  if (!todayPack && mostRecentPastPack &&
+      !(savedChoice?.date === mostRecentPastPack.date && savedChoice.choice === "no")) {
+    const ask = () => {
+      const overlay = document.createElement("div");
+      overlay.className = "seasonal-stay-overlay";
+      overlay.innerHTML = `<section class="seasonal-stay-dialog" role="dialog" aria-modal="true" aria-labelledby="seasonalStayTitle" aria-describedby="seasonalStayDescription">
+        <div class="seasonal-stay-mark" aria-hidden="true">🎉</div>
+        <h2 id="seasonalStayTitle">Keep the ${mostRecentPastPack.occasion.replaceAll("-", " ")} icons?</h2>
+        <p id="seasonalStayDescription">The occasion has ended. You can keep its icons a little longer.</p>
+        <label class="seasonal-stay-days-label" for="seasonalStayDays">Keep for
+          <span><input id="seasonalStayDays" type="number" min="1" max="30" value="3" inputmode="numeric"> days</span>
+        </label>
+        <div class="seasonal-stay-actions"><button type="button" class="secondary" data-seasonal-stay="no">No</button><button type="button" data-seasonal-stay="yes">Keep icons</button></div>
+      </section>`;
+      document.body.append(overlay);
+      const daysInput = overlay.querySelector("#seasonalStayDays");
+      overlay.querySelector('[data-seasonal-stay="no"]').addEventListener("click", () => {
+        try { localStorage.setItem(preferenceKey, JSON.stringify({ date: mostRecentPastPack.date, choice: "no" })); } catch {}
+        overlay.remove();
+      });
+      overlay.querySelector('[data-seasonal-stay="yes"]').addEventListener("click", () => {
+        const days = Math.max(1, Math.min(30, Number.parseInt(daysInput.value, 10) || 3));
+        try {
+          localStorage.setItem(preferenceKey, JSON.stringify({
+            date: mostRecentPastPack.date,
+            choice: "stay",
+            expiresAt: Date.now() + days * 24 * 60 * 60 * 1000,
+          }));
+        } catch {}
+        location.reload();
+      });
+      daysInput.addEventListener("change", () => {
+        daysInput.value = String(Math.max(1, Math.min(30, Number.parseInt(daysInput.value, 10) || 3)));
+      });
+    };
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", ask, { once: true });
+    else ask();
   }
 })();
