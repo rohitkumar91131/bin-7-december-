@@ -184,7 +184,6 @@ def ubuntu_systemd():
 def configure_mongodb():
     if not ubuntu_systemd():
         raise SystemExit("MongoDB sync timer setup is supported on Ubuntu with systemd only.")
-    import getpass
     import sqlite3
     try:
         values = {}
@@ -196,7 +195,7 @@ def configure_mongodb():
         raise SystemExit("Complete Telegram uploader setup before MongoDB sync.")
     old_uri = values.get("mongodb_uri", "")
     print("URI format: mongodb+srv://<username>:<password>@<cluster-host>/<database>?retryWrites=true&w=majority&appName=<app>")
-    typed = getpass.getpass("MongoDB URI (blank keeps current or uses local MongoDB): ").strip()
+    typed = input("MongoDB URI (blank keeps current or uses local MongoDB): ").strip()
     uri = typed or old_uri or "mongodb://127.0.0.1:27017"
     parsed = urlsplit(uri)
     uri_database = parsed.path.strip("/").split("/", 1)[0]
