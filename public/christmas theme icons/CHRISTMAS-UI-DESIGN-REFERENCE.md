@@ -75,7 +75,7 @@ background-image:
 
 | Surface | Treatment |
 | --- | --- |
-| Header and toolbar | `rgba(10, 29, 22, .94)`, 14px backdrop blur where available, solid fallback, thin bottom border |
+| Header and search toolbar | Solid `#0A1D16` on both surfaces, thin border, no backdrop blur |
 | Standard card | `#142F25`, 1px `#355447` border, 14px radius |
 | Folder tile | Subtle internal gradient `#1C3A2E → #142F25`, 14px radius |
 | Dropdown / dialog | `#142F25` or `#1C3A2E`, 16px radius, stronger shadow |
@@ -111,19 +111,19 @@ Use the existing component hierarchy; no new navigation model.
 - Standard media grid: `repeat(auto-fill, minmax(190px, 1fr))`; 16px gap.
 - At 560px and below: exactly two equal gallery columns using `repeat(2, minmax(0, 1fr))`; 10px gap; 12–16px side padding.
 - Media thumbnails stay square, `object-fit: cover`; full previews remain `object-fit: contain`.
-- Stick to existing header, toolbar, folder and media order. Keep sticky elements in normal layout flow; calculate the toolbar offset from actual header height.
+- The brand header scrolls with the page. The search toolbar sticks to the top, directly below the music player when visible. Its offset tracks the player’s full height as controls wrap and returns to zero when the player closes.
 - Ensure no body-level horizontal scroll at 320px viewport width. Scroll overflowing tables/code inside their own containers.
 
 ## 5. Complete component redesign
 
 ### 5.1 App header and account/settings control
 
-- Keep the sticky brand row with the round Christmas favicon, app name and settings control.
+- Keep the brand row with the round Christmas favicon, app name and settings control.
 - Favicon: 40–44px desktop, 36–40px mobile, subtle gold ring and soft glow; no recoloring of the artwork itself.
 - Brand text ivory; if a small decorative dot or detail already exists, make it gold.
 - Settings icon uses the Christmas closed/open variants according to the existing state. Button: dark green surface, warm gold hover/focus border.
 - Optional single string of tiny warm lights within the header's decorative background; non-interactive, not overlapping logo, text or controls.
-- Do not increase header height significantly or introduce a banner above the toolbar.
+- Keep the header compact and reserve space for the Christmas music player above it.
 
 ### 5.2 Settings menu
 
@@ -299,7 +299,7 @@ html[data-occasion="christmas"] {
   --viewer-bg: #080D0B;
   --snow: #F8FCFF;
   --overlay: rgba(3, 10, 7, .79);
-  --sticky-bg: rgba(10, 29, 22, .94);
+  --sticky-bg: #0A1D16;
   --primary-gradient: linear-gradient(180deg, #FFDC8D, #F2C66D);
   --page-gradient:
     radial-gradient(ellipse at 5% 0%, rgba(44,113,75,.32), transparent 42%),

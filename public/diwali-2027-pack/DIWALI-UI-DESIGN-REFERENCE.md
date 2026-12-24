@@ -68,7 +68,7 @@ Keep ambient color behind panels and limit opacity so content remains calm. No e
 
 | Component | Treatment |
 | --- | --- |
-| Header / toolbar | `rgba(32, 17, 28, .95)` with solid fallback, up to 14px backdrop blur, 1px edge |
+| Header and search toolbar | Solid `#20111C` on both surfaces, thin border, no backdrop blur |
 | Standard media card | `--panel`, 14px radius, 1px `--line` |
 | Folder tile | `linear-gradient(145deg, #402736, #301E2B)`, 14px radius |
 | Settings / context menu | `--panel-raised`, 16px radius, elevated shadow |
@@ -105,7 +105,7 @@ Computed contrast ratios for the solid palette pairs (not a substitute for testi
 - Controls 10px radius, 10px 14px padding, minimum 44×44px hit target. Main panels 14px radius; larger dialogs 16px.
 - Gallery grid: `repeat(auto-fill, minmax(190px, 1fr))`, 16px gap. At 560px or below, `repeat(2, minmax(0, 1fr))`, 10px gap, 12–16px page padding.
 - Square gallery previews (`aspect-ratio: 1 / 1; object-fit: cover`); full preview `object-fit: contain`. Keep long paths and filenames within available width.
-- Header and toolbar stay sticky with an actual measured header offset, no overlay on content. Keep menu/dialog z-index relationships and safe-area padding.
+- The brand header scrolls with the page. The search toolbar sticks to the top, directly below the music player when visible. Its offset tracks the player’s full height as controls wrap and returns to zero when the player closes.
 
 ## 4. Component-by-component design
 
@@ -281,7 +281,7 @@ html[data-occasion="diwali"] {
   --warning: #FFDC8E;
   --info: #B9D5FF;
   --viewer-bg: #130C14;
-  --sticky-bg: rgba(32, 17, 28, .95);
+  --sticky-bg: #20111C;
   --overlay: rgba(0,0,0,.78);
   --primary-gradient: linear-gradient(180deg, #FFE0A3, #FFC66C);
   --folder-gradient: linear-gradient(145deg, #402736, #301E2B);

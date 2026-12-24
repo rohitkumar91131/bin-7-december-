@@ -4,7 +4,7 @@ This document describes the current web app UI as implemented in `index.html`, `
 
 ## App structure and components
 
-- **App header:** sticky brand row with round favicon, app name, and account/settings control.
+- **App header:** brand row with round favicon, app name, and account/settings control.
 - **Settings menu:** scrollable, icon led action list for folder setup, video download, frontend update, uploader download, commands, folder creation and icons, sorting and resume toggles, preview visibility, changes, hidden files, recycle bin, storage, background sync, clear index, and log out.
 - **Gallery toolbar:** search field, date filter, Gallery and Likes tabs with count, sync button, selection count, and bulk actions. On narrow screens the search, tabs, date, and sync control rearrange into a compact grid.
 - **Status and feedback:** connection/activity text, loading image, background sync status, Telegram queue status, new items suggestion, errors, and action toasts.
@@ -48,7 +48,9 @@ Other recurring UI colors include `#272b35` for folder tiles, `#14171e` for inse
 - Panels use a thin `--line` border and `--panel` fill. Menus and floating surfaces add a soft black shadow. Backdrops are translucent black.
 - Main content is capped at `1500px`, centered, with responsive horizontal padding `clamp(16px, 4vw, 52px)`. Gallery cards use a fluid grid with a `190px` minimum and `16px` gaps on larger screens.
 - Media thumbnails are square (`aspect-ratio: 1/1`) and use `object-fit: cover`; full previews use `object-fit: contain`.
-- Sticky header and toolbar use a translucent background and backdrop blur. Dialogs and menus sit above the page with explicit z-index layers.
+- The header and search toolbar share one opaque `--sticky-bg` color without backdrop blur. The default is `#111318`. Each occasion supplies its own solid shade.
+- The brand header scrolls with the page. The search toolbar sticks to the top, directly below the music player when visible. Its offset tracks the player’s full height as controls wrap and returns to zero when the player closes.
+- Dialogs and menus sit above the page with explicit z-index layers.
 
 ## Responsive behavior and interaction
 

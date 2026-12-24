@@ -1,5 +1,11 @@
 # Local EJS UI
 
+## Gallery layout
+
+The brand header scrolls with the page. The search toolbar sticks to the top, directly below the music player when visible. Its offset tracks the player’s full height as controls wrap and returns to zero when the player closes.
+
+The header and toolbar use the same opaque `--sticky-bg` without backdrop blur. The default comes from `src/style.css`. Occasion palettes override it in `public/seasonal.css`.
+
 ## Original browser interface
 
 The local root route renders the original production gallery interface from `dist/index.html` through the EJS view. This keeps the same visual layout, labels, controls, settings menu, gallery cards, Likes, Hidden and Recycle Bin surfaces as the browser app. The Vite build continues to provide the original CSS, icons and frontend bundle.

@@ -25,7 +25,7 @@ html[data-occasion="new-year"] {
   --info: #A9D9FF;
   --viewer-bg: #080C17;
   --overlay: rgba(3, 10, 7, .79);
-  --sticky-bg: rgba(10,16,35,.95);
+  --sticky-bg: #0A1023;
   --primary-gradient: linear-gradient(180deg, var(--accent-hover), var(--accent));
   --page-gradient: radial-gradient(ellipse at 4% 0%, rgba(64,99,192,.31), transparent 44%), radial-gradient(ellipse at 100% 4%, rgba(129,70,215,.27), transparent 42%), radial-gradient(ellipse at 84% 100%, rgba(224,172,64,.12), transparent 48%), linear-gradient(135deg, #182747 0%, #0B1023 56%, #241A36 100%);
   --folder-gradient: linear-gradient(145deg,#202B48,#171F39);
@@ -78,7 +78,7 @@ html[data-occasion="republic-day"] {
   --info: #9CCFF9;
   --viewer-bg: #070F19;
   --overlay: rgba(3, 10, 7, .79);
-  --sticky-bg: rgba(11,24,39,.95);
+  --sticky-bg: #0B1827;
   --primary-gradient: linear-gradient(180deg, var(--accent-hover), var(--accent));
   --page-gradient: radial-gradient(ellipse at 4% 0%, rgba(225,121,33,.31), transparent 44%), radial-gradient(ellipse at 100% 4%, rgba(38,143,81,.27), transparent 42%), radial-gradient(ellipse at 84% 100%, rgba(40,96,181,.12), transparent 48%), linear-gradient(135deg,#202A36 0%,#0B1827 56%,#102B27 100%);
   --folder-gradient: linear-gradient(145deg,#1D3747,#14283A);
@@ -131,7 +131,7 @@ html[data-occasion="holi"] {
   --info: #B2CEFF;
   --viewer-bg: #100B19;
   --overlay: rgba(3, 10, 7, .79);
-  --sticky-bg: rgba(23,15,41,.95);
+  --sticky-bg: #170F29;
   --primary-gradient: linear-gradient(180deg, var(--accent-hover), var(--accent));
   --page-gradient: radial-gradient(ellipse at 4% 0%, rgba(197,50,154,.31), transparent 44%), radial-gradient(ellipse at 100% 4%, rgba(38,176,185,.27), transparent 42%), radial-gradient(ellipse at 84% 100%, rgba(243,181,55,.12), transparent 48%), linear-gradient(135deg,#29183F 0%,#170F29 56%,#24172D 100%);
   --folder-gradient: linear-gradient(145deg,#30284B,#25203D);
@@ -184,7 +184,7 @@ html[data-occasion="april-fools"] {
   --info: #B6D4FF;
   --viewer-bg: #110B18;
   --overlay: rgba(3, 10, 7, .79);
-  --sticky-bg: rgba(24,17,39,.95);
+  --sticky-bg: #181127;
   --primary-gradient: linear-gradient(180deg, var(--accent-hover), var(--accent));
   --page-gradient: radial-gradient(ellipse at 4% 0%, rgba(125,65,193,.31), transparent 44%), radial-gradient(ellipse at 100% 4%, rgba(239,112,45,.27), transparent 42%), radial-gradient(ellipse at 84% 100%, rgba(145,205,58,.12), transparent 48%), linear-gradient(135deg,#302044 0%,#181127 56%,#2C172E 100%);
   --folder-gradient: linear-gradient(145deg,#352A48,#272039);
@@ -237,7 +237,7 @@ html[data-occasion="diwali"] {
   --info: #B9D5FF;
   --viewer-bg: #130C14;
   --overlay: rgba(3, 10, 7, .79);
-  --sticky-bg: rgba(32,17,28,.95);
+  --sticky-bg: #20111C;
   --primary-gradient: linear-gradient(180deg, var(--accent-hover), var(--accent));
   --page-gradient: radial-gradient(ellipse at 4% 0%, rgba(155,47,75,.31), transparent 44%), radial-gradient(ellipse at 100% 4%, rgba(202,110,35,.27), transparent 42%), radial-gradient(ellipse at 84% 100%, rgba(240,180,73,.12), transparent 48%), linear-gradient(135deg,#3B1C2B 0%,#20111C 56%,#29192C 100%);
   --folder-gradient: linear-gradient(145deg,#402736,#301E2B);
@@ -290,7 +290,7 @@ html[data-occasion="christmas"] {
   --info: #A8DCF1;
   --viewer-bg: #080D0B;
   --overlay: rgba(3, 10, 7, .79);
-  --sticky-bg: rgba(10,29,22,.94);
+  --sticky-bg: #0A1D16;
   --primary-gradient: linear-gradient(180deg, var(--accent-hover), var(--accent));
   --page-gradient: radial-gradient(ellipse at 5% 0%, rgba(44,113,75,.32), transparent 42%), radial-gradient(ellipse at 100% 0%, rgba(159,39,62,.28), transparent 35%), radial-gradient(ellipse at 85% 100%, rgba(204,155,61,.09), transparent 48%), linear-gradient(135deg,#112E24 0%,#091B16 55%,#27141A 100%);
   --folder-gradient: linear-gradient(145deg,#1C3A2E,#142F25);
@@ -338,7 +338,6 @@ html[data-occasion] header {
   color: var(--text);
   background: var(--sticky-bg);
   border-color: var(--line);
-  backdrop-filter: blur(14px);
 }
 html[data-occasion] .head { position: relative; }
 html[data-occasion] .brand { color: var(--text); font-size: 22px; line-height: 1.2; }
@@ -393,7 +392,6 @@ html[data-occasion] .media-editor {
 html[data-occasion] #toolbar {
   background: var(--sticky-bg);
   border-color: var(--line);
-  backdrop-filter: blur(14px);
 }
 html[data-occasion] .settings-menu,
 html[data-occasion] .selection-context-menu,
