@@ -1,14 +1,14 @@
 (() => {
   const player = document.getElementById('christmasPlayer');
-  const audio = document.getElementById('christmasAudio');
-  const video = document.getElementById('christmasVideo');
   const status = document.getElementById('christmasPlayerStatus');
-  if (!player || !audio || !video) {
+  if (!player || !status) {
     player?.remove();
     return;
   }
-  const tracks = [audio, video];
+  const tracks = Array.from(player.querySelectorAll('[data-christmas-track]'));
+  if (!tracks.length) { player.remove(); return; }
   let currentTrack = 0;
+  let loopMode = 'all';
   let removed = false;
   try { removed = localStorage.getItem('bean-christmas-player-removed') === '1'; } catch {}
   if (removed) {
@@ -16,26 +16,75 @@
     return;
   }
 
-  const play = async () => {
+  const showTrack = () => {
     const track = tracks[currentTrack];
     for (const other of tracks) {
       if (other !== track) other.pause();
+      if (other.tagName === 'VIDEO') other.hidden = other !== track;
     }
-    video.hidden = track !== video;
+    return track;
+  };
+
+  const play = async () => {
+    const track = showTrack();
     try {
       await track.play();
-      status.textContent = track === video ? 'Now playing: Jingle Bells video' : 'Now playing: Christmas song';
+      status.textContent = `Now playing: ${track.dataset.trackName}`;
     } catch {
       status.textContent = 'Tap Play to start the Christmas playlist';
     }
   };
 
-  const nextTrack = () => {
-    currentTrack = (currentTrack + 1) % tracks.length;
+  const goNext = (automatic = false) => {
+    if (currentTrack + 1 < tracks.length) currentTrack += 1;
+    else if (loopMode === 'all') currentTrack = 0;
+    else {
+      if (automatic) status.textContent = 'Playlist finished';
+      return;
+    }
     play();
   };
 
+  const goPrevious = () => {
+    const track = tracks[currentTrack];
+    if (track.currentTime > 3) {
+      track.currentTime = 0;
+      play();
+    } else if (currentTrack > 0) {
+      currentTrack -= 1;
+      play();
+    } else if (loopMode === 'all') {
+      currentTrack = tracks.length - 1;
+      play();
+    } else {
+      track.currentTime = 0;
+      play();
+    }
+  };
+
+  const loopButton = document.getElementById('christmasLoop');
+  const loopModes = [
+    ['none', 'No loop'],
+    ['this', 'Loop this'],
+    ['all', 'Loop all'],
+  ];
+  const updateLoopButton = () => {
+    const label = loopModes.find(([mode]) => mode === loopMode)[1];
+    loopButton.textContent = label;
+    loopButton.title = label;
+    loopButton.setAttribute('aria-label', label);
+  };
+
+  loopButton.addEventListener('click', () => {
+    const index = loopModes.findIndex(([mode]) => mode === loopMode);
+    loopMode = loopModes[(index + 1) % loopModes.length][0];
+    updateLoopButton();
+  });
+  updateLoopButton();
+
   document.getElementById('christmasPlay').addEventListener('click', play);
+  document.getElementById('christmasPrevious').addEventListener('click', goPrevious);
+  document.getElementById('christmasNext').addEventListener('click', () => goNext());
   document.getElementById('christmasPause').addEventListener('click', () => {
     for (const track of tracks) track.pause();
     status.textContent = 'Music paused';
@@ -49,9 +98,14 @@
     player.remove();
   });
   for (const track of tracks) {
-    track.addEventListener('ended', nextTrack);
+    track.addEventListener('ended', () => {
+      if (loopMode === 'this') {
+        track.currentTime = 0;
+        play();
+      } else goNext(true);
+    });
     track.addEventListener('playing', () => {
-      status.textContent = track === video ? 'Now playing: Jingle Bells video' : 'Now playing: Christmas song';
+      status.textContent = `Now playing: ${track.dataset.trackName}`;
     });
     track.addEventListener('pause', () => {
       if (!track.ended && player.isConnected && tracks.every((item) => item.paused)) status.textContent = 'Playlist paused';
