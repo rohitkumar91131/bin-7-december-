@@ -9,11 +9,6 @@
 .gallery-date-value{display:none}
 @media(min-width:561px){
   #toolbar{align-items:end;gap:12px;padding:16px}
-  #toolbar .search{display:grid;grid-template-columns:minmax(0,1fr) 154px;grid-template-rows:auto auto;align-items:end;gap:5px 14px;min-width:0}
-  #searchHeading{display:contents}
-  #searchHeading>label:first-child{grid-column:1;grid-row:1}
-  #searchHeading>.gallery-date-filter{grid-column:2;grid-row:1/span 2}
-  #query{grid-column:1;grid-row:2;width:100%;min-width:0}
   #toolbar .view-tabs{align-self:end}
   #toolbar #sync{align-self:end}
 }
@@ -151,23 +146,35 @@ body.previews-hidden .media .thumb{visibility:hidden}body.previews-hidden .media
 #viewTelegram:hover, #viewTelegram:focus-visible { background: #224962; color: white; }
 #telegramPart { width: auto; max-width: 100%; padding: 9px; border-radius: 10px; font-size: 14px; }
 
-/* Keep both the header slot and the search label row stable when Settings moves. */
+/* Keep the observed header slot stable while Settings moves beside the inputs. */
 #headerSettings { flex: 0 0 50px; height: 50px; }
-.panel .search { display: flex; flex-direction: column; gap: 5px; }
-#query { font-size: 12px; }
-#searchHeading { display: flex; align-items: center; gap: 6px; }
-#searchHeading label { flex: none; }
-#searchHeading .account-actions { height: 18px; width: 28px; }
-#searchHeading .settings-toggle { position: absolute; top: -5px; width: 28px; height: 28px; border-radius: 6px; }
-#searchHeading .settings-toggle img { width: 21px; height: 21px; }
-#searchHeading .settings-menu { right: auto; left: -40px; width: min(290px, calc(100vw - 64px)); }
-
-@media(min-width:561px){
-  #toolbar .search{display:grid;grid-template-columns:minmax(0,1fr) 154px;grid-template-rows:auto auto;align-items:end;gap:5px 14px}
-  #toolbar #searchHeading{display:contents}
-  #toolbar #searchHeading>label:first-child{grid-column:1;grid-row:1}
-  #toolbar #searchHeading>.gallery-date-filter{grid-column:2;grid-row:1/span 2}
-  #toolbar #query{grid-column:1;grid-row:2;width:100%;min-width:0}
+#toolbar .search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-columns: max-content;
+  align-items: end;
+  gap: 5px 10px;
+  min-width: 0;
+}
+#toolbar #query { grid-area: 2 / 1; width: 100%; min-width: 0; font-size: 12px; }
+#toolbar .account-actions { grid-row: 2; align-self: center; }
+#toolbar .settings-toggle { width: 40px; height: 40px; }
+#toolbar .settings-toggle img { width: 36px; height: 36px; }
+#toolbar .settings-menu {
+  width: min(290px, calc(100vw - 64px));
+  max-height: calc(100dvh - var(--christmas-player-height, 0px) - 125px);
+}
+@media (min-width: 561px) {
+  #searchHeading { display: contents; }
+  #searchHeading > label:first-child { grid-area: 1 / 1; }
+  #searchHeading > .gallery-date-filter { grid-area: 1 / 2 / 3 / 3; width: 154px; }
+}
+@media (min-width: 561px) and (max-width: 960px) {
+  #toolbar .search { flex-basis: 100%; }
+}
+@media (max-width: 560px) {
+  #searchHeading { display: flex; align-items: center; grid-area: 1 / 1 / 2 / -1; }
+  #toolbar .search:has(.account-actions) { grid-template-columns: minmax(0, 1fr) 40px; }
 }
 
 .share-file { display: grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0; border-radius: 50%; color: white; }
