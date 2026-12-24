@@ -418,7 +418,9 @@ async def run(site, current, args, marker):
                             redo=getattr(args, 'redo_thumbnails', False), repair_batch=50 if args.once else None,
                             types=getattr(args, 'types', False), web_picker=getattr(args, 'web_picker', False))
         if (ROOT / "mongo-sync-queued").exists() and not watcher.done():
-            do_sync()
+            import mongo_sync
+            publish_status(marker, ["Folder scan finished. Syncing queued MongoDB backup…"])
+            await mongo_sync.sync_all(ROOT)
             (ROOT / "mongo-sync-queued").unlink(missing_ok=True)
         if watcher.done():
             return watcher.result()

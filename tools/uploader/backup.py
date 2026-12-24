@@ -289,20 +289,21 @@ def configure_web_folders(root):
         values = dict(db.execute("SELECT id, value FROM settings WHERE id IN ('folders','excluded_folders')"))
     initial = json.loads(values.get("folders", "[]"))
     initial_excluded = json.loads(values.get("excluded_folders", "[]"))
+    def persist(selection):
+        with closing(sqlite3.connect(root / "progress.sqlite3")) as db, db:
+            db.executemany("INSERT OR REPLACE INTO settings VALUES (?,?)", [
+                ("folders", json.dumps(selection["folders"])),
+                ("excluded_folders", json.dumps(selection["excluded"])),
+                ("denied_paths", "[]"),
+            ])
+
     import web_picker
-    selection = web_picker.choose(
+    web_picker.choose(
         root, bases, discover_folders,
         lambda path: path.is_dir() and can_list(path) and path not in bases
         and path != Path(path.anchor) and not private_folder(path, root),
-        initial=initial, initial_excluded=initial_excluded,
+        initial=initial, initial_excluded=initial_excluded, persist=persist,
     )
-    folders, excluded = selection["folders"], selection["excluded"]
-    with closing(sqlite3.connect(root / "progress.sqlite3")) as db:
-        db.execute("CREATE TABLE IF NOT EXISTS settings(id TEXT PRIMARY KEY, value TEXT NOT NULL)")
-        db.executemany("INSERT OR REPLACE INTO settings VALUES (?,?)", [
-            ("folders", json.dumps(folders)), ("excluded_folders", json.dumps(excluded)),
-            ("denied_paths", "[]")
-        ])
     print("Folder selection saved. Restart the uploader service to rescan the selected folders.", flush=True)
 
 
@@ -1099,7 +1100,11 @@ async def upload(root, reselect, updating, credentials=False, setup=None, redo=F
             raise SystemExit("Finish uploader setup before repairing thumbnails.")
         first_setup = not (config.get("owner") and config.get("folders"))
         if reselect or not config.get("folders"):
-            save(folders=choose_folders(root, web=web_picker), excluded_folders=[], denied_paths=[])
+            if web_picker:
+                selection = choose_folders(root, web=True)
+                save(folders=selection["folders"], excluded_folders=selection["excluded"], denied_paths=[])
+            else:
+                save(folders=choose_folders(root), excluded_folders=[], denied_paths=[])
         if types or "all_files" not in config:
             print("Default uploads common photos, videos, audio, documents, spreadsheets, presentations, HTML and EPUB.")
             print("Source code, dependencies and archives are excluded. Use all files to include them.")
