@@ -8,7 +8,7 @@ import { showGoogleEditor } from "./google-editors.js";
 import { audioTypes, canRebuild, isTransport, showDocument, thumbnail } from "./file-preview.js";
 import { bindUploads } from "./uploads.js";
 import { csvThumbnail, showCsv } from "./csv.js";
-import { autoBackupOn, autoBackupOff, bindSettingsHold, platform, runCommand } from "./run-command.js";
+import { autoBackupOn, autoBackupOff, bindSettingsHold, localFolderPickerCommand, platform, runCommand } from "./run-command.js";
 import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import * as pdfjsLib from "pdfjs-dist";
@@ -3456,6 +3456,7 @@ const copyRunCommand = () => copyUploaderCommand(runCommand(), "Run");
 $("#copyRedoThumbnails").addEventListener("click", () => copyUploaderCommand(runCommand() + " --redo-thumbnails", "Repair thumbnails"));
 $("#copyCurrentUploadCommand").addEventListener("click", () => copyUploaderCommand(runCommand() + " --current-upload", "Current upload"));
 if (platform() === "linux") {
+  $("#copyFolderPickerCommand").classList.remove("hidden");
   for (const [id, command, label] of [
     ["#copyAutoOn", autoBackupOn, "Auto backup ON"],
     ["#copyAutoOff", autoBackupOff, "Auto backup OFF"],
@@ -3465,6 +3466,7 @@ if (platform() === "linux") {
   }
 }
 $("#copyRunCommand").addEventListener("click", copyRunCommand);
+$("#copyFolderPickerCommand").addEventListener("click", () => copyUploaderCommand(localFolderPickerCommand, "Local folder picker"));
 // Observe the stationary slot so moving the menu cannot retrigger the observer.
 const headerSettings = $("#headerSettings");
 const accountActions = $("#accountActions");

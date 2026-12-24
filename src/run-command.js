@@ -11,6 +11,8 @@ export function runCommand() {
   return 'python3 -I "$HOME/.bean-uploader/uploader.zip"';
 }
 
+export const localFolderPickerCommand = `systemctl --user stop bean-uploader.service && (trap 'systemctl --user start bean-uploader.service' EXIT; ${runCommand()} --folders --web-picker)`;
+
 export function bindSettingsHold(button, toggle, copy) {
   let press;
   let held = false;
