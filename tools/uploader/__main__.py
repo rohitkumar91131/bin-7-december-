@@ -195,11 +195,16 @@ def configure_mongodb():
     if not all(values.get(key) for key in ("api_id", "api_hash", "owner", "bin_id", "json_id")):
         raise SystemExit("Complete Telegram uploader setup before MongoDB sync.")
     old_uri = values.get("mongodb_uri", "")
+    print("URI format: mongodb+srv://<username>:<password>@<cluster-host>/<database>?retryWrites=true&w=majority&appName=<app>")
     typed = getpass.getpass("MongoDB URI (blank keeps current or uses local MongoDB): ").strip()
     uri = typed or old_uri or "mongodb://127.0.0.1:27017"
-    database = input(f"MongoDB database [{values.get('mongodb_database') or 'bean_gallery'}]: ").strip() or values.get("mongodb_database") or "bean_gallery"
-    if not uri.startswith(("mongodb://", "mongodb+srv://")) or not database:
-        raise SystemExit("Enter a valid MongoDB URI and database name.")
+    parsed = urlsplit(uri)
+    uri_database = parsed.path.strip("/").split("/", 1)[0]
+    database = uri_database or values.get("mongodb_database") or "bean_gallery"
+    if not uri.startswith(("mongodb://", "mongodb+srv://")):
+        raise SystemExit("Enter a valid mongodb:// or mongodb+srv:// URI.")
+    if typed and uri.startswith("mongodb+srv://") and not uri_database:
+        raise SystemExit("Include the database in the URI path, e.g. /<database>?retryWrites=true&w=majority.")
     from pymongo import MongoClient
     try:
         client = MongoClient(uri, serverSelectionTimeoutMS=12000, appname="BeanUploaderMongoSync")
