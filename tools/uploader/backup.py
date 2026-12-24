@@ -281,7 +281,7 @@ def choose_folders(root, web=False):
 
 
 def configure_web_folders(root):
-    """Save a browser selection; the restarted service performs the next scan."""
+    """Save the selection and show a local scan before releasing the picker lock."""
     root = root.resolve()
     bases = storage_roots()
     with closing(sqlite3.connect(root / "progress.sqlite3")) as db:
@@ -304,7 +304,27 @@ def configure_web_folders(root):
         and path != Path(path.anchor) and not private_folder(path, root),
         initial=initial, initial_excluded=initial_excluded, persist=persist,
     )
-    print("Folder selection saved. Restart the uploader service to rescan the selected folders.", flush=True)
+    preview_saved_folders(root)
+
+
+def preview_saved_folders(root):
+    with closing(sqlite3.connect(root / "progress.sqlite3", uri=True)) as db:
+        config = {k: json.loads(v) for k, v in db.execute(
+            "SELECT id, value FROM settings WHERE id IN ('folders','excluded_folders','all_files')")}
+        folders = config["folders"]
+        excluded = config.get("excluded_folders", [])
+        print(f"Saved folders ({len(folders)}):", *folders, sep="\n  ", flush=True)
+        if excluded:
+            print("Excluded subfolders:", *excluded, sep="\n  ", flush=True)
+        print("Scanning saved folders for pending uploads…", flush=True)
+        db.execute("CREATE TABLE IF NOT EXISTS finished(id TEXT PRIMARY KEY, message INTEGER NOT NULL)")
+        history = MobileHistory(db, root.parent / "telegram-backup/data", Path("/storage/emulated/0"))
+        denied = set()
+        asyncio.run(scan_pending(db, folders, root, history, denied, lambda: False,
+                                 all_files=config.get("all_files", False), excluded=excluded, preview=True))
+        if denied:
+            print(f"Skipped {len(denied)} inaccessible paths.", flush=True)
+        print("The uploader service will recheck files when it starts.", flush=True)
 
 
 def scan_entries(folders, root, denied, status, cancelled, all_files=False, excluded=()):
@@ -372,7 +392,7 @@ def files(folders, root, denied=None, all_files=False, excluded=()):
         yield path
 
 
-async def scan_pending(db, folders, root, history, denied, updating, *, known=None, all_files=False, excluded=()):
+async def scan_pending(db, folders, root, history, denied, updating, *, known=None, all_files=False, excluded=(), preview=False):
     pending = {}
     checked = backed_up = pending_bytes = 0
     status = {"folder": "Starting…", "downloads": set()}
@@ -403,10 +423,15 @@ async def scan_pending(db, folders, root, history, denied, updating, *, known=No
                 break
         return group
 
-    monitor = asyncio.create_task(heartbeat()) if known is None else None
+    # The picker has no concurrent transfers and can scan directly on its main thread.
+    monitor = asyncio.create_task(heartbeat()) if known is None and not preview else None
+    next_report = started + 2
     try:
         while not updating():
-            group = await asyncio.to_thread(batch)
+            group = batch() if preview else await asyncio.to_thread(batch)
+            if preview and time.monotonic() >= next_report:
+                report("Scanning")
+                next_report = time.monotonic() + 2
             if not group:
                 break
             # Share a short read transaction instead of opening one per query on Android.
@@ -427,7 +452,7 @@ async def scan_pending(db, folders, root, history, denied, updating, *, known=No
             initial = pending.pop(path, None)
             if initial:
                 pending_bytes -= initial[2]
-        if monitor:
+        if known is None:
             report("Scan stopped" if updating() else "Scan complete")
         return pending
     finally:
