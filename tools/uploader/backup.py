@@ -943,12 +943,18 @@ async def upload_queues(client, db, media, manifests, pending, updating, history
         queue = queues[progress]
         while queue and not updating():
             _, _, path, initial = heapq.heappop(queue)
+            # Finish the file already in flight when an update becomes ready,
+            # then let the worker stop before it starts another queued file.
+            active_file = True
+            file_update_ready = lambda: updating() and not active_file
             try:
-                success = await upload_file(client, db, media, manifests, path, updating,
+                success = await upload_file(client, db, media, manifests, path, file_update_ready,
                                             initial, history, progress)
             except OSError as error:
                 success = False
                 dashboard.log(f"Skipped {path}: {error}. Retry on next launch.")
+            finally:
+                active_file = False
             if not success and updating():
                 break
             progress.finish(success)

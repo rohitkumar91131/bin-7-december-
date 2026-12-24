@@ -367,8 +367,14 @@ async def run(site, current, args, marker):
             return True
 
         force_path = ROOT / "force-update"
+        def update_ready():
+            if not watcher.done():
+                return False
+            # A forced update keeps its request marker until the scan returns.
+            # The downloaded release itself means the request is ready now.
+            return bool(watcher.result()) or not force_path.exists()
         await backup.upload(ROOT, args.folders,
-                            lambda: watcher.done() and not force_path.exists(), args.credentials, setup,
+                            update_ready, args.credentials, setup,
                             redo=getattr(args, 'redo_thumbnails', False), repair_batch=50 if args.once else None,
                             types=getattr(args, 'types', False), web_picker=getattr(args, 'web_picker', False))
         if watcher.done():
