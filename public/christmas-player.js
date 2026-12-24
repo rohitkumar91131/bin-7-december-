@@ -89,12 +89,20 @@
     for (const track of tracks) track.pause();
     status.textContent = 'Music paused';
   });
+  // Keep the sticky search toolbar below the player when its controls wrap.
+  const playerSize = new ResizeObserver(([entry]) => {
+    document.documentElement.style.setProperty(
+      '--christmas-player-height', `${entry.borderBoxSize[0].blockSize}px`
+    );
+  });
   document.getElementById('christmasRemove').addEventListener('click', () => {
     for (const track of tracks) {
       track.pause();
       track.currentTime = 0;
     }
     try { localStorage.setItem('bean-christmas-player-removed', '1'); } catch {}
+    playerSize.disconnect();
+    document.documentElement.style.removeProperty('--christmas-player-height');
     player.remove();
   });
   for (const track of tracks) {
@@ -122,6 +130,7 @@
 
   const showAndPlay = () => {
     player.hidden = false;
+    playerSize.observe(player, { box: 'border-box' });
     play();
   };
 
