@@ -679,6 +679,7 @@ html[data-occasion] body.uploader-page b { color: var(--link); }
   border-bottom: 1px solid #d4b75e;
   box-shadow: 0 3px 14px #0005;
 }
+.christmas-player[hidden] { display: none; }
 .christmas-player-santa { font-size: 26px; }
 .christmas-player-copy { display: grid; flex: 1; gap: 2px; min-width: 0; }
 .christmas-player-copy strong { font-size: 14px; }
