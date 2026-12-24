@@ -1022,9 +1022,11 @@ async function ensureRootChannels() {
 }
 function renderFolders() {
   const panel = $("#folderPanel"), list = $("#folderList");
-  panel.classList.toggle("hidden", state.activeTab !== "gallery");
-  if (state.activeTab !== "gallery") return;
   const current = state.folders.find((folder) => folder.id === state.currentFolderId);
+  const children = state.folders.filter((folder) => (folder.parentId || null) === (current?.id || null));
+  const showPanel = state.activeTab === "gallery" && (Boolean(current) || children.length > 0);
+  panel.classList.toggle("hidden", !showPanel);
+  if (!showPanel) return;
   $("#folderHeading").textContent = current ? current.name : "Folders";
   const breadcrumb = $("#folderPath"); breadcrumb.replaceChildren();
   const crumbs = [];
@@ -1043,7 +1045,6 @@ function renderFolders() {
   $("#deleteFolderFiles").classList.toggle("hidden", !current);
   $("#deleteFolder").classList.toggle("hidden", !current);
   list.replaceChildren();
-  const children = state.folders.filter((folder) => (folder.parentId || null) === (current?.id || null));
   for (const folder of children) {
     const card = document.createElement("div"); card.className = "folder-card";
     const button = document.createElement("button"); button.type = "button"; button.className = "folder-item"; button.dataset.folderId = folder.id;
@@ -1062,7 +1063,7 @@ function renderFolders() {
     button.append(iconWrap, label, arrow);
     card.append(button); list.append(card);
   }
-  if (!children.length) { const empty = document.createElement("span"); empty.className = "sub"; empty.textContent = current ? "No subfolders yet." : "Create a folder to organize files."; list.append(empty); }
+  if (!children.length) { const empty = document.createElement("span"); empty.className = "sub"; empty.textContent = "No subfolders yet."; list.append(empty); }
 }
 function renderFolderIconSettings() {
   const list = $("#folderIconSettingsList"); list.replaceChildren();

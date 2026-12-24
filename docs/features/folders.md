@@ -6,6 +6,8 @@ Folders and file assignments are stored in SQLite and synchronized as the existi
 
 The EJS screen supports all-files/Home/folder filtering, new top-level folders, rename/delete, move files and hide-from-Home assignments. The backend schema preserves `parentId`, custom folder icon data and `root_channel_ids`; the API can create nested folders by passing `parentId`, though the current screen creates top-level folders only. Deletion rejects folders that still have children and clears assignments from an empty folder.
 
+The gallery hides the Folders panel when Home has no folders. Use **Settings → New folder** to create the first one. Inside a folder, the panel stays visible even without subfolders so you can return Home or manage the folder.
+
 ## API
 
 - `GET /api/v1/folders` returns the folder tree and assignments.
