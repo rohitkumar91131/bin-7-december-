@@ -214,9 +214,14 @@ def folder_numbers(raw, count):
     return list(dict.fromkeys(numbers))
 
 
-def choose_folders(root):
+def choose_folders(root, web=False):
     root = root.resolve()
     bases = storage_roots()
+    if web:
+        import web_picker
+        return web_picker.choose(root, bases, discover_folders,
+                                 lambda path: path.is_dir() and can_list(path) and path not in bases
+                                 and path != Path(path.anchor) and not private_folder(path, root))
     menus = [discover_folders(bases, root)]
     folders = []
     print("Select by number (1,3,5 or 2-4). Use open 2 to browse, back to return.")
@@ -1030,7 +1035,7 @@ async def sign_in(root, db, config, save, replace=False):
     raise SystemExit("Sign-in stopped. Check your API credentials and run again. Backup history is intact.")
 
 
-async def upload(root, reselect, updating, credentials=False, setup=None, redo=False, repair_batch=None, types=False):
+async def upload(root, reselect, updating, credentials=False, setup=None, redo=False, repair_batch=None, types=False, web_picker=False):
     with closing(sqlite3.connect(root / "progress.sqlite3", uri=True)) as db:
         db.executescript("""
             CREATE TABLE IF NOT EXISTS chunks(id TEXT PRIMARY KEY, message INTEGER NOT NULL);
@@ -1050,7 +1055,7 @@ async def upload(root, reselect, updating, credentials=False, setup=None, redo=F
             raise SystemExit("Finish uploader setup before repairing thumbnails.")
         first_setup = not (config.get("owner") and config.get("folders"))
         if reselect or not config.get("folders"):
-            save(folders=choose_folders(root), denied_paths=[])
+            save(folders=choose_folders(root, web=web_picker), denied_paths=[])
         if types or "all_files" not in config:
             print("Default uploads common photos, videos, audio, documents, spreadsheets, presentations, HTML and EPUB.")
             print("Source code, dependencies and archives are excluded. Use all files to include them.")

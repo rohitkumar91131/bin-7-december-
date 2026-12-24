@@ -370,7 +370,7 @@ async def run(site, current, args, marker):
         await backup.upload(ROOT, args.folders,
                             lambda: watcher.done() and not force_path.exists(), args.credentials, setup,
                             redo=getattr(args, 'redo_thumbnails', False), repair_batch=50 if args.once else None,
-                            types=getattr(args, 'types', False))
+                            types=getattr(args, 'types', False), web_picker=getattr(args, 'web_picker', False))
         if watcher.done():
             force_path.unlink(missing_ok=True)
         if (ROOT / "mongo-sync-queued").exists() and not watcher.done():
@@ -402,6 +402,7 @@ def main():
     parser.add_argument("--install", metavar="HTTPS_ORIGIN")
     parser.add_argument("--credentials", action="store_true", help="Enter API ID and hash again")
     parser.add_argument("--folders", action="store_true", help="Choose folders again")
+    parser.add_argument("--web-picker", action="store_true", help="Choose folders in a temporary localhost browser page")
     parser.add_argument("--types", action="store_true", help="Choose which file types to upload")
     parser.add_argument("--once", action="store_true", help="Exit after one scan")
     parser.add_argument("--check", action="store_true", help="Only check for updates")
@@ -413,7 +414,7 @@ def main():
     parser.add_argument("--sync-mongodb", action="store_true", help="Sync all Telegram manifests and media into MongoDB now")
     args = parser.parse_args()
     if args.redo_thumbnails:
-        if args.install or args.check or args.folders or args.types or args.credentials or args.status or args.current_upload:
+        if args.install or args.check or args.folders or args.web_picker or args.types or args.credentials or args.status or args.current_upload:
             parser.error("Use --redo-thumbnails on its own.")
         args.once = True
         if not APP.exists() or not SITE.exists():
@@ -509,7 +510,7 @@ def launch(args, source):
                 return
     if idle and not asyncio.run(idle_updates(site, current, marker)):
         return
-    flags = [flag for flag in ("once", "folders", "types", "credentials", "redo_thumbnails") if getattr(args, flag)]
+    flags = [flag for flag in ("once", "folders", "types", "credentials", "redo_thumbnails", "web_picker") if getattr(args, flag)]
     command = [sys.executable, "-I", str(APP), *("--" + f.replace("_", "-") for f in flags)]
     if os.name == "nt":
         # execv on Windows can lose the terminal and mishandle spaces in paths.

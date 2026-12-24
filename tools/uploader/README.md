@@ -173,3 +173,7 @@ and up to three columns. No extra packages are required. Search csv in Bean Gall
 V14 reports the current scan folder, elapsed time, checked files, backup matches and pending size.
 Scan totals are provisional until all download markers have been checked. Unindexed legacy history
 uses a temporary lookup table without modifying the original files table.
+
+## Browser folder picker
+
+Run `python3 -I "$HOME/.bean-uploader/uploader.zip" --folders --web-picker` to open a temporary localhost folder picker. Browse visible folders, select the ones to include and save. The picker exits when the selection is saved or its browser page is closed.
