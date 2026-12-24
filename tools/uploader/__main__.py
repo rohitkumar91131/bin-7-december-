@@ -159,16 +159,27 @@ async def midnight(site, current, now=datetime.now, sleep=asyncio.sleep, marker=
         moment = now()
         forced = force_path is not None and force_path.exists()
         if forced and not desktop_transfers():
+            if marker is not None:
+                publish_status(marker, ["Force update: checking and verifying the latest release…"])
             try:
                 data = await asyncio.to_thread(check_strict, site, current)
             except Exception as error:
                 print(f"Queued force update will retry: {error}", file=sys.stderr, flush=True)
+                if marker is not None:
+                    publish_status(marker, ["Force update check failed; will retry.", str(error)])
                 data = None
             else:
                 if data:
+                    if marker is not None:
+                        publish_status(marker, ["Force update verified.", "Stopping after current file before upgrade…"])
                     return data
                 force_path.unlink(missing_ok=True)
+                if marker is not None:
+                    publish_status(marker, ["Force update complete; already up to date."])
                 print("Force update complete; already up to date.", flush=True)
+        elif forced and marker is not None:
+            publish_status(marker, ["Force update queued.", "Waiting for current Telegram transfers…",
+                                    *desktop_transfers()])
         elif not forced and moment.date() != day:
             day = moment.date()
             data = await asyncio.to_thread(check, site, current)
@@ -316,6 +327,35 @@ def show_status(current=False):
         print("Status view closed. Uploader unchanged.")
 
 
+def show_force_update(force_path, initial_version):
+    """Follow the active uploader until the queued update has been installed."""
+    live = sys.stdout.isatty()
+    previous = None
+    try:
+        while force_path.exists():
+            lines = status_lines()
+            if lines:
+                lines = lines[1:] if lines[0].startswith("Bean Uploader · last update ") else lines
+            rows = ["Force update requested.", *(lines or ["Waiting for the active uploader…"])]
+            snapshot = "\n".join(rows)
+            if live:
+                print("\033[2J\033[H", end="")
+                print("Bean Uploader · force update", flush=True)
+                print(snapshot, flush=True)
+            elif snapshot != previous:
+                print(snapshot, flush=True)
+            previous = snapshot
+            time.sleep(1)
+        installed = version(APP.read_bytes())
+        result = (f"Upgrade complete · installed v{installed}." if installed > initial_version
+                  else "Force update complete; already up to date.")
+        if live:
+            print("\033[2J\033[H", end="")
+        print(result, flush=True)
+    except KeyboardInterrupt:
+        print("Status view closed. The queued update will continue.", flush=True)
+
+
 def offer_automatic_backup(*, first_setup):
     """Set up the Linux user unit once, after validating the account and folders."""
     if (sys.platform != "linux" or os.getenv("TERMUX_VERSION")
@@ -377,8 +417,6 @@ async def run(site, current, args, marker):
                             update_ready, args.credentials, setup,
                             redo=getattr(args, 'redo_thumbnails', False), repair_batch=50 if args.once else None,
                             types=getattr(args, 'types', False), web_picker=getattr(args, 'web_picker', False))
-        if watcher.done():
-            force_path.unlink(missing_ok=True)
         if (ROOT / "mongo-sync-queued").exists() and not watcher.done():
             do_sync()
             (ROOT / "mongo-sync-queued").unlink(missing_ok=True)
@@ -460,7 +498,8 @@ def main():
             if source != APP.resolve() or not SITE.exists():
                 raise SystemExit("Use the installation command on /download-uploader first.")
             atomic_write(ROOT / "force-update", b"1")
-            print("Force update queued. It will install after current Telegram transfers finish.")
+            print("Force update queued. Watching upload and upgrade progress; Ctrl+C closes this view.", flush=True)
+            show_force_update(ROOT / "force-update", version(APP.read_bytes()))
             return
         if args.sync_mongodb:
             atomic_write(ROOT / "mongo-sync-queued", b"1")
@@ -474,6 +513,7 @@ def main():
 
 def launch(args, source):
     idle = False
+    force_path = ROOT / "force-update"
     with single_instance() as marker:
         if args.install:
             site = origin(args.install)
@@ -498,8 +538,10 @@ def launch(args, source):
                 while desktop_transfers():
                     print("Waiting for current Telegram transfers before force update…", flush=True)
                     time.sleep(5)
+                print("Force update: checking and verifying the latest release…", flush=True)
                 data = check_strict(site, current)
                 if data:
+                    print(f"Upgrading Bean Uploader to v{version(data)}…", flush=True)
                     atomic_write(APP, data)
                     print(f"Installed v{version(data)}.", flush=True)
                 else:
@@ -511,8 +553,12 @@ def launch(args, source):
                 data = asyncio.run(run(site, current, args, marker))
                 args.folders = args.types = args.credentials = False
             if data:
+                if args.force_update or force_path.exists():
+                    print(f"Upgrading Bean Uploader to v{version(data)}…", flush=True)
                 atomic_write(APP, data)
                 print(f"Installed v{version(data)}.", flush=True)
+                if force_path.exists():
+                    force_path.unlink(missing_ok=True)
             elif args.once or args.check:
                 return
             else:
