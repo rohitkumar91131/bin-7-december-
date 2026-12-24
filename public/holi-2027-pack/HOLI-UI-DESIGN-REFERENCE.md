@@ -140,6 +140,8 @@ Turquoise for active sync, fresh green for completion, amber for warnings, pale 
 
 ### Folder navigation, icon management and recycle bin
 
+Hide the Folders panel when Home has no folders. Keep navigation and actions available inside an empty folder.
+
 Deep plum tiles with turquoise outlines for selection, and an optional subtle violet upper-edge highlight. Let the colorful folder art be the main decoration.
 
 - Preserve breadcrumbs, folder list/grid, folder initial overlays, existing counts and back/new/move/rename/delete controls; links/current folder use `--link` and explicit current state.

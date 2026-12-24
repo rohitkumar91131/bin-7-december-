@@ -140,6 +140,8 @@ Gold for active sync and progress; ice-blue for information. A completed transfe
 
 ### Folder navigation, icon management and recycle bin
 
+Hide the Folders panel when Home has no folders. Keep navigation and actions available inside an empty folder.
+
 Midnight-blue tiles with a subtle gold rim on hover; use the New Year folder art without tinting it. Treat the corners like wrapped gifts only through the icon designs.
 
 - Preserve breadcrumbs, folder list/grid, folder initial overlays, existing counts and back/new/move/rename/delete controls; links/current folder use `--link` and explicit current state.

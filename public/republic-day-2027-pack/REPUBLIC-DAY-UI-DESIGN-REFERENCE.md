@@ -140,6 +140,8 @@ Saffron represents active operations, emerald success, and neutral blue informat
 
 ### Folder navigation, icon management and recycle bin
 
+Hide the Folders panel when Home has no folders. Keep navigation and actions available inside an empty folder.
+
 Navy tiles with a subtle saffron selection outline and muted green secondary detail. Preserve tricolour folder icons and any Chakra artwork without CSS filters.
 
 - Preserve breadcrumbs, folder list/grid, folder initial overlays, existing counts and back/new/move/rename/delete controls; links/current folder use `--link` and explicit current state.

@@ -35,7 +35,7 @@ const seasonalPack = window.beanSeasonalPack || null;
 function useSeasonalAssets(root = document) {
   if (!seasonalPack) return;
   for (const icon of root.querySelectorAll?.("img") || []) {
-    const assetName = new URL(icon.currentSrc || icon.src, location.href).pathname.split("/").pop();
+    const assetName = new URL(icon.src || icon.currentSrc, location.href).pathname.split("/").pop();
     const seasonalName = SEASONAL_ASSETS[assetName];
     if (!seasonalName) continue;
     const target = `/${encodeURIComponent(seasonalPack.folder)}/${encodeURIComponent(seasonalName)}`;
@@ -355,6 +355,8 @@ async function saveChange(change) {
   await setMeta("changeLog", updated.slice(-500));
 }
 async function cacheWaitingGif() {
+  // Seasonal waiting images already use the pack URL.
+  if (seasonalPack) return;
   let blob = await getMeta("waitingGif");
   if (!(blob instanceof Blob)) {
     const response = await fetch("/general/waiting.gif");

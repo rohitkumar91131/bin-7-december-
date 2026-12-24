@@ -317,6 +317,70 @@ html[data-occasion="christmas"] {
   --disabled-bg: #1C3A2E99;
 }
 
+html[data-occasion="loneliness"] {
+  color-scheme: dark;
+  --theme-base: #46566F;
+  --bg: #263142;
+  --panel: #39485D;
+  --panel-raised: #46566F;
+  --inset: #303D50;
+  --input-bg: #293648;
+  --text: #F0F3F8;
+  --muted: #C2CBD9;
+  --line: #63748D;
+  --control-line: #899BB3;
+  --accent: #B9C9DF;
+  --accent-hover: #D4E0EF;
+  --on-accent: #273447;
+  --secondary: #46566F;
+  --selected-bg: #526580;
+  --link: #D2DEF2;
+  --viewer-bg: #182231;
+  --danger: #863C50;
+  --danger-hover: #A54D62;
+  --error: #FFC4CC;
+  --success: #A9E2CB;
+  --warning: #F5D4A0;
+  --info: #B9D5F2;
+  --overlay: rgba(18,26,39,.82);
+  --sticky-bg: #263142;
+  --primary-gradient: linear-gradient(180deg,#D4E0EF,#B9C9DF);
+  --folder-gradient: linear-gradient(145deg,#46566F,#39485D);
+  --page-gradient:
+    radial-gradient(ellipse at 50% 0%,rgba(170,187,211,.13),transparent 55%),
+    radial-gradient(ellipse at 95% 95%,rgba(20,29,43,.42),transparent 55%),
+    linear-gradient(145deg,#53647D 0%,#46566F 43%,#263142 100%);
+  --card-shadow: 0 8px 24px rgba(15,22,35,.27);
+  --floating-shadow: 0 18px 54px rgba(15,22,35,.48);
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-dialog: 16px;
+  --festive-detail: #B9C9DF;
+  --danger-line: #D18A9C;
+  --brand-mark: "☾";
+  --brand-ring: #B9C9DF99;
+  --brand-glow: #B9C9DF30;
+  --accent-shadow: #B9C9DF26;
+  --accent-shadow-strong: #B9C9DF40;
+  --hover-line: #B9C9DF;
+  --badge-bg: #263142F5;
+  --initial-bg: #263142DD;
+  --loading-bg: #263142EF;
+  --error-bg: #482E3C;
+  --table-head: #303D50;
+  --secondary-hover: #526580;
+  --accent-line: #899BB3;
+  --marquee-fill: rgba(185,201,223,.16);
+  --disabled-fg: #C2CBD999;
+  --disabled-bg: #46566F99;
+}
+
+html[data-occasion="loneliness"] #downloadUploader svg {
+  background: url("/loneliness/download-uploader-icon.webp") center top / 70% auto no-repeat;
+}
+html[data-occasion="loneliness"] #downloadUploader svg path { display: none; }
+html[data-occasion="loneliness"] #downloadUploader svg rect { stroke: var(--accent); fill: var(--bg); }
+
 html[data-occasion] body {
   color: var(--text);
   background-color: var(--bg);

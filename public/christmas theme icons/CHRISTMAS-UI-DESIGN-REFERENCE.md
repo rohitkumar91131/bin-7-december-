@@ -158,6 +158,8 @@ Use the existing component hierarchy; no new navigation model.
 
 ### 5.5 Folder navigation and recycle bin
 
+Hide the Folders panel when Home has no folders. Keep navigation and actions available inside an empty folder.
+
 - Folder panel: evergreen surface with a restrained top border and gold breadcrumbs.
 - Folder cards: 56–72px Christmas folder icon depending on available space; label below or beside according to existing layout. Preserve folder initials as legible overlays with dark backing where needed.
 - Desktop folders use existing flexible layout. Mobile folder controls can wrap or become icon-only with accessible labels.

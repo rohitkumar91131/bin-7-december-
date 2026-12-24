@@ -2,7 +2,7 @@
 
 The Ubuntu app runs Express at `http://localhost:1990`. Its root page now reuses the original gallery UI through EJS, preserving the same layout and controls as the browser version. Node has local API services for Telegram login, sync, indexed search, file actions, uploads, media caching, Likes and folders. Metadata lives in SQLite and media cache files live under XDG cache paths. The existing frontend bundle still handles some workflows directly in the browser, so the Node API migration is not complete yet.
 
-The gallery header and search toolbar share a solid color in the default theme and all six occasion themes. Search stays visible below the Christmas music player as you scroll. See [Gallery layout](docs/features/local-ejs-ui.md#gallery-layout).
+The gallery header and search toolbar share a solid color in the default theme and all seven occasion themes. [Cheer Up the Lonely Day](public/loneliness/LONELINESS-UI-DESIGN-REFERENCE.md) runs every July 11 (IST). Search stays visible below the Christmas music player as you scroll. See [Gallery layout](docs/features/local-ejs-ui.md#gallery-layout).
 
 ## Install and run
 

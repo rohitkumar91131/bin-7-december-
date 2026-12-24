@@ -140,6 +140,8 @@ Always show accurate sync, storage, queue and error data. Lime is primary, mint 
 
 ### Folder navigation, icon management and recycle bin
 
+Hide the Folders panel when Home has no folders. Keep navigation and actions available inside an empty folder.
+
 Ink-purple tiles with lime selected edge and subtle tangerine detail. The playful seasonal folder artwork is sufficient; avoid adding jokes to actual file names.
 
 - Preserve breadcrumbs, folder list/grid, folder initial overlays, existing counts and back/new/move/rename/delete controls; links/current folder use `--link` and explicit current state.
