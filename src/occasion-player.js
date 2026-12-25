@@ -1,4 +1,5 @@
 import { playlist } from "./occasion-space.js";
+import { cacheAssetInBackground, pruneExpired, readCachedBlob } from "./occasion-cache.js";
 
 const control = name => document.getElementById("music" + name);
 const player = control("Player");
@@ -6,6 +7,7 @@ const status = control("Status");
 const audio = control("Audio");
 const modes = ["Loop all", "No loop", "Loop this"];
 let tracks = [];
+let trackBlobUrls = new Map();
 let index = 0;
 let generation = 0;
 let mode = 0;
@@ -22,6 +24,11 @@ try {
 
 function save(key, value) {
   try { localStorage.setItem(key, value); } catch {}
+}
+
+function releaseTrackBlobs() {
+  for (const url of trackBlobUrls.values()) URL.revokeObjectURL(url);
+  trackBlobUrls.clear();
 }
 
 function updateControls() {
@@ -43,12 +50,30 @@ function stop() {
   audio.load();
 }
 
+async function resolvePlayableUrl(track) {
+  const existing = trackBlobUrls.get(track.url);
+  if (existing) return existing;
+  const pack = window.beanSeasonalPack;
+  if (pack) {
+    const key = `${pack.occasion}:${track.url}`;
+    const blob = await readCachedBlob("music", key, track.url);
+    if (blob) {
+      const objectUrl = URL.createObjectURL(blob);
+      trackBlobUrls.set(track.url, objectUrl);
+      return objectUrl;
+    }
+  }
+  return track.url;
+}
+
 async function play() {
   const track = tracks[index];
   if (!track) return;
   paused = false;
   save("bean-music-paused", "0");
-  if (audio.src !== track.url || audio.error) audio.src = track.url;
+  const playable = await resolvePlayableUrl(track);
+  if (tracks[index] !== track) return;
+  if (audio.src !== playable || audio.error) audio.src = playable;
   show(track.name);
   try {
     await audio.play();
@@ -113,15 +138,33 @@ const size = new ResizeObserver(() => {
 });
 size.observe(player);
 
+async function prefetchMusicToIndexedDB(pack, list, request) {
+  const validUntil = Number(pack.validUntil) || Date.now() + 24 * 60 * 60 * 1000;
+  for (const track of list) {
+    if (request !== generation) return;
+    const key = `${pack.occasion}:${track.url}`;
+    const blob = await cacheAssetInBackground("music", key, track.url, {
+      occasion: pack.occasion,
+      validUntil,
+      name: track.name,
+    });
+    if (blob && request === generation && !trackBlobUrls.has(track.url)) {
+      trackBlobUrls.set(track.url, URL.createObjectURL(blob));
+    }
+  }
+}
+
 async function syncMusic(refresh = false) {
   const request = ++generation;
   const pack = window.beanSeasonalPack;
   stop();
+  releaseTrackBlobs();
   tracks = [];
   updateControls();
   player.hidden = !pack || dismissed;
-  if (player.hidden) return;
-  control("Title").textContent = pack.occasion.replaceAll("-", " ").replace(/\b\w/g, c => c.toUpperCase()) + " music";
+  await pruneExpired(Date.now(), pack?.occasion || null);
+  if (player.hidden || request !== generation) return;
+  control("Title").textContent = (pack.name || pack.occasion).replaceAll("-", " ").replace(/\b\w/g, c => c.toUpperCase()) + " music";
   show("Finding songs…");
   control("Refresh").disabled = true;
   try {
@@ -133,6 +176,8 @@ async function syncMusic(refresh = false) {
     if (!tracks.length) show("Music unavailable for this occasion");
     else if (paused) show("Paused · " + tracks[index].name);
     else play();
+    // Cache all tracks locally in IndexedDB for offline/instant playback during this occasion
+    if (tracks.length) void prefetchMusicToIndexedDB(pack, tracks, request);
   } catch {
     show("Music unavailable · Try refreshing later");
   } finally {

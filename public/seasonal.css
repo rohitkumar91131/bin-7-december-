@@ -866,3 +866,14 @@ img[data-seasonal-asset] { object-fit: contain; }
   .music-player { gap: 6px; }
   .music-player-copy { flex-basis: calc(100% - 44px); }
 }
+html[data-occasion] body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: var(--occasion-bg-image, none);
+  background-size: cover;
+  background-position: center;
+  opacity: var(--occasion-bg-opacity, 0.25);
+}

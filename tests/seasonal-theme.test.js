@@ -80,3 +80,55 @@ test("open tabs switch at IST midnight and restore the everyday theme", () => {
   assert.equal(document.documentElement.dataset.occasion, undefined);
   assert.deepEqual(transitions, [null, "christmas", null]);
 });
+
+test("remote occasions support one-time multi-day events, yearly repeats, priority and dynamic theme CSS vars", () => {
+  const remote = [
+    {
+      occasion: "fauji", name: "Fauji", folder: "fauji", musicFolder: "fauji",
+      startDate: "2026-04-04", endDate: "2026-04-05", repeatYearly: false,
+      theme: { bg: "#1c140e", accent: "#f59e0b", pageGradient: "linear-gradient(#1c140e,#000)", brandMark: "🎬" },
+    },
+    {
+      occasion: "winter-fest", name: "Winter Fest", folder: "winter",
+      startDate: "2026-12-30", endDate: "2027-01-02", repeatYearly: true,
+      theme: { bg: "#091828", accent: "#60a5fa" },
+    },
+  ];
+  function runAt(instant) {
+    const props = new Map();
+    const window = {};
+    const document = {
+      readyState: "loading",
+      documentElement: {
+        dataset: {},
+        style: { setProperty: (k, v) => props.set(k, v), removeProperty: k => props.delete(k) },
+      },
+      querySelector: () => null,
+      addEventListener() {},
+    };
+    class Clock extends Date {
+      constructor() { super(instant); }
+      static now() { return Date.parse(instant); }
+    }
+    runInNewContext(script, {
+      window, document, Date: Clock,
+      localStorage: {
+        getItem: key => key === "bean-remote-occasions-v1" ? JSON.stringify(remote) : null,
+        setItem() {},
+      },
+    });
+    return { pack: window.beanSeasonalPack, props };
+  }
+  assert.equal(runAt("2026-04-03T18:29:59Z").pack, null);
+  const day1 = runAt("2026-04-03T18:30:00Z");
+  assert.equal(day1.pack.occasion, "fauji");
+  assert.equal(day1.props.get("--bg"), "#1c140e");
+  assert.equal(day1.props.get("--accent"), "#f59e0b");
+  assert.equal(runAt("2026-04-05T18:29:59Z").pack.occasion, "fauji");
+  assert.equal(runAt("2026-04-05T18:30:00Z").pack, null);
+  assert.equal(runAt("2027-04-04T12:00:00Z").pack, null); // one-time does not repeat in 2027
+  // Year-wrapping yearly occasion works in future years too
+  assert.equal(runAt("2028-12-31T12:00:00Z").pack.occasion, "winter-fest");
+  assert.equal(runAt("2029-01-02T12:00:00Z").pack.occasion, "winter-fest");
+  assert.equal(runAt("2029-01-03T12:00:00Z").pack, null);
+});
