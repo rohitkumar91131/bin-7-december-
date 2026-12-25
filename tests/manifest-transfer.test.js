@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { splitManifest, copyManifest, uploadTime, galleryHistory } from "../src/manifest-transfer.js";
+import { transferManifests, splitManifest, copyManifest, uploadTime, galleryHistory } from "../src/manifest-transfer.js";
 
 const file = { path: "photos/a.jpg", display_name: "a.jpg", original_size: 123, mtime_ns: "1234567890123456789", uploaded_at: 500 };
 const part = { ...file, part_id: "a", telegram_message_id: 25, manifest_message_id: 1 };
@@ -53,7 +53,7 @@ function transport(fail = false) {
     },
   };
   const move = runInNewContext(app.slice(app.indexOf("function peerForManifestChat"), app.indexOf("function rootFolderFor")) + "\nrelocateFileManifests", {
-    state, File, splitManifest, peerId: peer => peer.id, messageName: message => message.file.name,
+    state, File, transferManifests, peerId: peer => peer.id, messageName: message => message.file.name,
     bytesToBlob: bytes => new Blob([bytes]), manifestTimestamp: message => message.date * 1000,
     processJsonMessage: async (_, source) => events.push(["index", source]),
   });

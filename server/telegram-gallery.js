@@ -118,15 +118,15 @@ export class TelegramGalleryService {
     task.finished_at = Date.now();
   }
 
-  async processMessage(message, jsonChatId) {
+  async processMessage(message, jsonChatId, uploadedBytes = null) {
     if (!message?.media || !messageFilename(message).toLowerCase().endsWith(".json")) return false;
-    const downloaded = await this.auth.getClient().downloadMedia(message);
+    const downloaded = uploadedBytes || await this.auth.getClient().downloadMedia(message);
     if (!downloaded) return false;
     let manifest;
     try { manifest = JSON.parse(bytesToBuffer(downloaded).toString("utf8").replace(/^\uFEFF/, "")); }
     catch { return false; }
     if (!manifest || manifest.schema !== "ubuntu-linked-backup-v1") return false;
-    const uploadedAt = messageTimestamp(message);
+    const uploadedAt = Number(manifest.original_uploaded_at) || messageTimestamp(message);
     const partsById = new Map();
     const assetsById = new Map();
     const records = new Map();

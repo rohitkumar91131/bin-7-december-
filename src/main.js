@@ -1,6 +1,6 @@
-import { editLikes, migrateLikes, syncChannel } from "./likes-sync.js";
+import { editLikes, migrateLikes, syncChannel, manifestCaption } from "./likes-sync.js";
 import { mergeUploadDate, resolveUploadDates, saveUploadDates } from "./upload-dates.js";
-import { missingHomeManifest, splitManifest, copyManifest, uploadTime, galleryHistory } from "./manifest-transfer.js";
+import { missingHomeManifest, transferManifests, copyManifest, uploadTime, galleryHistory } from "./manifest-transfer.js";
 import "./occasion-icons.js";
 import { createPreviewSync } from "./card-preview-sync.js";
 import { openMediaEditor } from "./media-editor.js";
@@ -594,6 +594,7 @@ async function saveManifest(manifest, jsonMessage, sourcePeer = state.jsonPeer) 
   for (const part of manifest.parts || []) {
     const record = await fileFor(part);
     record.parts.push({
+      returned_from_likes: jsonMessage.message?.startsWith("BeanLikeReturn ") || false,
       part_id: String(part.part_id), batch_id: String(manifest.batch_id),
       manifest_message_id: Number(jsonMessage.id), part_number: Number(part.part_number || 1),
       total_parts: Number(part.total_parts || 1), size_bytes: Number(part.size_bytes || 0),
@@ -759,6 +760,7 @@ function setCurrentFolder(folderId) {
 }
 function peerForManifestChat(chatId) {
   if (!chatId || chatId === peerId(state.jsonPeer)) return state.jsonPeer;
+  if (state.likesPeer && peerId(state.likesPeer) === chatId) return state.likesPeer;
   if (state.deletePeer && peerId(state.deletePeer) === chatId) return state.deletePeer;
   return Object.values(state.rootFolderPeers).find((peer) => peerId(peer) === chatId) || null;
 }
@@ -768,59 +770,22 @@ async function postManifestToPeer(peer, manifest, label) {
   if (!message?.id) throw new Error("Telegram did not confirm the JSON manifest upload.");
   // Never index the Delete channel as a gallery folder.
   if (peer === state.deletePeer) return;
-  const source = peer === state.jsonPeer ? "json" : "folder";
-  await processJsonMessage(message, source, peer, new Uint8Array(await file.arrayBuffer()));
+  const source = peer === state.jsonPeer ? "json" : peer === state.likesPeer ? "likes" : "folder";
+  if (!await processJsonMessage(message, source, peer, new Uint8Array(await file.arrayBuffer()))) {
+    throw new Error("Could not index the uploaded JSON. Source retained.");
+  }
 }
-async function relocateFileManifests(file, destinationPeer) {
-  const entries = [...(file.parts || []), ...(file.assets || [])];
-  const sources = new Map();
-  for (const entry of entries) {
-    const chatId = entry.manifest_chat_id || peerId(state.jsonPeer);
-    if (chatId === peerId(destinationPeer)) continue;
-    const peer = peerForManifestChat(chatId);
-    if (!peer) throw new Error("A source folder channel for this file could not be found. Reconnect and sync before moving it.");
-    const ids = sources.get(chatId) || new Set();
-    if (!Number(entry.manifest_message_id)) throw new Error("Missing source manifest ID. Sync before retrying.");
-    ids.add(Number(entry.manifest_message_id));
-    sources.set(chatId, ids);
-  }
-  if (!entries.length) return false;
-  if (!sources.size) return true;
-  const plans = [];
-  for (const [chatId, idSet] of sources) {
-    const sourcePeer = peerForManifestChat(chatId);
-    const ids = [...idSet];
-    for (let offset = 0; offset < ids.length; offset += 100) {
-      const messages = Array.from(await state.client.getMessages(sourcePeer, { ids: ids.slice(offset, offset + 100) }));
-      for (const id of ids.slice(offset, offset + 100)) {
-        const message = messages.find(item => Number(item?.id) === id);
-        if (!message?.media || !messageName(message).toLowerCase().endsWith(".json")) {
-          throw new Error("Missing source JSON. Sync before retrying.");
-        }
-        const bytes = await state.client.downloadMedia(message);
-        const text = await bytesToBlob(bytes, "application/json").text();
-        const manifest = JSON.parse(text.replace(/^\uFEFF/, ""));
-        const split = splitManifest(manifest, file, manifestTimestamp(message));
-        plans.push({ ...split, peer: sourcePeer, id });
-      }
-    }
-  }
-  if (!plans.length) return false;
-  for (const { moving, remainder, peer } of plans) {
-    await postManifestToPeer(destinationPeer, moving, "Mr. bean moved file manifest");
-    if (remainder) await postManifestToPeer(peer, remainder, "Mr. bean remaining file records");
-  }
-  const byPeer = new Map();
-  for (const plan of plans) {
-    const key = peerId(plan.peer), group = byPeer.get(key) || { peer: plan.peer, ids: [] };
-    group.ids.push(plan.id); byPeer.set(key, group);
-  }
-  for (const group of byPeer.values()) {
-    for (let offset = 0; offset < group.ids.length; offset += 100) {
-      await state.client.deleteMessages(group.peer, group.ids.slice(offset, offset + 100), { revoke: true });
-    }
-  }
-  return true;
+async function relocateFileManifests(file, destinationPeer, likeEvent = null, confirmed) {
+  const client = state.client;
+  return transferManifests(file, destinationPeer, {
+    client, jsonPeer: state.jsonPeer, peerId, peerForManifestChat, messageName, manifestTimestamp,
+    label: likeEvent ? manifestCaption(likeEvent) : undefined,
+    repost: likeEvent?.liked === false, confirmed,
+    postManifestToPeer: (...args) => {
+      if (state.client !== client) throw new Error("Account changed");
+      return postManifestToPeer(...args);
+    },
+  });
 }
 function rootFolderFor(folderId) {
   let folder = state.folders.find((item) => item.id === folderId);
@@ -1537,12 +1502,44 @@ async function startLikes(account) {
     if (!data.channel && legacy) Object.assign(data, migrateLikes(...legacy));
     if (data.channel !== channel) {
       data.cursor = 0;
-      data.pending = new Map(data.records);
+      data.returnedCursor = 0;
+      delete data.cleanup;
       data.channel = channel;
     }
   });
   if (legacy) await Promise.all(legacyKeys.map(k => dbRequest("meta", "readwrite", "delete", k)));
-  likesSession = { client, peer, read, update };
+  const jsonPeer = state.jsonPeer;
+  async function index(message, sourcePeer) {
+    if (state.client !== client) throw new Error("Account changed");
+    const source = sourcePeer === peer ? "likes" : "json";
+    if (await processJsonMessage(message, source, sourcePeer)) session.dirty = true;
+    else {
+      const id = source === "json" ? Number(message.id) : `likes:${peerId(peer)}:${message.id}`;
+      const entry = await dbRequest("processed", "readonly", "get", id);
+      if (!entry || entry.skipped) throw new Error("Could not index the Likes manifest");
+    }
+  }
+  async function move(event) {
+    const file = await dbRequest("files", "readonly", "get", event.file_id);
+    if (client !== state.client || !file || file.stale_manifest) throw new Error("Sync the gallery before moving this JSON.");
+    const confirmed = groups => update(data => {
+      data.cleanup = { groups, event };
+    });
+    if (!await relocateFileManifests(file, event.liked ? peer : jsonPeer, event, confirmed)) throw new Error("Missing file manifest");
+    session.dirty = true;
+  }
+  async function cleanup(groups) {
+    for (const { chatId, ids } of groups) {
+      const source = peerForManifestChat(chatId);
+      if (!source || client !== state.client) throw new Error("Reconnect to finish the JSON transfer");
+      for (let i = 0; i < ids.length; i += 100) {
+        await client.deleteMessages(source, ids.slice(i, i + 100), { revoke: true });
+      }
+    }
+    session.dirty = true;
+  }
+  const session = { client, peer, jsonPeer, read, update, index, move, cleanup };
+  likesSession = session;
   $("#syncLikes").disabled = false;
   likesStatus = "Saved locally";
   applyLikes(initial);
@@ -1580,6 +1577,10 @@ function syncLikes(full = false, edited = false) {
       do {
         session.again = false;
         await syncChannel(session, full);
+        if (session.dirty && likesSession === session) {
+          await loadLocalFiles();
+          session.dirty = false;
+        }
         data = await session.read();
         full = session.full;
         session.full = false;
@@ -1895,7 +1896,13 @@ async function deleteMedia(file, { confirmed = false } = {}) {
     delete state.folderAssignments[file.file_id];
     state.hiddenFromHome.delete(file.file_id);
     await persistFolderState({ [file.file_id]: { deleted: true, time: Date.now() } });
-    if (state.likedFileIds.has(file.file_id)) await saveLikes([[file.file_id, false]]);
+    if (state.likedFileIds.has(file.file_id)) {
+      const data = await likesSession.update(current => {
+        editLikes(current, [[file.file_id, false]]);
+        current.pending.delete(file.file_id);
+      });
+      applyLikes(data);
+    }
     if (file.hidden_message_id && state.hiddenPeer) {
       await deleteInBatches(state.hiddenPeer, [Number(file.hidden_message_id)]).catch((error) => console.warn("Could not remove the hidden JSON record", error));
     }
@@ -2478,7 +2485,7 @@ async function runSelectionAction(action, files, destinationNumber = null) {
               const copy = copyManifest(manifestForFile(latest), latest, crypto.randomUUID());
               id = await fileId(copy.parts[0].path, latest.original_size, latest.mtime_ns);
               await postManifestToPeer(destinationPeer, copy, "Mr. bean copied file manifest");
-            } else if (!await relocateFileManifests(latest, destinationPeer)) {
+            } else if (!state.likedFileIds.has(id) && !await relocateFileManifests(latest, destinationPeer)) {
               throw new Error("Sync the folder channels and try again.");
             }
             changed = true;
@@ -2794,10 +2801,11 @@ async function syncFoldersChannel() {
   await loadLocalFiles();
   for (const file of state.files) {
     const destination = state.folderAssignments[file.file_id];
-    if (!destination || !state.hiddenFromHome.has(file.file_id)) continue;
+    if (!destination || !state.hiddenFromHome.has(file.file_id) || state.likedFileIds.has(file.file_id)) continue;
     const root = rootFolderFor(destination);
     const targetPeer = root && state.rootFolderPeers[root.id];
     if (!targetPeer) continue;
+    if (file.parts.some(part => part.returned_from_likes)) continue;
     const hasJsonSource = [...(file.parts || []), ...(file.assets || [])]
       .some((entry) => !entry.manifest_chat_id || entry.manifest_chat_id === peerId(state.jsonPeer));
     if (hasJsonSource) {
@@ -3677,6 +3685,7 @@ $("#clear").addEventListener("click", async () => {
   releaseUrls(); state.cards.clear();
   await Promise.all(["files", "thumbs", "originals", "processed"].map((name) => dbRequest(name, "readwrite", "clear")));
   await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "jsonManifestsParsed", "jsonManifestsTotal", "rootHistoryCursors", "rootLiveCursors", "changeLog", "likedFileIds", "likeRecords", "pendingLikeEvents", "likesCursor", "galleryOperations"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
+  if (likesSession) await likesSession.update(data => { data.cursor = 0; data.returnedCursor = 0; });
   renderJsonProgress(0, 0);
   state.historyComplete = false;
   $("#storageSummaryText").textContent = "Storage · not calculated";
@@ -3743,7 +3752,7 @@ $("#grid").addEventListener("click", async (event) => {
     const liked = !state.likedFileIds.has(fileId);
     try {
       await saveLikes([[fileId, liked]]);
-      say(liked ? "Added to Likes." : "Removed from Likes.");
+      say(liked ? "Moving JSON to Likes…" : "Returning JSON to Json…");
     } catch (error) {
       say(`Could not save like: ${error.message}`);
     }
@@ -3968,7 +3977,7 @@ $("#deleteFolder").addEventListener("click", async () => {
       showActionToast(destination ? `Moving files to ${folderPath(destination)}…` : "Moving files to Home…", "working");
       for (const file of movingBack) {
         const latest = await dbRequest("files", "readonly", "get", file.file_id) || file;
-        const moved = await relocateFileManifests(latest, destinationPeer);
+        const moved = state.likedFileIds.has(file.file_id) || await relocateFileManifests(latest, destinationPeer);
         if (!moved) throw new Error(`Could not move ${file.display_name}; sync folder channels and try again.`);
       }
     }

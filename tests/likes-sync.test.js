@@ -1,16 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { editLikes, migrateLikes, syncChannel } from "../src/likes-sync.js";
+import { editLikes, migrateLikes, syncChannel, manifestCaption } from "../src/likes-sync.js";
 
 function device(messages, data = migrateLikes()) {
   return {
-    data,
+    data, peer: "likes", jsonPeer: "json",
+    async move(event) {
+      messages.unshift({ id: messages.length + 1, media: {}, peer: event.liked ? "likes" : "json", message: manifestCaption(event) });
+    },
+    index: async () => {},
     read: async () => structuredClone(data),
     update: async change => { change(data); return structuredClone(data); },
     client: {
-      getMessages: async (_, { minId, offsetId, limit }) =>
-        messages.filter(m => m.id > minId && (!offsetId || m.id < offsetId)).slice(0, limit),
-      sendMessage: async (_, { message }) => messages.unshift({ id: messages.length + 1, message }),
+      getMessages: async (peer, { minId, offsetId, limit }) =>
+        messages.filter(m => (m.peer || "likes") === peer && m.id > minId && (!offsetId || m.id < offsetId)).slice(0, limit),
     },
   };
 }
@@ -18,6 +21,7 @@ function device(messages, data = migrateLikes()) {
 test("two devices exchange likes and unlikes, including local-only likes and full repair", async () => {
   const messages = [];
   const a = device(messages, migrateLikes(["photo"])), b = device(messages);
+  editLikes(a.data, [["photo", true]]);
   await syncChannel(a);
   await syncChannel(b);
   assert.equal(b.data.records.get("photo").liked, true);
@@ -35,17 +39,17 @@ test("two devices exchange likes and unlikes, including local-only likes and ful
 test("offline retries and changes made during a send survive acknowledgement", async () => {
   const messages = [], a = device(messages);
   editLikes(a.data, [["x", true]]);
-  const send = a.client.sendMessage;
-  a.client.sendMessage = async () => { throw Error("offline"); };
+  const send = a.move;
+  a.move = async () => { throw Error("offline"); };
   await assert.rejects(syncChannel(a), /offline/);
   assert.equal(a.data.pending.size, 1);
-  a.client.sendMessage = async (...args) => {
+  a.move = async (...args) => {
     editLikes(a.data, [["x", false]]);
     await send(...args);
   };
   await syncChannel(a);
   assert.equal(a.data.pending.get("x").liked, false);
-  a.client.sendMessage = send;
+  a.move = send;
   await syncChannel(a);
   const b = device(messages);
   await syncChannel(b);
@@ -66,4 +70,18 @@ test("failed legacy downloads keep the cursor retryable across multiple pages", 
   assert.equal(a.data.records.get("a").liked, false);
   assert.equal(a.data.cursor, 102);
   assert.equal(messages.length, 102);
+});
+
+test("retry after confirmed upload finishes source cleanup without posting again", async () => {
+  const a = device([]);
+  editLikes(a.data, [["photo", true]]);
+  const groups = [{ chatId: "json", ids: [15] }];
+  a.data.cleanup = { event: a.data.pending.get("photo"), groups };
+  a.cleanup = async () => { throw new Error("offline"); };
+  a.move = async () => assert.fail("already transferred");
+  await assert.rejects(syncChannel(a), /offline/);
+  a.cleanup = async sources => assert.deepEqual(sources, groups);
+  await syncChannel(a);
+  assert.equal(a.data.pending.size, 0);
+  assert.equal(a.data.cleanup, undefined);
 });

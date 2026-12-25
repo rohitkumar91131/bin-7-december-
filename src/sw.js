@@ -132,6 +132,7 @@ async function parseMessage(client, message, source = "json", sourcePeer = null)
   for (const part of manifest.parts || []) {
     const record = await ensureFile(part);
     record.parts.push({
+      returned_from_likes: message.message?.startsWith("BeanLikeReturn ") || false,
       part_id: String(part.part_id), batch_id: String(manifest.batch_id), manifest_message_id: messageId,
       part_number: Number(part.part_number || 1), total_parts: Number(part.total_parts || 1),
       size_bytes: Number(part.size_bytes || 0), sha256: part.sha256 || "", telegram_message_id: Number(part.telegram_message_id), manifest_chat_id: sourcePeerId,

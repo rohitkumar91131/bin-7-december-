@@ -64,6 +64,6 @@ The legacy web client supports opening Office and CSV files in Google editors an
 
 ### Likes across devices
 
-Use the same Telegram account on both devices. Open **Likes → Sync likes** for a full check of the private **Likes Private Channel**. Open each browser that holds older local likes once so it can publish them. Gallery indexing must include a file before its card appears. The browser sends changes on edits, retries on reconnect and refreshes on opening Likes and every five minutes while the page is running.
+Use the same Telegram account on both devices. A heart tap moves the selected file’s backup JSON into **Likes Private Channel**. Removing the heart returns that JSON to **Json**. The original media stays in **Bin**. For a shared JSON batch, the other files stay in their source channel. The app confirms the new uploads before removing the old JSON.
 
-The web gallery keeps account-specific records and pending changes in IndexedDB. The Ubuntu Node API stores likes in `likes.sqlite` next to `gallery.sqlite`, importing the old table on first use. Both use Telegram for exchange. Like updates contain file IDs, liked state and timestamps. The latest timestamp wins, with unlike winning a tie.
+**Likes → Sync likes** checks both Likes and the returned manifests in Json. Existing like status messages remain readable. New transfers put the file ID and timestamp in the manifest caption. The browser queues offline changes in account-specific IndexedDB storage and retries on reconnect. The Ubuntu API caches likes in `likes.sqlite` alongside `gallery.sqlite`.
