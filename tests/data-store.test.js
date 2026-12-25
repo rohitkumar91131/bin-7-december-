@@ -88,3 +88,22 @@ test("folder state round-trips assignments and filters files by folder", () => {
     assert.throws(() => f.store.assignFile("home-file", "missing"), /does not exist/);
   } finally { f.close(); }
 });
+
+test("likes.sqlite imports legacy likes once and preserves later unlikes", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const root = mkdtempSync(path.join(os.tmpdir(), "bean-migration-"));
+  const opts = { dataDir: root, cacheDir: root };
+  const legacy = new DatabaseSync(path.join(root, "gallery.sqlite"));
+  legacy.exec("CREATE TABLE likes(file_id TEXT PRIMARY KEY, liked INTEGER, updated_at INTEGER); INSERT INTO likes VALUES('a',1,12)");
+  legacy.close();
+  let store = openDataStore(opts);
+  try {
+    assert.equal(store.getLike("a").liked, true);
+    assert.equal(store.db.prepare("SELECT file FROM pragma_database_list WHERE name='favorites'").get().file, path.join(root, "likes.sqlite"));
+    store.upsertFiles([{ file_id: "a", name: "a.jpg" }]);
+    store.setLike("a", false, 13);
+    store.close();
+    store = openDataStore(opts);
+    assert.equal(store.getLike("a").liked, false);
+  } finally { store.close(); rmSync(root, { recursive: true, force: true }); }
+});

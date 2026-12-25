@@ -63,7 +63,10 @@ export function openDataStore(options = {}) {
   mkdirSync(path.join(cacheDir, "thumbnails"), { recursive: true, mode: 0o700 });
   mkdirSync(path.join(cacheDir, "files"), { recursive: true, mode: 0o700 });
   const dbPath = options.dbPath || path.join(dataDir, "gallery.sqlite");
+  const likesPath = path.join(path.dirname(dbPath), "likes.sqlite");
   const db = new DatabaseSync(dbPath);
+  db.prepare("ATTACH DATABASE ? AS favorites").run(likesPath);
+  chmodSync(likesPath, 0o600);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
   db.exec(`
     CREATE TABLE IF NOT EXISTS files (
@@ -86,7 +89,7 @@ export function openDataStore(options = {}) {
     CREATE TABLE IF NOT EXISTS sync_state (
       key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS likes (
+    CREATE TABLE IF NOT EXISTS favorites.likes (
       file_id TEXT PRIMARY KEY, liked INTEGER NOT NULL, updated_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS files_search_map (
@@ -95,6 +98,20 @@ export function openDataStore(options = {}) {
     );
     CREATE VIRTUAL TABLE IF NOT EXISTS files_search USING fts5(name, path, tokenize='unicode61 remove_diacritics 2');
   `);
+
+  // Keep the old table as a backup. A new likes database replays channel history.
+  if (!db.prepare("PRAGMA favorites.user_version").get().user_version) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (db.prepare("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name='likes'").get()) {
+        db.exec("INSERT OR IGNORE INTO favorites.likes SELECT file_id, liked, updated_at FROM main.likes");
+      }
+      db.exec("DELETE FROM sync_state WHERE key='likes_cursor'; PRAGMA favorites.user_version=1; COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
 
   const upsertStatement = db.prepare(`INSERT INTO files(file_id,name,path,mime,size,modified_at,hidden,payload)
     VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(file_id) DO UPDATE SET name=excluded.name,path=excluded.path,
@@ -136,7 +153,7 @@ export function openDataStore(options = {}) {
     if (query.folderId === "home") clauses.push("NOT EXISTS(SELECT 1 FROM file_folders ff WHERE ff.file_id=f.file_id AND ff.hidden_from_home=1)");
     const type = String(query.type || "").toLowerCase();
     if (TYPE_FILTERS[type]) clauses.push(TYPE_FILTERS[type]);
-    if (query.liked === "1" || query.liked === 1 || query.liked === true) clauses.push("EXISTS(SELECT 1 FROM likes l WHERE l.file_id=f.file_id AND l.liked=1)");
+    if (query.liked === "1" || query.liked === 1 || query.liked === true) clauses.push("EXISTS(SELECT 1 FROM favorites.likes l WHERE l.file_id=f.file_id AND l.liked=1)");
     const search = String(query.q || "").trim();
     if (search) {
       const expression = search.split(/\s+/).filter(Boolean).map(word => `"${word.replaceAll('"', '""')}"`).join(" AND ");
@@ -152,7 +169,7 @@ export function openDataStore(options = {}) {
       params.push(cursor[0], cursor[0], cursor[1]);
     }
     const rows = db.prepare(`SELECT f.file_id,f.name,f.path,f.mime,f.size,f.modified_at,f.hidden,f.payload,
-      EXISTS(SELECT 1 FROM likes l WHERE l.file_id=f.file_id AND l.liked=1) AS liked
+      EXISTS(SELECT 1 FROM favorites.likes l WHERE l.file_id=f.file_id AND l.liked=1) AS liked
       FROM files f WHERE ${clauses.map(value => `(${value})`).join(" AND ")}
       ORDER BY f.modified_at ${order}, f.file_id ${order} LIMIT ?`).all(...params, limit + 1);
     const hasMore = rows.length > limit;
@@ -162,14 +179,14 @@ export function openDataStore(options = {}) {
 
   function countFiles() { return Number(db.prepare("SELECT COUNT(*) AS count FROM files WHERE hidden=0").get().count); }
   function getFile(fileId) {
-    const row = db.prepare("SELECT f.*, EXISTS(SELECT 1 FROM likes l WHERE l.file_id=f.file_id AND l.liked=1) AS liked FROM files f WHERE f.file_id=?").get(fileId);
+    const row = db.prepare("SELECT f.*, EXISTS(SELECT 1 FROM favorites.likes l WHERE l.file_id=f.file_id AND l.liked=1) AS liked FROM files f WHERE f.file_id=?").get(fileId);
     return row ? { ...row, payload: JSON.parse(row.payload), hidden: Boolean(row.hidden), liked: Boolean(row.liked) } : null;
   }
   function deleteFile(fileId) {
     const indexed = searchLookup.get(fileId);
     if (indexed) searchDelete.run(indexed.search_rowid);
     const result = db.prepare("DELETE FROM files WHERE file_id=?").run(fileId);
-    db.prepare("DELETE FROM likes WHERE file_id=?").run(fileId);
+    db.prepare("DELETE FROM favorites.likes WHERE file_id=?").run(fileId);
     return Number(result.changes) > 0;
   }
   function setFileHidden(fileId, hidden = true) {
@@ -179,17 +196,17 @@ export function openDataStore(options = {}) {
   function pathExists(filePath, exceptFileId = "") {
     return Boolean(db.prepare("SELECT 1 AS found FROM files WHERE path=? AND file_id<>? LIMIT 1").get(filePath, exceptFileId));
   }
-  function setLike(fileId, liked, updatedAt = Date.now()) {
-    if (!getFile(fileId)) return false;
-    db.prepare(`INSERT INTO likes(file_id,liked,updated_at) VALUES(?,?,?)
+  function setLike(fileId, liked, updatedAt = Date.now(), allowUnindexed = false) {
+    if (!allowUnindexed && !getFile(fileId)) return false;
+    db.prepare(`INSERT INTO favorites.likes(file_id,liked,updated_at) VALUES(?,?,?)
       ON CONFLICT(file_id) DO UPDATE SET liked=excluded.liked,updated_at=excluded.updated_at`).run(fileId, liked ? 1 : 0, updatedAt);
     return true;
   }
   function getLike(fileId) {
-    const row = db.prepare("SELECT file_id,liked,updated_at FROM likes WHERE file_id=?").get(fileId);
+    const row = db.prepare("SELECT file_id,liked,updated_at FROM favorites.likes WHERE file_id=?").get(fileId);
     return row ? { file_id: row.file_id, liked: Boolean(row.liked), updated_at: row.updated_at } : null;
   }
-  function listLikes() { return db.prepare("SELECT file_id,liked,updated_at FROM likes WHERE liked=1 ORDER BY updated_at DESC").all().map(row => ({ file_id: row.file_id, liked: Boolean(row.liked), updated_at: row.updated_at })); }
+  function listLikes() { return db.prepare("SELECT file_id,liked,updated_at FROM favorites.likes WHERE liked=1 ORDER BY updated_at DESC").all().map(row => ({ file_id: row.file_id, liked: Boolean(row.liked), updated_at: row.updated_at })); }
   function getFolderState() {
     const folders = db.prepare("SELECT folder_id AS id,name,parent_id AS parentId,payload FROM folders ORDER BY name COLLATE NOCASE").all().map(row => ({ id: row.id, name: row.name, parentId: row.parentId, ...JSON.parse(row.payload) }));
     const assignments = Object.fromEntries(db.prepare("SELECT file_id,folder_id,hidden_from_home FROM file_folders").all().map(row => [row.file_id, { folderId: row.folder_id, hiddenFromHome: Boolean(row.hidden_from_home) }]));

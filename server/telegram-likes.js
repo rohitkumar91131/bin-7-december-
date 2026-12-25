@@ -29,8 +29,9 @@ export class TelegramLikesService {
     const text = String(message?.message || "");
     if (text.startsWith(PREFIX)) { try { return validEvent(JSON.parse(text.slice(PREFIX.length))); } catch { return null; } }
     if (!message?.media || !messageName(message).toLowerCase().endsWith(".json")) return null;
+    const data = await client.downloadMedia(message);
+    if (!data?.length) throw new Error("Could not download Likes update");
     try {
-      const data = await client.downloadMedia(message);
       const payload = JSON.parse(Buffer.from(data || []).toString("utf8").replace(/^\uFEFF/, ""));
       return payload?.schema === "bean-gallery-like-v1" ? validEvent(payload.event) : null;
     } catch { return null; }
@@ -53,7 +54,9 @@ export class TelegramLikesService {
           newest = Math.max(newest, messageId);
           const event = await this.readEvent(message, client);
           const previous = event && this.store.getLike(event.file_id);
-          if (event && (!previous || event.updated_at > previous.updated_at)) this.store.setLike(event.file_id, event.liked, event.updated_at);
+          if (event && (!previous || event.updated_at > previous.updated_at || (event.updated_at === previous.updated_at && !event.liked))) {
+            this.store.setLike(event.file_id, event.liked, event.updated_at, true);
+          }
         }
         if (cursor) {
           const batchNewest = Math.max(...messages.map(message => Number(message.id) || 0));
@@ -73,9 +76,9 @@ export class TelegramLikesService {
     const file = this.store.getFile(fileId);
     if (!file) throw Object.assign(new Error("File not found"), { status: 404 });
     if (typeof liked !== "boolean") throw new TypeError("liked must be true or false");
-    const event = { file_id: fileId, liked, updated_at: Date.now() };
+    const event = { file_id: fileId, liked, updated_at: Math.max(Date.now(), (this.store.getLike(fileId)?.updated_at || 0) + 1) };
     const { client, peer } = await this.resolvePeer();
-    await client.sendMessage(peer, { message: PREFIX + JSON.stringify(event) });
+    await client.sendMessage(peer, { message: PREFIX + JSON.stringify(event), parseMode: false });
     this.store.setLike(fileId, liked, event.updated_at);
     return { ...event, count: this.store.listLikes().length };
   }

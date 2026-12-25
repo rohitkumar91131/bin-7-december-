@@ -61,3 +61,9 @@ The existing standalone Python uploader package and release are maintained separ
 ## Google editors
 
 The legacy web client supports opening Office and CSV files in Google editors and an optional direct Drive import. Those browser workflows are not part of the current local EJS feature set. The browser client never sends a Telegram session to Google.
+
+### Likes across devices
+
+Use the same Telegram account on both devices. Open **Likes → Sync likes** for a full check of the private **Likes Private Channel**. Open each browser that holds older local likes once so it can publish them. Gallery indexing must include a file before its card appears. The browser sends changes on edits, retries on reconnect and refreshes on opening Likes and every five minutes while the page is running.
+
+The web gallery keeps account-specific records and pending changes in IndexedDB. The Ubuntu Node API stores likes in `likes.sqlite` next to `gallery.sqlite`, importing the old table on first use. Both use Telegram for exchange. Like updates contain file IDs, liked state and timestamps. The latest timestamp wins, with unlike winning a tie.

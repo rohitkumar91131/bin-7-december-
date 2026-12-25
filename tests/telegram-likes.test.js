@@ -51,3 +51,12 @@ test("missing Likes channel is created and concurrent sync is rejected", async (
     await assert.rejects(f.service.sync(), /already running/);
   } finally { f.close(); }
 });
+
+test("likes arriving before gallery indexing are retained", async () => {
+  const f = setup({ messages: [eventMessage(5, "late", true, 100)] });
+  try {
+    await f.service.sync();
+    f.store.upsertFiles([{ file_id: "late", name: "late.jpg" }]);
+    assert.equal(f.store.getFile("late").liked, true);
+  } finally { f.close(); }
+});
