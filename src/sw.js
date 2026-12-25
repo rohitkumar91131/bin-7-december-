@@ -1,3 +1,5 @@
+import { mergeUploadDate, resolveUploadDates, saveUploadDates } from "./upload-dates.js";
+import { uploadTime, galleryHistory } from "./manifest-transfer.js";
 import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 
@@ -113,7 +115,7 @@ async function parseMessage(client, message, source = "json", sourcePeer = null)
     return false;
   }
 
-  const uploadedAt = manifest.thumbnail_for ? 0 : toTimestamp(message.date);
+  const uploadedAt = uploadTime(manifest, toTimestamp(message.date));
   const records = new Map();
   const ensureFile = async (entry) => {
     const path = String(entry.path || "");
@@ -165,9 +167,9 @@ async function parseMessage(client, message, source = "json", sourcePeer = null)
       }
     }
     const merge = (oldRows, newRows, key) => [...new Map([...(oldRows || []), ...newRows].map((row) => [row[key], row])).values()];
-    record.uploaded_at = Math.max(uploadedAt, Number(previous?.uploaded_at || 0));
     record.parts = merge(previous?.parts, record.parts, "part_id");
     record.assets = merge(previous?.assets, record.assets, "asset_id");
+    mergeUploadDate(record, previous, uploadedAt);
     await dbRequest("files", "put", record);
   }
   const operations = (manifest.gallery_operations || []).filter((operation) =>
@@ -190,7 +192,7 @@ async function updateStorageSummary() {
   if (!await getMeta("historyComplete")) return null;
   const [files, operations] = await Promise.all([dbRequest("files", "getAll"), getMeta("galleryOperations")]);
   const retired = new Set(), hidden = new Map();
-  for (const operation of operations || []) {
+  for (const operation of galleryHistory(operations, await getMeta("folderState"))) {
     if (["rename", "replace"].includes(operation.type)) {
       retired.add(operation.old_file_id);
       retired.delete(operation.new_file_id);
@@ -206,7 +208,7 @@ async function updateStorageSummary() {
       hidden.delete(operation.old_file_id);
     }
   }
-  const backedUpFiles = [...files.filter((file) => !retired.has(file.file_id)), ...hidden.values()];
+  const backedUpFiles = [...files.filter((file) => !file.stale_manifest && !retired.has(file.file_id)), ...hidden.values()];
   const summary = {
     bytes: backedUpFiles.reduce((sum, file) => sum + Math.max(0, Number(file.original_size) || 0), 0),
     fileCount: backedUpFiles.length,
@@ -308,6 +310,11 @@ async function syncTelegram() {
           await setMeta("historyComplete", true);
         } else await new Promise((resolve) => setTimeout(resolve, 180));
       }
+    }
+    if (imported) {
+      const files = await dbRequest("files", "getAll");
+      const db = await dbReady;
+      await resolveUploadDates(files, ids => client.getMessages(bin.entity, { ids }), updates => saveUploadDates(db, updates));
     }
     const storageSummary = historyComplete ? await updateStorageSummary() : null;
     await setMeta("backgroundSyncAt", Date.now());

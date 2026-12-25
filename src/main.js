@@ -1,3 +1,5 @@
+import { mergeUploadDate, resolveUploadDates, saveUploadDates } from "./upload-dates.js";
+import { missingHomeManifest, splitManifest, copyManifest, uploadTime, galleryHistory } from "./manifest-transfer.js";
 import "./occasion-icons.js";
 import { createPreviewSync } from "./card-preview-sync.js";
 import { openMediaEditor } from "./media-editor.js";
@@ -573,7 +575,7 @@ function mimeFor(extensionName) {
 async function saveManifest(manifest, jsonMessage, sourcePeer = state.jsonPeer) {
   if (!manifest || manifest.schema !== "ubuntu-linked-backup-v1") return false;
   const files = new Map();
-  const uploadedAt = manifest.thumbnail_for ? 0 : manifestTimestamp(jsonMessage);
+  const uploadedAt = uploadTime(manifest, manifestTimestamp(jsonMessage));
   const fileFor = async (entry) => {
     const path = String(entry.path || "");
     const size = Number(entry.original_size || 0);
@@ -643,9 +645,9 @@ async function saveManifest(manifest, jsonMessage, sourcePeer = state.jsonPeer) 
       }
     }
     const merge = (oldRows, newRows, key) => [...new Map([...(oldRows || []), ...newRows].map((row) => [row[key], row])).values()];
-    record.uploaded_at = Math.max(uploadedAt, Number(previous?.uploaded_at || 0));
     record.parts = merge(previous?.parts, record.parts, "part_id");
     record.assets = merge(previous?.assets, record.assets, "asset_id");
+    mergeUploadDate(record, previous, uploadedAt);
     writes.push(record);
   }
   await dbPutMany("files", writes);
@@ -726,9 +728,9 @@ async function processJsonMessages(messages, source = "json", sourcePeer = state
   return imported;
 }
 
-async function persistFolderState() {
+async function persistFolderState(recycleChange = {}) {
   const previous = await getMeta("folderState") || {};
-  const next = { schema: "bean-gallery-folders-v1", revision: Number(previous.revision || 0) + 1, updated_at: Date.now(), folders: state.folders, assignments: state.folderAssignments, hidden_from_home: [...state.hiddenFromHome], root_channel_ids: state.rootChannelIds, ...(previous.telegram_message_id ? { telegram_message_id: previous.telegram_message_id } : {}) };
+  const next = { schema: "bean-gallery-folders-v1", recycle_state: { ...previous.recycle_state, ...recycleChange }, revision: Number(previous.revision || 0) + 1, updated_at: Date.now(), folders: state.folders, assignments: state.folderAssignments, hidden_from_home: [...state.hiddenFromHome], root_channel_ids: state.rootChannelIds, ...(previous.telegram_message_id ? { telegram_message_id: previous.telegram_message_id } : {}) };
   await setMeta("folderState", next);
   if (state.client && state.foldersPeer) {
     const file = new File([JSON.stringify(next, null, 2)], "folders.json", { type: "application/json" });
@@ -763,8 +765,10 @@ async function postManifestToPeer(peer, manifest, label) {
   const file = new File([JSON.stringify(manifest)], "media-manifest.json", { type: "application/json" });
   const message = await state.client.sendFile(peer, { file, caption: label });
   if (!message?.id) throw new Error("Telegram did not confirm the JSON manifest upload.");
+  // Never index the Delete channel as a gallery folder.
+  if (peer === state.deletePeer) return;
   const source = peer === state.jsonPeer ? "json" : "folder";
-  await processJsonMessage(message, source, peer);
+  await processJsonMessage(message, source, peer, new Uint8Array(await file.arrayBuffer()));
 }
 async function relocateFileManifests(file, destinationPeer) {
   const entries = [...(file.parts || []), ...(file.assets || [])];
@@ -775,44 +779,38 @@ async function relocateFileManifests(file, destinationPeer) {
     const peer = peerForManifestChat(chatId);
     if (!peer) throw new Error("A source folder channel for this file could not be found. Reconnect and sync before moving it.");
     const ids = sources.get(chatId) || new Set();
-    if (Number(entry.manifest_message_id)) ids.add(Number(entry.manifest_message_id));
+    if (!Number(entry.manifest_message_id)) throw new Error("Missing source manifest ID. Sync before retrying.");
+    ids.add(Number(entry.manifest_message_id));
     sources.set(chatId, ids);
   }
+  if (!entries.length) return false;
   if (!sources.size) return true;
-  let movedEntries = 0;
-  const deletePlans = [];
+  const plans = [];
   for (const [chatId, idSet] of sources) {
     const sourcePeer = peerForManifestChat(chatId);
     const ids = [...idSet];
     for (let offset = 0; offset < ids.length; offset += 100) {
       const messages = Array.from(await state.client.getMessages(sourcePeer, { ids: ids.slice(offset, offset + 100) }));
-      for (const message of messages) {
-        if (!message?.media || !messageName(message).toLowerCase().endsWith(".json")) continue;
+      for (const id of ids.slice(offset, offset + 100)) {
+        const message = messages.find(item => Number(item?.id) === id);
+        if (!message?.media || !messageName(message).toLowerCase().endsWith(".json")) {
+          throw new Error("Missing source JSON. Sync before retrying.");
+        }
         const bytes = await state.client.downloadMedia(message);
         const text = await bytesToBlob(bytes, "application/json").text();
-        let manifest;
-        try { manifest = JSON.parse(text.replace(/^\uFEFF/, "")); } catch { throw new Error("A source JSON manifest is unreadable; nothing was deleted."); }
-        if (manifest?.schema !== "ubuntu-linked-backup-v1") continue;
-        const matches = (row) => String(row.path || "") === file.path;
-        const movedParts = (manifest.parts || []).filter(matches);
-        const movedAssets = (manifest.assets || []).filter(matches);
-        if (!movedParts.length && !movedAssets.length) continue;
-        const moving = { ...manifest, parts: movedParts, assets: movedAssets, gallery_operations: [] };
-        await postManifestToPeer(destinationPeer, moving, "Mr. bean moved file manifest");
-        movedEntries += movedParts.length + movedAssets.length;
-        const remainderParts = (manifest.parts || []).filter((row) => !matches(row));
-        const remainderAssets = (manifest.assets || []).filter((row) => !matches(row));
-        const remainder = { ...manifest, parts: remainderParts, assets: remainderAssets };
-        if (remainderParts.length || remainderAssets.length || (manifest.gallery_operations || []).length) {
-          await postManifestToPeer(sourcePeer, remainder, "Mr. bean remaining file records");
-        }
-        deletePlans.push({ peer: sourcePeer, id: Number(message.id) });
+        const manifest = JSON.parse(text.replace(/^\uFEFF/, ""));
+        const split = splitManifest(manifest, file, manifestTimestamp(message));
+        plans.push({ ...split, peer: sourcePeer, id });
       }
     }
   }
-  if (!movedEntries) return false;
+  if (!plans.length) return false;
+  for (const { moving, remainder, peer } of plans) {
+    await postManifestToPeer(destinationPeer, moving, "Mr. bean moved file manifest");
+    if (remainder) await postManifestToPeer(peer, remainder, "Mr. bean remaining file records");
+  }
   const byPeer = new Map();
-  for (const plan of deletePlans) {
+  for (const plan of plans) {
     const key = peerId(plan.peer), group = byPeer.get(key) || { peer: plan.peer, ids: [] };
     group.ids.push(plan.id); byPeer.set(key, group);
   }
@@ -979,8 +977,9 @@ async function restoreDeletedFile(file) {
     showActionToast(`Restoring ${file.display_name} from Recycle bin…`, "working");
     const moved = await relocateFileManifests(file, state.jsonPeer);
     if (!moved) throw new Error("The archived JSON could not be restored to the main JSON channel.");
-    const operation = { operation_id: crypto.randomUUID(), type: "restore", old_file_id: file.file_id, new_file_id: file.file_id, path: file.path, updated_at: Date.now() };
-    await postGalleryManifest({ schema: "ubuntu-linked-backup-v1", batch_id: crypto.randomUUID(), parts: [], assets: [], gallery_operations: [operation] }, "restore");
+    delete state.folderAssignments[file.file_id];
+    state.hiddenFromHome.delete(file.file_id);
+    await persistFolderState({ [file.file_id]: { deleted: false, time: Date.now() } });
     await loadLocalFiles();
     showActionToast("File restored from Recycle bin; original media kept.");
     await loadRecycleBin();
@@ -1353,6 +1352,9 @@ async function activateTelegram(user) {
   try { await syncFoldersChannel(); }
   catch (error) { console.warn("Folder-channel sync failed; keeping the Telegram session active", error); }
   await loadLocalFiles();
+  if (historyComplete) {
+    refreshUploadDates().then(repairHomeIndex).catch(error => console.warn("Home index check deferred", error));
+  }
   uploads.resume();
   say(`Connected as ${user.firstName || user.username || "Telegram user"}. New JSON check runs every 5 minutes.`);
   await Promise.allSettled([pollNewJson(), pollTaskStatus()]);
@@ -1363,6 +1365,74 @@ async function activateTelegram(user) {
     void Promise.allSettled([syncLikes(), syncCardPreviews()]);
   }, 5 * 60 * 1000);
   if (!historyComplete) setTimeout(syncHistory, 1000);
+}
+
+// Older clients indexed Delete as a folder and dated rewritten batches as new uploads.
+// Check only cached Home references, without downloading media or deleting local data.
+async function repairHomeIndex() {
+  if (!state.client || !state.jsonPeer) return;
+  const homeId = peerId(state.jsonPeer);
+  const key = "homeTransferRepair:" + homeId;
+  if (await getMeta(key)) return;
+  const files = state.files.filter(file => !state.folderAssignments[file.file_id]);
+  const ids = new Set();
+  for (const file of files) {
+    for (const part of file.parts) {
+      if (!part.manifest_chat_id || part.manifest_chat_id === homeId) ids.add(part.manifest_message_id);
+    }
+  }
+  const messages = new Map();
+  const all = [...ids];
+  for (let i = 0; i < all.length; i += 100) {
+    const batch = all.slice(i, i + 100);
+    const result = Array.from(await state.client.getMessages(state.jsonPeer, { ids: batch }));
+    if (result.length !== batch.length) throw new Error("Incomplete Telegram lookup");
+    for (const id of batch) messages.set(id, null);
+    for (const message of result) {
+      if (!message) continue;
+      // An edited shared batch retains its Telegram ID even after rows move out.
+      if (message.editDate && message.message === "Mr. bean remaining file records") {
+        const bytes = await state.client.downloadMedia(message);
+        const batch = JSON.parse(await bytesToBlob(bytes, "application/json").text());
+        if (batch.schema === "ubuntu-linked-backup-v1" && Array.isArray(batch.parts)) {
+          messages.set(Number(message.id), new Set(batch.parts.map(part => String(part.part_id))));
+          continue;
+        }
+      }
+      messages.set(Number(message.id), true);
+    }
+  }
+  const changes = files.filter(file => missingHomeManifest(file, homeId, messages));
+  for (const file of changes) {
+    const current = await dbRequest("files", "readonly", "get", file.file_id);
+    if (current && missingHomeManifest(current, homeId, messages)) {
+      await dbRequest("files", "readwrite", "put", { ...current, stale_manifest: true });
+    }
+  }
+  await setMeta(key, true);
+  if (changes.length) await loadLocalFiles();
+}
+
+let resolvingDates = false;
+async function refreshUploadDates() {
+  if (resolvingDates || !state.client || !state.binPeer) return;
+  resolvingDates = true;
+  const { client, binPeer } = state;
+  try {
+    const db = await dbReady;
+    let lastRender = Date.now();
+    const count = await resolveUploadDates(state.files, ids => client.getMessages(binPeer, { ids }), async updates => {
+      if (client !== state.client) throw new Error("Account changed");
+      await saveUploadDates(db, updates);
+      if (Date.now() - lastRender > 5000 && !state.backupActionInProgress) {
+        await loadLocalFiles();
+        lastRender = Date.now();
+      }
+    });
+    if (count && client === state.client) await loadLocalFiles();
+  } catch (error) {
+    console.warn("Will retry Bin upload dates on the next sync", error);
+  } finally { resolvingDates = false; }
 }
 
 async function loadLocalFiles() {
@@ -1378,7 +1448,7 @@ async function loadLocalFiles() {
   state.rootChannelIds = folderState?.root_channel_ids && typeof folderState.root_channel_ids === "object" ? folderState.root_channel_ids : {};
   const retiredFileIds = new Set();
   const hiddenById = new Map();
-  for (const operation of galleryOperations || []) {
+  for (const operation of galleryHistory(galleryOperations, folderState)) {
     if (["rename", "replace"].includes(operation.type)) {
       retiredFileIds.add(operation.old_file_id);
       retiredFileIds.delete(operation.new_file_id);
@@ -1395,7 +1465,9 @@ async function loadLocalFiles() {
     }
   }
   state.hiddenFiles = [...hiddenById.values()].map((file) => ({ ...file, _peer: file.hidden_storage === "json" || file.hidden_message_id ? state.binPeer : state.hiddenPeer }));
-  const currentFiles = files.filter((file) => file.parts?.length && !retiredFileIds.has(file.file_id));
+  const deleteId = normId(await getMeta("deleteChatId"));
+  const currentFiles = files.filter(file => file.parts?.length && !file.stale_manifest &&
+    !retiredFileIds.has(file.file_id) && (!deleteId || file.parts.some(part => normId(part.manifest_chat_id) !== deleteId)));
   state.backedUpFiles = [...currentFiles, ...state.hiddenFiles];
   state.files = currentFiles.filter((file) => file.path.startsWith("browser/") || !APP_UI_ASSET_NAMES.has((file.display_name || file.path.split("/").pop() || "").toLowerCase()));
   rebuildPreviewFileIndex();
@@ -1820,13 +1892,13 @@ async function deleteMedia(file, { confirmed = false } = {}) {
   render(true);
   try {
     showActionToast(`Moving ${file.display_name}'s JSON to the private Delete channel…`, "working");
-    const operation = { operation_id: crypto.randomUUID(), type: "delete", old_file_id: file.file_id, path: file.path, updated_at: Date.now() };
-    const operations = await getMeta("galleryOperations") || [];
-    await setMeta("galleryOperations", [...new Map([...operations, operation].map((item) => [item.operation_id, item])).values()]);
-    await postGalleryManifest({ schema: "ubuntu-linked-backup-v1", batch_id: crypto.randomUUID(), parts: [], assets: [], gallery_operations: [operation] }, "delete");
     const deletePeer = await ensureDeleteChannel();
-    const archived = await relocateFileManifests(file, deletePeer);
+    const latest = await dbRequest("files", "readonly", "get", file.file_id) || file;
+    const archived = await relocateFileManifests(latest, deletePeer);
     if (!archived) throw new Error("The source JSON manifest could not be moved to the Delete channel.");
+    delete state.folderAssignments[file.file_id];
+    state.hiddenFromHome.delete(file.file_id);
+    await persistFolderState({ [file.file_id]: { deleted: true, time: Date.now() } });
     if (state.likedFileIds.delete(file.file_id)) await setMeta("likedFileIds", [...state.likedFileIds]);
     if (file.hidden_message_id && state.hiddenPeer) {
       await deleteInBatches(state.hiddenPeer, [Number(file.hidden_message_id)]).catch((error) => console.warn("Could not remove the hidden JSON record", error));
@@ -1834,6 +1906,7 @@ async function deleteMedia(file, { confirmed = false } = {}) {
     await loadLocalFiles();
     say(`${file.display_name}'s JSON moved to the private Delete channel. Original media remains in Bin.`);
     showActionToast("JSON moved to Delete; original media kept.");
+    return true;
   } catch (error) {
     await loadLocalFiles().catch(() => {});
     say(`Could not move JSON for ${file.display_name} to Delete: ${error.message}`);
@@ -2336,9 +2409,9 @@ function showSelectionMenu(x, y) {
     : hidden
     ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]]
     : [["hide", "Hide"], ["download_json", "Download JSON"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]];
-  if (!hidden) options.unshift(
+  if (!hidden && !recycleBin) options.unshift(
     ["move_hide", currentFolder ? "Move to another folder" : "Move to folder & hide from Home"],
-    ["move", currentFolder ? "Copy to another folder" : "Copy to this folder"],
+    ["copy", "Copy to folder"],
   );
   if (count === 1) options.push(["rename", "Rename"], ["replace", "Replace"]);
   else if (!hidden && !recycleBin) options.push(["bulk_rename", "Rename (add prefix)"]);
@@ -2347,7 +2420,7 @@ function showSelectionMenu(x, y) {
   const heading = document.createElement("strong"); heading.textContent = `${count} selected`; menu.append(heading);
   for (const [action, label] of options) {
     const button = document.createElement("button"); button.type = "button"; button.dataset.selectionAction = action;
-    if (action === "move" || action === "move_hide") { const icon = document.createElement("img"); icon.src = "/general/folder-move-icon.png"; icon.alt = ""; icon.className = "selection-action-icon"; button.append(icon); }
+    if (action === "copy" || action === "move_hide") { const icon = document.createElement("img"); icon.src = "/general/folder-move-icon.png"; icon.alt = ""; icon.className = "selection-action-icon"; button.append(icon); }
     const text = document.createElement("span"); text.textContent = label; button.append(text); button.setAttribute("role", "menuitem"); menu.append(button);
   }
   menu.classList.remove("hidden");
@@ -2389,36 +2462,50 @@ async function runSelectionAction(action, files, destinationNumber = null) {
     showActionToast(`Moving JSON manifests for ${files.length} selected file(s) to Delete…`, "working");
     for (const file of files) await deleteMedia(file, { confirmed: true });
   } else if (action === "like") await setFilesLiked(files);
-  else if (action === "move" || action === "move_hide") {
+  else if (action === "copy" || action === "move_hide") {
+    if (state.backupActionInProgress) return showActionToast("Another backup update is in progress.", "error");
+    const copying = action === "copy";
+    const verb = copying ? "Copy" : "Move";
     const fromFolder = state.activeTab === "gallery" && Boolean(state.currentFolderId);
     const available = destinationNumber !== null ? state.folders : state.folders.filter((folder) => !fromFolder || folder.id !== state.currentFolderId);
     const choices = ["Home / no folder", ...available.map((folder) => folderPath(folder.id))];
-    const suggestedChoice = fromFolder ? "1" : state.currentFolderId ? String(available.findIndex((folder) => folder.id === state.currentFolderId) + 2) : "1";
+    const suggestedChoice = copying && !fromFolder ? "2" : fromFolder ? "1" : state.currentFolderId ? String(available.findIndex((folder) => folder.id === state.currentFolderId) + 2) : "1";
     const answer = destinationNumber === null
-      ? window.prompt(`Move ${files.length} item(s) to which folder? Enter a number:\n${choices.map((choice, index) => `${index + 1}. ${choice}`).join("\n")}`, suggestedChoice)
+      ? window.prompt(`${verb} ${files.length} item(s) to which folder? Enter a number:\n${choices.map((choice, index) => `${index + 1}. ${choice}`).join("\n")}`, suggestedChoice)
       : String(destinationNumber);
     if (answer !== null) {
       const index = Number(answer) - 1;
       if (!Number.isInteger(index) || index < 0 || index >= choices.length) showActionToast("Choose a valid folder number.", "error");
       else {
         const destination = index === 0 ? null : available[index - 1].id;
+        if (copying && !destination && !fromFolder) return showActionToast("Choose a folder to copy into.", "error");
+        state.backupActionInProgress = true;
+        let changed = false;
         try {
-          let destinationPeer = state.jsonPeer;
-          if (destination) destinationPeer = await ensureRootChannel(rootFolderFor(destination));
-          for (const file of files) {
-            state.folderAssignments[file.file_id] = destination;
-            if (action === "move_hide" && (!fromFolder || destination)) state.hiddenFromHome.add(file.file_id);
-            else state.hiddenFromHome.delete(file.file_id);
-          }
-          await persistFolderState();
-          showActionToast("Moving JSON manifests to the selected folder…", "working");
+          const destinationPeer = destination ? await ensureRootChannel(rootFolderFor(destination)) : state.jsonPeer;
+          showActionToast(copying ? "Copying JSON manifests…" : "Moving JSON manifests…", "working");
           for (const file of files) {
             const latest = await dbRequest("files", "readonly", "get", file.file_id) || file;
-            const moved = await relocateFileManifests(latest, destinationPeer);
-            if (!moved) throw new Error("Its source manifest is no longer in the main JSON chat. Sync the folder channels and try again.");
+            let id = latest.file_id;
+            if (copying) {
+              const copy = copyManifest(manifestForFile(latest), latest, crypto.randomUUID());
+              id = await fileId(copy.parts[0].path, latest.original_size, latest.mtime_ns);
+              await postManifestToPeer(destinationPeer, copy, "Mr. bean copied file manifest");
+            } else if (!await relocateFileManifests(latest, destinationPeer)) {
+              throw new Error("Sync the folder channels and try again.");
+            }
+            changed = true;
+            if (destination) {
+              state.folderAssignments[id] = destination;
+              state.hiddenFromHome.add(id);
+            } else {
+              delete state.folderAssignments[id];
+              state.hiddenFromHome.delete(id);
+            }
           }
+          await persistFolderState();
           await loadLocalFiles();
-          if (["move", "move_hide"].includes(action)) {
+          if (!copying) {
             const movedIds = new Set(files.map((file) => file.file_id));
             const previousCount = state.newlyImportedFiles.length;
             state.newlyImportedFiles = state.newlyImportedFiles.filter((fresh) => !movedIds.has(fresh.file_id));
@@ -2428,10 +2515,12 @@ async function runSelectionAction(action, files, destinationNumber = null) {
             if (state.newlyImportedFiles.length) openNewItemsModal();
           }
         } catch (error) {
-          showActionToast("Could not complete the folder move: " + error.message, "error");
+          if (changed) await persistFolderState().catch(() => {});
+          await loadLocalFiles();
+          showActionToast("Could not complete the folder " + verb.toLowerCase() + ": " + error.message, "error");
           return;
-        }
-        const movedMessage = destination ? `Moved ${files.length} item(s) to ${folderPath(destination)}${action === "move_hide" ? " and hidden from Home" : ""}.` : `Moved ${files.length} item(s) to Home.`;
+        } finally { state.backupActionInProgress = false; }
+        const movedMessage = `${copying ? "Copied" : "Moved"} ${files.length} item(s) to ${destination ? folderPath(destination) : "Home"}.`;
         const remainingMessage = state.newlyImportedFiles.length ? ` ${state.newlyImportedFiles.length} item(s) left to sort.` : "";
         showActionToast(movedMessage + remainingMessage);
       }
@@ -2616,6 +2705,8 @@ async function syncHistory() {
     }
     state.historyComplete = Boolean(await getMeta("historyComplete"));
     await loadLocalFiles();
+    await refreshUploadDates();
+    await repairHomeIndex();
     if (hadCompletedHistory) showNewItemsSuggestion(previousFileIds);
     say(`Sync complete · folder channels, Likes, and JSON checked · ${latestImported.toLocaleString()} recent manifests updated · ${scanned.toLocaleString()} history messages scanned · ${imported.toLocaleString()} older manifests parsed · saved in this browser.`);
   } catch (error) { await loadLocalFiles(); say(`Sync paused: ${error.message}\nClick Sync latest + history to resume.`); }
@@ -2644,6 +2735,7 @@ async function pollNewJson() {
       if (messageName(message).toLowerCase().endsWith(".json") && await processJsonMessage(message)) importedRecent = true;
     }
     if (importedRecent) await loadLocalFiles();
+    if (state.historyComplete) await refreshUploadDates();
 
     let cursor = Number(await getMeta("liveCursor") || 0);
     if (!cursor) {
@@ -2663,6 +2755,7 @@ async function pollNewJson() {
     if (messages.length) await setMeta("liveCursor", Math.max(cursor, ...messages.map((message) => Number(message.id))));
     if (importedRecent) {
       await loadLocalFiles();
+      await refreshUploadDates();
       if (canSuggest) showNewItemsSuggestion(previousFileIds);
     }
   } catch (error) { console.warn("Live JSON check failed", error); }
@@ -3013,7 +3106,7 @@ async function openOriginal(file, view = null) {
   $("#fileInfoModal").onclick = () => {
     const rows = $("#fileInfoRows");
     rows.replaceChildren();
-    const info = [["Name", file.display_name], ["Type", (file.extension || "Unknown").toUpperCase()], ["Size", formatSize(file.original_size)], ["Path", file.path], ["Modified", file.mtime_ns ? new Date(Number(file.mtime_ns) / 1e6).toLocaleString() : "Not available"], ["Uploaded", file.uploaded_at ? new Date(Number(file.uploaded_at)).toLocaleString() : "Not available"]];
+    const info = [["Name", file.display_name], ["Type", (file.extension || "Unknown").toUpperCase()], ["Size", formatSize(file.original_size)], ["Path", file.path], ["Modified", file.mtime_ns ? new Date(Number(file.mtime_ns) / 1e6).toLocaleString() : "Not available"], ["Uploaded", file.uploaded_at ? new Date(Number(file.uploaded_at)).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "Not available"]];
     for (const [label, value] of info) {
       const term = document.createElement("dt"), detail = document.createElement("dd");
       term.textContent = label; detail.textContent = value || "Not available"; rows.append(term, detail);
@@ -3765,7 +3858,7 @@ $("#confirmNewItemsMove").addEventListener("click", async () => {
   const files = state.newlyImportedFiles.filter((file) => state.selectedNewItemIds.has(file.file_id));
   if (!files.length) return;
   $("#newItemsModal").classList.add("hidden");
-  await runSelectionAction("move", files, number);
+  await runSelectionAction("move_hide", files, number);
 });
 $("#newItemsModal").addEventListener("click", (event) => {
   if (event.target.id === "newItemsModal") $("#sortLater").click();
@@ -3850,7 +3943,7 @@ async function deleteFilesFromFolder(folderIds) {
   if (!files.length) { showActionToast("There are no files in this folder."); return; }
   if (!window.confirm(`Move JSON manifests for all ${files.length} file(s) in this folder and its subfolders to the private Delete channel? Original media will remain in Bin.`)) return;
   showActionToast(`Moving JSON manifests for ${files.length} file(s) to Delete…`, "working");
-  for (const file of files) await deleteMedia(file, { confirmed: true });
+  for (const file of files) if (!await deleteMedia(file, { confirmed: true })) return;
   state.selectedFileIds.clear(); state.selectMode = false; updateSelectionUi();
   showActionToast(`Moved ${files.length} JSON manifest(s) to Delete; original media kept.`);
 }
@@ -3889,7 +3982,7 @@ $("#deleteFolder").addEventListener("click", async () => {
     if (deleteFiles && movingBack.length) {
       if (!window.confirm(`Move JSON manifests for ${movingBack.length} file(s) to the private Delete channel along with this folder? Original media will remain in Bin.`)) return;
       showActionToast(`Moving JSON manifests for ${movingBack.length} file(s) to Delete…`, "working");
-      for (const file of movingBack) await deleteMedia(file, { confirmed: true });
+      for (const file of movingBack) if (!await deleteMedia(file, { confirmed: true })) return;
     } else if (movingBack.length) {
       const destinationPeer = destination ? await ensureRootChannel(rootFolderFor(destination)) : state.jsonPeer;
       showActionToast(destination ? `Moving files to ${folderPath(destination)}…` : "Moving files to Home…", "working");
@@ -3903,7 +3996,8 @@ $("#deleteFolder").addEventListener("click", async () => {
   for (const [fileId, folderId] of Object.entries(state.folderAssignments)) if (remove.has(folderId)) {
     if (!deleteFiles && destination) state.folderAssignments[fileId] = destination;
     else delete state.folderAssignments[fileId];
-    state.hiddenFromHome.delete(fileId);
+    if (!deleteFiles && destination) state.hiddenFromHome.add(fileId);
+    else state.hiddenFromHome.delete(fileId);
   }
   for (const rootId of remove) { delete state.rootChannelIds[rootId]; delete state.rootFolderPeers[rootId]; }
   state.folders = state.folders.filter((item) => !remove.has(item.id)); setCurrentFolder(folder.parentId || null);
