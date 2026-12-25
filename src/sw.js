@@ -314,7 +314,10 @@ async function syncTelegram() {
     if (imported) {
       const files = await dbRequest("files", "getAll");
       const db = await dbReady;
-      await resolveUploadDates(files, ids => client.getMessages(bin.entity, { ids }), updates => saveUploadDates(db, updates));
+      await resolveUploadDates(files, async ids => {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        return client.getMessages(bin.entity, { ids });
+      }, updates => saveUploadDates(db, updates));
     }
     const storageSummary = historyComplete ? await updateStorageSummary() : null;
     await setMeta("backgroundSyncAt", Date.now());

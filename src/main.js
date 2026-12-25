@@ -915,6 +915,7 @@ async function loadRecycleBin() {
       say(`Reading deleted JSON… ${scanned} messages scanned`);
       for (const message of messages) {
         if (!message?.media || !messageName(message).toLowerCase().endsWith(".json")) continue;
+        if (message.message === "Mr. bean delete: file update") continue;
         try {
           const bytes = await state.client.downloadMedia(message);
           const body = await bytesToBlob(bytes, "application/json").text();
@@ -975,7 +976,9 @@ async function restoreDeletedFile(file) {
   state.backupActionInProgress = true;
   try {
     showActionToast(`Restoring ${file.display_name} from Recycle bin…`, "working");
-    const moved = await relocateFileManifests(file, state.jsonPeer);
+    // A previous restore may have split the same archived batch.
+    const current = state.recycleFiles.find(item => item.file_id === file.file_id) || file;
+    const moved = await relocateFileManifests(current, state.jsonPeer);
     if (!moved) throw new Error("The archived JSON could not be restored to the main JSON channel.");
     delete state.folderAssignments[file.file_id];
     state.hiddenFromHome.delete(file.file_id);
@@ -1371,7 +1374,8 @@ async function activateTelegram(user) {
 // Check only cached Home references, without downloading media or deleting local data.
 async function repairHomeIndex() {
   if (!state.client || !state.jsonPeer) return;
-  const homeId = peerId(state.jsonPeer);
+  const { client, jsonPeer } = state;
+  const homeId = peerId(jsonPeer);
   const key = "homeTransferRepair:" + homeId;
   if (await getMeta(key)) return;
   const files = state.files.filter(file => !state.folderAssignments[file.file_id]);
@@ -1385,7 +1389,7 @@ async function repairHomeIndex() {
   const all = [...ids];
   for (let i = 0; i < all.length; i += 100) {
     const batch = all.slice(i, i + 100);
-    const result = Array.from(await state.client.getMessages(state.jsonPeer, { ids: batch }));
+    const result = Array.from(await lookupBackupMessages(client, jsonPeer, batch));
     if (result.length !== batch.length) throw new Error("Incomplete Telegram lookup");
     for (const id of batch) messages.set(id, null);
     for (const message of result) {
@@ -1402,6 +1406,7 @@ async function repairHomeIndex() {
       messages.set(Number(message.id), true);
     }
   }
+  if (state.client !== client) return;
   const changes = files.filter(file => missingHomeManifest(file, homeId, messages));
   for (const file of changes) {
     const current = await dbRequest("files", "readonly", "get", file.file_id);
@@ -1413,6 +1418,14 @@ async function repairHomeIndex() {
   if (changes.length) await loadLocalFiles();
 }
 
+// Share the existing rate limit and FLOOD_WAIT handling with uploads.
+function lookupBackupMessages(client, peer, ids) {
+  return enqueueTelegramCall("checking backup dates and locations", () => {
+    if (state.client !== client) throw new Error("Account changed");
+    return client.getMessages(peer, { ids });
+  });
+}
+
 let resolvingDates = false;
 async function refreshUploadDates() {
   if (resolvingDates || !state.client || !state.binPeer) return;
@@ -1421,7 +1434,7 @@ async function refreshUploadDates() {
   try {
     const db = await dbReady;
     let lastRender = Date.now();
-    const count = await resolveUploadDates(state.files, ids => client.getMessages(binPeer, { ids }), async updates => {
+    const count = await resolveUploadDates(state.files, ids => lookupBackupMessages(client, binPeer, ids), async updates => {
       if (client !== state.client) throw new Error("Account changed");
       await saveUploadDates(db, updates);
       if (Date.now() - lastRender > 5000 && !state.backupActionInProgress) {
