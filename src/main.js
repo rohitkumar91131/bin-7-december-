@@ -1,3 +1,4 @@
+import "./occasion-icons.js";
 import { createPreviewSync } from "./card-preview-sync.js";
 import { openMediaEditor } from "./media-editor.js";
 import { setupPhotoDetails } from "./photo-details.js";
@@ -18,36 +19,6 @@ import "./overrides.css";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-// Read the occasion chosen before stylesheets are painted.
-const SEASONAL_ASSETS = {
-  "favicon.png": "favicon.webp", "gallery-icon.png": "gallery-icon.webp", "likes-icon.png": "likes-icon.webp",
-  "sync-icon.png": "sync-icon(1).webp", "settings-open.png": "settings-open(1).webp", "settings-closed.png": "settings-closed(1).webp",
-  "hidden-icon.png": "hidden-icon.webp", "recycle-bin-icon.png": "recycle-bin-icon(2).webp", "show-preview-icon.png": "show-preview-icon(1).webp",
-  "hide-preview-icon.png": "hide-preview-icon.webp", "storage-icon.png": "storage-icon(1).webp", "changes-icon.png": "changes-icon.webp",
-  "clear-index-icon.png": "clear-index-icon.webp", "choose-folders-icon.png": "choose-folders-icon.webp", "download-uploader-icon.png": "download-uploader-icon.webp",
-  "copy-run-command-icon.png": "copy-run-command-icon.webp", "upload-status-icon.png": "upload-status-icon(1).webp", "sort-new-files-icon.png": "sort-new-files-icon(1).webp",
-  "resume-gallery-icon.png": "resume-gallery-icon(2).webp", "background-sync-icon.png": "background-sync-icon.webp", "folder-icon.png": "folder-icon.webp",
-  "folder-icons-icon.png": "folder-icons-icon.webp", "delete-all-files-icon.png": "delete-all-files-icon.webp", "folder-add-icon.png": "folder-add-icon.webp",
-  "folder-delete-icon.png": "folder-delete-icon.webp", "folder-back-icon.png": "folder-back-icon.webp", "folder-move-icon.png": "folder-move-icon.webp",
-  "folder-rename-icon.png": "folder-rename-icon.webp", "logout-icon.png": "logout-icon(1).webp", "mr-bean-sync-v2.gif": "mr-bean-sync-v2.gif", "waiting.gif": "waiting.gif",
-};
-const seasonalPack = window.beanSeasonalPack || null;
-function useSeasonalAssets(root = document) {
-  if (!seasonalPack) return;
-  for (const icon of root.querySelectorAll?.("img") || []) {
-    const assetName = new URL(icon.src || icon.currentSrc, location.href).pathname.split("/").pop();
-    const seasonalName = SEASONAL_ASSETS[assetName];
-    if (!seasonalName) continue;
-    const target = `/${encodeURIComponent(seasonalPack.folder)}/${encodeURIComponent(seasonalName)}`;
-    if (new URL(icon.src, location.href).pathname === target) continue;
-    icon.dataset.seasonalAsset = seasonalName;
-    icon.src = target;
-  }
-  const favicon = document.querySelector('link[rel="icon"]');
-  if (favicon) favicon.href = `/${encodeURIComponent(seasonalPack.folder)}/favicon.webp`;
-}
-useSeasonalAssets();
-
 const BIN_CHAT_ID = "-1005959711219";
 const JSON_CHAT_ID = "-1005818508537";
 const LIKES_CHANNEL_TITLE = "Likes Private Channel";
@@ -66,9 +37,6 @@ const CURRENT_FOLDER_STORAGE_KEY = "bean-gallery-current-folder";
 const PREVIEWS_VISIBLE_STORAGE_KEY = "bean-gallery-previews-visible";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "recycle-bin-icon.png", "show-preview-icon.png", "hide-preview-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "download-uploader-icon.png", "download-uploader-icon.svg", "copy-run-command-icon.png", "upload-status-icon.png", "sort-new-files-icon.png", "resume-gallery-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
-new MutationObserver((records) => {
-  useSeasonalAssets();
-}).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
 $("#galleryDate").value = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 function updateGalleryDateLabel() {
@@ -355,8 +323,7 @@ async function saveChange(change) {
   await setMeta("changeLog", updated.slice(-500));
 }
 async function cacheWaitingGif() {
-  // Seasonal waiting images already use the pack URL.
-  if (seasonalPack) return;
+  if (window.beanSeasonalPack) return;
   let blob = await getMeta("waitingGif");
   if (!(blob instanceof Blob)) {
     const response = await fetch("/general/waiting.gif");
@@ -364,7 +331,14 @@ async function cacheWaitingGif() {
     blob = await response.blob();
     await setMeta("waitingGif", blob);
   }
+  if (window.beanSeasonalPack) return;
   const url = URL.createObjectURL(blob);
+  window.addEventListener("bean-occasion", () => {
+    for (const icon of [$("#waiting"), $("#modalWaiting")]) {
+      if (icon.src === url) icon.src = "/general/waiting.gif";
+    }
+    URL.revokeObjectURL(url);
+  }, { once: true });
   $("#waiting").src = url;
   $("#modalWaiting").src = url;
 }

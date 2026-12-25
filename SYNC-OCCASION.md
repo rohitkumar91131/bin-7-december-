@@ -2,6 +2,18 @@
 
 When the user says **“read sync occasion md file”**, read this file and carry out the workflow below in this repository. A more specific request, such as a date, a single pack or a review only, takes precedence. By default, integrate all new or changed occasion packs and verify the result.
 
+## Live GitHub collections
+
+[Icon Space](https://github.com/rohitkumar91131/25-december-mr-bean-icon-space) is the source of truth for occasion icons, images and animated GIFs. [Music Space](https://github.com/rohitkumar91131/25-december-mr.-bean-music-space) is the independent source for occasion music. Upload only assets you have permission to distribute. Neither integration uses client credentials.
+
+[The calendar](public/seasonal-theme.js) selects one pack on load, at India midnight, at a saved extension’s expiry and when the tab becomes visible again. A scheduled date wins over a saved “Keep icons” choice. The gallery applies the local palette and requests both collections independently. The download guide uses the same icons without audio. When the occasion ends, the app stops and unloads the track, removes the palette and restores the everyday artwork unless an eligible extension applies.
+
+[Discovery](src/occasion-space.js) matches the occasion ID or pack folder after normalizing case, spacing and punctuation. It also recognizes descriptive endings such as “theme icons” and “songs”. Christmas matches `christmas theme icons` and `christmas songs`. New Year matches `happy new year icons` and `new year`. New files and matching folders need no code changes. Scheduling a new date or designing a palette still follows the steps below.
+
+- [Icons](src/occasion-icons.js) use the repository’s default branch, recursive tree and exact encoded paths. A truncated tree triggers directory traversal. Filename stems and explicit numbered variants identify roles. Original images load directly, including animated GIFs. Missing or broken roles retain or return to `public/general/`. Custom folder images and the live uploader version badge stay independent.
+- [Music](src/occasion-player.js) lists folders on `main` through the Contents API and follows subdirectories for MP3 files. The player displays filenames and streams their `download_url` without saving songs. Missing collections show an unavailable message. Use Play if the browser blocks autoplay. Pause, volume, shuffle, repeat and dismissal persist when browser storage is available.
+- The browser caches the icon manifest and each occasion’s song metadata separately for 15 minutes. Reload to refresh both, or use the player’s refresh button for songs. Network errors and rate limits reuse the last successful metadata if available. Without usable metadata the app keeps its default icons and reports unavailable music. A stale or broken audio URL can be retried with Play or skipped with Next.
+
 ## 1. Find what changed
 
 - Check `git status --short`. Scan `public/` recursively, including untracked folders, loose images, design references and ZIP contents. Look for nested layouts such as `public/<edition>/public/<theme>/`.
@@ -13,7 +25,7 @@ When the user says **“read sync occasion md file”**, read this file and carr
 
 1. Group files by occasion using the brief, filenames and visual inspection. Use a contact sheet for ambiguous icons. Separate brand, settings, gallery, folder, backup, loading and sync artwork. Preserve custom folder images and user media.
 2. Put each pack directly in `public/<theme-id>/` with its own `<THEME>-UI-DESIGN-REFERENCE.md`. Keep existing pack paths stable. Use [Lust](public/lust/LUST-UI-DESIGN-REFERENCE.md) and [Loneliness](public/loneliness/LONELINESS-UI-DESIGN-REFERENCE.md) as examples.
-3. Match exact case, extensions and suffixes against `SEASONAL_ASSETS` in [src/main.js](src/main.js). For example, `sync-icon(1).webp` and `recycle-bin-icon(2).webp` are intentional names. Keep pack files at the level used by the resolver. Preserve transparency, GIF animation and distinct alternates.
+3. Publish the artwork in the matching Icon Space folder. Check role names against `SEASONAL_ASSETS` in [src/occasion-icons.js](src/occasion-icons.js). For example, `sync-icon(1).webp` and `recycle-bin-icon(2).webp` are intentional names. Keep each role unambiguous within the collection. Preserve transparency, GIF animation and distinct alternates.
 4. Check that each file decodes and matches its role. Recent packs have 29 WebPs and 3 GIFs including an alternate. Use the actual mapping to determine coverage. Keep a working default for missing art and list any gaps. Never overwrite different artwork based on filename alone.
 
 ## 3. Choose the best date
@@ -28,7 +40,7 @@ Use the following order for each pack. Select and implement the date directly wh
 ## 4. Connect the pack to the app
 
 - Add or update the pack in [public/seasonal-theme.js](public/seasonal-theme.js). Match the exact folder, unique occasion ID and browser theme color. Use the resolver's Asia/Kolkata year for annual dates, for example the JavaScript template literal `` `${year}-06-06` ``. Use a full date for a one-year entry. Keep one effective pack per day.
-- Use the existing page-load resolver on the gallery and uploader. Preserve scheduled-date priority, Keep icons choices, expiry and the normal fallback. Check the favicon, brand, dynamically created controls, waiting and sync images, and the live uploader version badge.
+- Use the shared date resolver on the gallery and uploader. Preserve scheduled-date priority, Keep icons choices, expiry and the normal fallback. Check the favicon, brand, dynamically created controls, waiting and sync images, and the live uploader version badge.
 - Scope the palette in [public/seasonal.css](public/seasonal.css) to the matching `html[data-occasion]` value. Reuse shared components. Keep the gallery header transparent without a divider so the page background shows through. Use opaque `--sticky-bg` for the search toolbar without backdrop blur. Keep search below the visible player's measured height and at the top when it closes.
 - Hide the Folders panel when Home has no folders. Keep navigation and actions available inside an empty folder. Preserve mobile layout, readable contrast, reduced motion and original media colors.
 

@@ -12,18 +12,19 @@
   <link rel="stylesheet" href="/seasonal.css">
 </head>
 <body>
-  <section id="christmasPlayer" class="christmas-player" aria-label="Christmas music player" hidden>
-    <span class="christmas-player-santa" aria-hidden="true">🎅</span>
-    <div class="christmas-player-copy"><strong>Santa’s Christmas Tunes</strong><span id="christmasPlayerStatus" aria-live="polite">Getting the sleigh ready…</span></div>
-    <button id="christmasPlay" type="button" aria-label="Play Christmas music" title="Play">▶</button>
-    <button id="christmasPause" type="button" aria-label="Pause Christmas music" title="Pause">⏸</button>
-    <button id="christmasPrevious" type="button" aria-label="Previous track" title="Previous">⏮</button>
-    <button id="christmasNext" type="button" aria-label="Next track" title="Next">⏭</button>
-    <button id="christmasLoop" type="button" aria-label="Loop all" title="Loop all">Loop all</button>
-    <button id="christmasRemove" type="button" aria-label="Remove Christmas player" title="Remove player">✕</button>
-    <audio id="christmasAudio" data-christmas-track data-track-name="Christmas song" preload="metadata" src="/christmas%20theme%20icons/christmas-song.mp3"></audio>
-    <audio data-christmas-track data-track-name="Everything Christmas playlist" preload="none" src="/christmas%20theme%20icons/christmas-everything-playlist.mp3"></audio>
-    <audio data-christmas-track data-track-name="Golden Era" preload="none" src="/christmas%20theme%20icons/christmas-golden-era.mp3"></audio>
+  <section id="musicPlayer" class="music-player" aria-label="Occasion music" hidden>
+    <span class="music-player-mark" aria-hidden="true">♫</span>
+    <div class="music-player-copy"><strong id="musicTitle"></strong><span id="musicStatus" aria-live="polite"></span></div>
+    <button id="musicPrevious" type="button" aria-label="Previous track" title="Previous">⏮</button>
+    <button id="musicPlay" type="button" aria-label="Play" title="Play">▶</button>
+    <button id="musicPause" type="button" aria-label="Pause" title="Pause">⏸</button>
+    <button id="musicNext" type="button" aria-label="Next track" title="Next">⏭</button>
+    <button id="musicShuffle" type="button" aria-label="Shuffle" title="Shuffle" aria-pressed="false">🔀</button>
+    <button id="musicLoop" type="button">Loop all</button>
+    <input id="musicVolume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume">
+    <button id="musicRefresh" type="button" aria-label="Refresh music" title="Refresh music">↻</button>
+    <button id="musicRemove" type="button" aria-label="Remove player" title="Remove player">✕</button>
+    <audio id="musicAudio" preload="none"></audio>
   </section>
   <header><div class="head"><div><div class="brand"><img class="brand-icon" src="/general/favicon.png" alt="">Mr. bean</div><div class="sub">Telegram backup · saved in this browser</div></div><div id="headerSettings"><div class="account-actions hidden" id="accountActions"><button id="settingsToggle" title="Settings · Hold for 2 seconds to copy the run command" class="settings-toggle" aria-expanded="false" aria-controls="settingsMenu" aria-label="Settings"><img id="settingsIcon" src="/general/settings-closed.png" alt="" aria-hidden="true"></button><div id="settingsMenu" class="settings-menu hidden" role="menu" aria-label="Settings"><button id="chooseFolders" class="secondary settings-action"><img class="settings-action-icon" src="/general/choose-folders-icon.png" alt=""><span class="settings-action-label">Choose Bin / JSON folders</span></button>
     <button id="downloadVideo" class="secondary settings-action" type="button"><img class="settings-action-icon" src="/src/download-video-icon.svg" alt=""><span class="settings-action-label">Download video · Instagram / YouTube</span></button>
@@ -128,6 +129,6 @@
   <div id="uploadPanel" hidden role="status"><span></span><button type="button" hidden>Retry</button></div>
   <div id="actionToast" class="action-toast hidden" role="status" aria-live="polite"></div>
   <script type="module" src="/src/main.js"></script>
-  <script src="/christmas-player.js" defer></script>
+  <script type="module" src="/src/occasion-player.js"></script>
 </body>
 </html>

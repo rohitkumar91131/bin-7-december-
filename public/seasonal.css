@@ -783,7 +783,7 @@ html[data-occasion] body.uploader-page b { color: var(--link); }
   html[data-occasion] :where(button, a[href], input, select, textarea, [tabindex]):focus-visible { outline-color: Highlight; }
 }
 /* Christmas soundtrack controls */
-.christmas-player {
+.music-player {
   position: sticky;
   z-index: 1000;
   top: 0;
@@ -798,12 +798,12 @@ html[data-occasion] body.uploader-page b { color: var(--link); }
   border-bottom: 1px solid #d4b75e;
   box-shadow: 0 3px 14px #0005;
 }
-.christmas-player[hidden] { display: none; }
-.christmas-player-santa { font-size: 26px; }
-.christmas-player-copy { display: grid; flex: 1; gap: 2px; min-width: 0; }
-.christmas-player-copy strong { font-size: 14px; }
-.christmas-player-copy span { font-size: 12px; opacity: .82; }
-.christmas-player button {
+.music-player[hidden] { display: none; }
+.music-player-mark { font-size: 26px; }
+.music-player-copy { display: grid; flex: 1; gap: 2px; min-width: 150px; }
+.music-player-copy strong { font-size: 14px; }
+.music-player-copy span { font-size: 12px; opacity: .82; }
+.music-player button {
   display: grid;
   place-items: center;
   width: 36px;
@@ -815,10 +815,10 @@ html[data-occasion] body.uploader-page b { color: var(--link); }
   border-radius: 50%;
   cursor: pointer;
 }
-.christmas-player button:hover { background: #ffffff35; }
-.christmas-player button:focus-visible { outline: 2px solid #ffe49a; outline-offset: 2px; }
-.christmas-player #christmasLoop { width: auto; min-width: 62px; padding: 0 9px; border-radius: 18px; font-size: 11px; }
-.christmas-player audio { display: none; }
+.music-player button:hover { background: #ffffff35; }
+.music-player button:focus-visible { outline: 2px solid #ffe49a; outline-offset: 2px; }
+.music-player #musicLoop { width: auto; min-width: 62px; padding: 0 9px; border-radius: 18px; font-size: 11px; }
+.music-player audio { display: none; }
 .seasonal-stay-overlay {
   position: fixed;
   z-index: 2000;
@@ -852,3 +852,17 @@ html[data-occasion] body.uploader-page b { color: var(--link); }
   border-radius: 8px;
 }
 .seasonal-stay-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
+
+html:not([data-occasion="christmas"]) .music-player {
+  background: var(--sticky-bg, #192238);
+  border-color: #ffffff33;
+}
+img[data-seasonal-asset] { object-fit: contain; }
+.music-player-copy span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.music-player button[aria-pressed="true"] { outline: 2px solid #ffe49a; }
+.music-player button:disabled { opacity: .45; cursor: default; }
+.music-player #musicVolume { width: 86px; min-width: 0; padding: 0; accent-color: #ffe49a; }
+@media (max-width: 740px) {
+  .music-player { gap: 6px; }
+  .music-player-copy { flex-basis: calc(100% - 44px); }
+}

@@ -53,3 +53,30 @@ test("July extensions use the latest occasion and expire", () => {
   assert.equal(themeAt("2027-10-29T00:00Z").occasion, "diwali");
   assert.equal(themeAt("2028-10-29T00:00Z"), null);
 });
+
+test("open tabs switch at IST midnight and restore the everyday theme", () => {
+  let instant = Date.parse("2026-12-24T18:29:59Z");
+  class Clock extends Date {
+    constructor() { super(instant); }
+    static now() { return instant; }
+  }
+  let tick;
+  const transitions = [];
+  const window = {
+    clearTimeout() {},
+    setTimeout(callback, delay) { tick = () => { instant += delay; callback(); }; },
+    dispatchEvent() { transitions.push(window.beanSeasonalPack?.occasion ?? null); },
+  };
+  const document = {
+    readyState: "loading",
+    documentElement: { dataset: {} },
+    querySelector: () => null,
+    addEventListener() {},
+  };
+  runInNewContext(script, { window, document, Event, Date: Clock, localStorage: { getItem: () => null } });
+  tick();
+  assert.equal(document.documentElement.dataset.occasion, "christmas");
+  tick();
+  assert.equal(document.documentElement.dataset.occasion, undefined);
+  assert.deepEqual(transitions, [null, "christmas", null]);
+});

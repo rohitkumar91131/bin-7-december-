@@ -1,3 +1,4 @@
+import "./occasion-icons.js";
 import { autoBackupOn, autoBackupOff, platform, runCommand } from "./run-command.js";
 const { version, sha256 } = __UPLOADER_RELEASE__;
 const $ = (selector) => document.querySelector(selector);
