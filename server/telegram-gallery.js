@@ -1,3 +1,4 @@
+import { transferManifests, visibilityChange, mergeVisibility } from "../src/manifest-transfer.js";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { mkdir, open, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -39,6 +40,13 @@ function fileDate(mtimeNs) {
 function peerMatches(dialog, id) {
   const expected = String(id);
   return [dialog?.id, dialog?.entity?.id, dialog?.entity?.channelId, dialog?.entity?.chatId].some(value => value !== undefined && String(value) === expected);
+}
+
+function hiddenChannel(dialogs, store) {
+  const id = store.getSyncState("hidden_chat_id");
+  const dialog = (id && dialogs.find(item => peerMatches(item, id))) ||
+    dialogs.find(item => dialogTitle(item).trim().toLowerCase() === "hidden" && item.isChannel && !item.entity?.username);
+  return dialog?.entity || dialog;
 }
 
 export class TelegramGalleryService {
@@ -113,6 +121,31 @@ export class TelegramGalleryService {
       if (task.mode === "history") this.store.setSyncState("history_offset_id", offsetId);
       if (task.mode === "latest" || messages.length < limit) done = true;
     }
+    const hidden = hiddenChannel(Array.from(dialogs), this.store);
+    const visibilityScans = [
+      ...(hidden ? [[hidden, dialogId(hidden), "BeanHidden", "hidden_cursor:" + dialogId(hidden)]] : []),
+      [peer, selection.json, "BeanUnhidden", "unhidden_cursor:" + dialogId(peer)],
+    ];
+    for (const [sourcePeer, chatId, caption, key] of visibilityScans) {
+      let offsetId = 0;
+      const minId = task.mode === "history" ? 0 : Number(this.store.getSyncState(key) || 0);
+      let newest = minId;
+      while (true) {
+        const batch = Array.from(await client.getMessages(sourcePeer, { limit: 100, minId, offsetId, search: caption }));
+        for (const message of batch) {
+          if (message.message !== caption || Number(message.id) <= minId) continue;
+          if (!await this.processMessage(message, chatId)) throw new Error(`Could not read ${caption} JSON`);
+          newest = Math.max(newest, Number(message.id));
+          task.progress.imported++;
+          task.progress.scanned++;
+        }
+        if (batch.length < 100) break;
+        const next = Math.min(...batch.map(message => Number(message.id)));
+        if (!next || next <= minId || next === offsetId) break;
+        offsetId = next;
+      }
+      if (newest > minId || task.mode === "history") this.store.setSyncState(key, newest);
+    }
     if (task.mode === "history") this.store.setSyncState("history_complete", true);
     task.phase = "complete";
     task.finished_at = Date.now();
@@ -153,6 +186,16 @@ export class TelegramGalleryService {
     for (const { record, row } of assetsById.values()) record.payload.assets.push(row);
     for (const record of records.values()) {
       const previous = this.store.getFile(record.file_id);
+      if (!mergeVisibility(record, previous?.payload, manifest, messageTimestamp(message))) {
+        records.delete(record.file_id);
+        continue;
+      }
+      if (record.visibility) {
+        record.payload.visibility = record.visibility;
+        record.hidden = record.visibility.hidden;
+      } else if (previous) {
+        record.hidden = Boolean(previous.hidden);
+      }
       if (previous) {
         const merge = (oldRows, newRows, key) => [...new Map([...(oldRows || []), ...newRows].map(row => [row[key], row])).values()];
         record.payload.parts = merge(previous.payload?.parts, record.payload.parts, "part_id");
@@ -170,6 +213,24 @@ export class TelegramGalleryService {
     return true;
   }
 
+  async moveManifest(file, destination, jsonPeer, peers, options) {
+    const client = this.auth.getClient();
+    const source = { ...file.payload, file_id: file.file_id, path: file.path, original_size: file.size };
+    const normalized = id => String(id).replace(/^-100/, "");
+    const moved = await transferManifests(source, destination, {
+      ...options, client, jsonPeer, peerId: dialogId, messageName: messageFilename, manifestTimestamp: messageTimestamp,
+      peerForManifestChat: id => peers.find(item => normalized(dialogId(item)) === normalized(id)),
+      postManifestToPeer: async (target, manifest, caption) => {
+        const upload = new File([JSON.stringify(manifest)], "media-manifest.json", { type: "application/json" });
+        const sent = await client.sendFile(target, { file: upload, caption });
+        if (!sent?.id || !await this.processMessage(sent, dialogId(target), await upload.arrayBuffer())) {
+          throw new Error("Could not confirm the destination manifest");
+        }
+      },
+    });
+    if (!moved) throw new Error("Sync the source JSON before moving this file");
+  }
+
   async performAction(fileId, type, input = {}) {
     if (!["hide", "restore", "delete", "rename"].includes(type)) throw new TypeError("Unsupported file action");
     const file = this.store.getFile(fileId);
@@ -183,6 +244,20 @@ export class TelegramGalleryService {
     const jsonDialog = dialogs.find(dialog => peerMatches(dialog, selection.json));
     if (!jsonDialog) throw new Error("Selected JSON chat is unavailable");
     const jsonPeer = jsonDialog.entity || jsonDialog;
+    if (type === "hide" || (type === "restore" && file.payload.visibility?.hidden)) {
+      const hiding = type === "hide";
+      let hidden = hiddenChannel(dialogs, this.store);
+      if (!hidden && hiding) hidden = await client.createChannel({ title: "Hidden", about: "Private hidden JSON manifests", megagroup: false });
+      if (!dialogId(hidden) || dialogId(hidden) === dialogId(jsonPeer)) throw new Error("Hidden channel unavailable");
+      this.store.setSyncState("hidden_chat_id", dialogId(hidden));
+      const peers = [...dialogs.map(item => item.entity || item), hidden].filter(Boolean);
+      await this.moveManifest(file, hiding ? hidden : jsonPeer, jsonPeer, peers, {
+        label: hiding ? "BeanHidden" : "BeanUnhidden",
+        visibility: visibilityChange({ ...file.payload, file_id: fileId }, hiding),
+      });
+      if (hiding && file.liked) this.store.setLike(fileId, false, Date.now(), true);
+      return { type, oldFileId: fileId, newFileId: null, file: this.store.getFile(fileId) };
+    }
     const batchId = randomUUID();
     let nextPath = file.path;
     let nextFileId = file.file_id;

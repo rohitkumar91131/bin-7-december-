@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
-import { transferManifests, splitManifest, copyManifest, uploadTime, galleryHistory } from "../src/manifest-transfer.js";
+import { visibilityChange, mergeVisibility, transferManifests, splitManifest, copyManifest, uploadTime, galleryHistory } from "../src/manifest-transfer.js";
 
 const file = { path: "photos/a.jpg", display_name: "a.jpg", original_size: 123, mtime_ns: "1234567890123456789", uploaded_at: 500 };
 const part = { ...file, part_id: "a", telegram_message_id: 25, manifest_message_id: 1 };
@@ -92,4 +92,51 @@ test("edited shared batches retire only missing parts and retain their original 
   assert.equal(missingHomeManifest({ parts: [{ ...part, part_id: "kept" }] }, "home", messages), false);
   const generated_at = "2026-12-07T06:13:31.743035+00:00";
   assert.equal(uploadTime({ generated_at }, Date.parse("2026-12-25")), Date.parse(generated_at));
+});
+
+test("Hidden manifests use Bin references, restore overrides old history and delete supersedes hide", () => {
+  const record = { ...file, file_id: "photo", parts: [part], assets: [asset] };
+  const visibility = visibilityChange(record, true);
+  assert.equal(mergeVisibility(record, null, { visibility }), true);
+  const past = [{ type: "restore", old_file_id: record.file_id, updated_at: 1 }];
+  const hidden = galleryHistory(past, null, [record]).at(-1);
+  assert.equal(hidden.type, "hide");
+  assert.equal(hidden.hidden_file.hidden_storage, "manifest");
+  assert.equal(hidden.hidden_file.parts[0].telegram_message_id, 25);
+  const folders = { recycle_state: { photo: { deleted: true, time: visibility.updated_at + 5 } } };
+  assert.equal(galleryHistory(past, folders, [record]).at(-1).type, "delete");
+  const restored = { ...record, visibility: visibilityChange(record, false) };
+  assert.equal(mergeVisibility({ ...record }, restored, { visibility }), false);
+  assert.equal(galleryHistory([hidden], null, [restored]).at(-1).type, "restore");
+  const split = splitManifest({ ...manifest, visibility, parts: [part, { ...part, path: "other" }] }, record, 500);
+  assert.equal(split.remainder.visibility, undefined);
+});
+
+test("failed Hidden upload keeps the original shared JSON in place", async () => {
+  const { state, events, move } = transport(true);
+  state.hiddenPeer = { id: "hidden" };
+  await assert.rejects(move(state.hiddenPeer), /confirm/);
+  assert.deepEqual(events, [["send", "hidden", 1]]);
+});
+
+test("stale pre-hide manifest cannot overwrite a hidden file, while newer restore succeeds", () => {
+  const hidden = { ...file, file_id: "photo", parts: [part], assets: [asset], visibility: { file_id: "photo", hidden: true, updated_at: 2000 } };
+  assert.equal(mergeVisibility({ ...file, file_id: "photo" }, hidden, manifest, 1500), false);
+  assert.equal(mergeVisibility({ ...file, file_id: "photo" }, hidden, { ...manifest, thumbnail_for: 25 }, 1500), true);
+  assert.equal(mergeVisibility({ ...file, file_id: "photo" }, hidden, manifest, 2500), true);
+});
+
+test("transferManifests skips already-at-destination parts regardless of -100 channel prefix", async () => {
+  let called = false;
+  const moved = await transferManifests(
+    { ...file, file_id: "photo", parts: [{ ...part, manifest_chat_id: "-100999" }], assets: [] },
+    { id: "999" },
+    {
+      client: { getMessages: async () => { called = true; return []; } },
+      jsonPeer: { id: "999" }, peerId: p => p.id, peerForManifestChat: () => ({ id: "999" }),
+      postManifestToPeer: async () => { called = true; }, messageName: () => "a.json", manifestTimestamp: () => 500,
+    },
+  );
+  assert.equal(moved, true);
+  assert.equal(called, false);
 });

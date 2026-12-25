@@ -1,12 +1,9 @@
 import { manifestCaption, syncChannel } from "../src/likes-sync.js";
-import { transferManifests } from "../src/manifest-transfer.js";
 import { TelegramGalleryService } from "./telegram-gallery.js";
 
 const CHANNEL_TITLE = "Likes Private Channel";
 
 function peerId(peer) { return String(peer?.id ?? peer?.channelId ?? peer?.chatId ?? ""); }
-function messageName(message) { return message?.file?.name || message?.media?.document?.attributes?.find(attribute => attribute.fileName)?.fileName || ""; }
-
 export class TelegramLikesService {
   constructor({ auth, store }) { this.gallery = new TelegramGalleryService({ auth, store }); this.auth = auth; this.store = store; this.syncing = false; }
 
@@ -68,21 +65,10 @@ export class TelegramLikesService {
     const event = { file_id: fileId, liked, updated_at: Math.max(Date.now(), (this.store.getLike(fileId)?.updated_at || 0) + 1) };
     const { client, peer, jsonPeer } = await this.resolvePeer();
     if (!jsonPeer || peerId(peer) === peerId(jsonPeer)) throw new Error("Select a separate JSON backup channel first");
-    const source = { ...file.payload, path: file.path, original_size: file.size };
-    const normalized = id => String(id).replace(/^-100/, "");
-    const moved = await transferManifests(source, liked ? peer : jsonPeer, {
-      client, jsonPeer, peerId, messageName, label: manifestCaption(event), repost: !liked,
-      peerForManifestChat: id => [jsonPeer, peer].find(item => normalized(peerId(item)) === normalized(id)),
-      manifestTimestamp: message => message.date instanceof Date ? message.date.getTime() : Number(message.date || 0) * 1000,
-      postManifestToPeer: async (target, manifest, caption) => {
-        const file = new File([JSON.stringify(manifest)], "media-manifest.json", { type: "application/json" });
-        const sent = await client.sendFile(target, { file, caption });
-        if (!sent?.id || !await this.gallery.processMessage(sent, peerId(target), await file.arrayBuffer())) {
-          throw new Error("Could not confirm the destination manifest");
-        }
-      },
+    if (file.hidden) throw new Error("Restore this file before changing its like");
+    await this.gallery.moveManifest(file, liked ? peer : jsonPeer, jsonPeer, [jsonPeer, peer], {
+      label: manifestCaption(event), repost: !liked,
     });
-    if (!moved) throw new Error("Sync the source JSON before liking this file");
     this.store.setLike(fileId, liked, event.updated_at);
     return { ...event, count: this.store.listLikes().length };
   }

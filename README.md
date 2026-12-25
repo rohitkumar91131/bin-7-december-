@@ -67,3 +67,7 @@ The legacy web client supports opening Office and CSV files in Google editors an
 Use the same Telegram account on both devices. A heart tap moves the selected file’s backup JSON into **Likes Private Channel**. Removing the heart returns that JSON to **Json**. The original media stays in **Bin**. For a shared JSON batch, the other files stay in their source channel. The app confirms the new uploads before removing the old JSON.
 
 **Likes → Sync likes** checks both Likes and the returned manifests in Json. Existing like status messages remain readable. New transfers put the file ID and timestamp in the manifest caption. The browser queues offline changes in account-specific IndexedDB storage and retries on reconnect. The Ubuntu API caches likes in `likes.sqlite` alongside `gallery.sqlite`.
+
+### Hidden across devices
+
+Hiding a file moves its backup JSON manifest into the private **Hidden** channel (with a `BeanHidden` caption) while keeping the original media in **Bin**. Restoring it moves that JSON back into **Json** (with a `BeanUnhidden` caption). For a shared JSON batch, only the selected file moves and the remaining records stay in their source channel; new uploads are confirmed before removing the source message. Legacy `hidden-….json` records remain readable and restorable.

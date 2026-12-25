@@ -1,6 +1,6 @@
 import { editLikes, migrateLikes, syncChannel, manifestCaption } from "./likes-sync.js";
 import { mergeUploadDate, resolveUploadDates, saveUploadDates } from "./upload-dates.js";
-import { missingHomeManifest, transferManifests, copyManifest, uploadTime, galleryHistory } from "./manifest-transfer.js";
+import { missingHomeManifest, transferManifests, visibilityChange, copyManifest, uploadTime, galleryHistory, mergeVisibility } from "./manifest-transfer.js";
 import "./occasion-icons.js";
 import { createPreviewSync } from "./card-preview-sync.js";
 import { openMediaEditor } from "./media-editor.js";
@@ -627,6 +627,7 @@ async function saveManifest(manifest, jsonMessage, sourcePeer = state.jsonPeer) 
   const writes = [];
   for (const record of files.values()) {
     const previous = existingById.get(record.file_id);
+    if (!mergeVisibility(record, previous, manifest, manifestTimestamp(jsonMessage))) continue;
     const previousVersion = latestByPath.get(record.path);
     if (!manifest.thumbnail_for && previousVersion && (!previousVersion.uploaded_at || !uploadedAt || uploadedAt >= previousVersion.uploaded_at)) {
       const differences = fileVersionChanges(previousVersion, record);
@@ -760,6 +761,7 @@ function setCurrentFolder(folderId) {
 }
 function peerForManifestChat(chatId) {
   if (!chatId || chatId === peerId(state.jsonPeer)) return state.jsonPeer;
+  if (state.hiddenPeer && peerId(state.hiddenPeer) === chatId) return state.hiddenPeer;
   if (state.likesPeer && peerId(state.likesPeer) === chatId) return state.likesPeer;
   if (state.deletePeer && peerId(state.deletePeer) === chatId) return state.deletePeer;
   return Object.values(state.rootFolderPeers).find((peer) => peerId(peer) === chatId) || null;
@@ -770,16 +772,17 @@ async function postManifestToPeer(peer, manifest, label) {
   if (!message?.id) throw new Error("Telegram did not confirm the JSON manifest upload.");
   // Never index the Delete channel as a gallery folder.
   if (peer === state.deletePeer) return;
-  const source = peer === state.jsonPeer ? "json" : peer === state.likesPeer ? "likes" : "folder";
+  const source = peer === state.jsonPeer ? "json" : peer === state.likesPeer ? "likes" : peer === state.hiddenPeer ? "hidden" : "folder";
   if (!await processJsonMessage(message, source, peer, new Uint8Array(await file.arrayBuffer()))) {
     throw new Error("Could not index the uploaded JSON. Source retained.");
   }
 }
-async function relocateFileManifests(file, destinationPeer, likeEvent = null, confirmed) {
+async function relocateFileManifests(file, destinationPeer, { likeEvent, confirmed, visibility } = {}) {
   const client = state.client;
   return transferManifests(file, destinationPeer, {
     client, jsonPeer: state.jsonPeer, peerId, peerForManifestChat, messageName, manifestTimestamp,
-    label: likeEvent ? manifestCaption(likeEvent) : undefined,
+    visibility,
+    label: visibility ? (visibility.hidden ? "BeanHidden" : "BeanUnhidden") : likeEvent ? manifestCaption(likeEvent) : undefined,
     repost: likeEvent?.liked === false, confirmed,
     postManifestToPeer: (...args) => {
       if (state.client !== client) throw new Error("Account changed");
@@ -944,7 +947,9 @@ async function restoreDeletedFile(file) {
     showActionToast(`Restoring ${file.display_name} from Recycle bin…`, "working");
     // A previous restore may have split the same archived batch.
     const current = state.recycleFiles.find(item => item.file_id === file.file_id) || file;
-    const moved = await relocateFileManifests(current, state.jsonPeer);
+    const cached = await dbRequest("files", "readonly", "get", current.file_id);
+    const visibility = cached?.visibility?.hidden ? visibilityChange(cached, false) : undefined;
+    const moved = await relocateFileManifests(current, state.jsonPeer, { visibility });
     if (!moved) throw new Error("The archived JSON could not be restored to the main JSON channel.");
     delete state.folderAssignments[file.file_id];
     state.hiddenFromHome.delete(file.file_id);
@@ -1430,7 +1435,7 @@ async function loadLocalFiles() {
   state.rootChannelIds = folderState?.root_channel_ids && typeof folderState.root_channel_ids === "object" ? folderState.root_channel_ids : {};
   const retiredFileIds = new Set();
   const hiddenById = new Map();
-  for (const operation of galleryHistory(galleryOperations, folderState)) {
+  for (const operation of galleryHistory(galleryOperations, folderState, files)) {
     if (["rename", "replace"].includes(operation.type)) {
       retiredFileIds.add(operation.old_file_id);
       retiredFileIds.delete(operation.new_file_id);
@@ -1446,7 +1451,7 @@ async function loadLocalFiles() {
       hiddenById.delete(operation.old_file_id);
     }
   }
-  state.hiddenFiles = [...hiddenById.values()].map((file) => ({ ...file, _peer: file.hidden_storage === "json" || file.hidden_message_id ? state.binPeer : state.hiddenPeer }));
+  state.hiddenFiles = [...hiddenById.values()].map((file) => ({ ...file, _peer: file.hidden_storage === "manifest" || file.hidden_storage === "json" || file.hidden_message_id ? state.binPeer : state.hiddenPeer }));
   const deleteId = normId(await getMeta("deleteChatId"));
   const currentFiles = files.filter(file => file.parts?.length && !file.stale_manifest &&
     !retiredFileIds.has(file.file_id) && (!deleteId || file.parts.some(part => normId(part.manifest_chat_id) !== deleteId)));
@@ -1521,11 +1526,12 @@ async function startLikes(account) {
   }
   async function move(event) {
     const file = await dbRequest("files", "readonly", "get", event.file_id);
+    if (file?.visibility?.hidden) return;
     if (client !== state.client || !file || file.stale_manifest) throw new Error("Sync the gallery before moving this JSON.");
     const confirmed = groups => update(data => {
       data.cleanup = { groups, event };
     });
-    if (!await relocateFileManifests(file, event.liked ? peer : jsonPeer, event, confirmed)) throw new Error("Missing file manifest");
+    if (!await relocateFileManifests(file, event.liked ? peer : jsonPeer, { likeEvent: event, confirmed })) throw new Error("Missing file manifest");
     session.dirty = true;
   }
   async function cleanup(groups) {
@@ -1735,38 +1741,28 @@ async function hideMedia(file) {
     showActionToast("This photo is already in Hidden.", "error");
     return;
   }
-  const batch = latestFileBatch(file);
-  if (!batch?.parts.length) { showActionToast("This file has no Telegram parts to hide.", "error"); return; }
-  const parts = batch.parts.slice().sort((a, b) => a.part_number - b.part_number);
-  const assets = (file.assets || []).filter((asset) => asset.batch_id === parts[0].batch_id);
   state.backupActionInProgress = true;
-  state.files = state.files.filter((item) => item.file_id !== file.file_id);
-  cachedMatches = null;
-  render(true);
-  let manifestPosted = false;
   try {
-    showActionToast(`Moving ${file.display_name} to Hidden…`, "working");
+    showActionToast("Moving JSON to Hidden…", "working");
+    if (likesSession?.running) await likesSession.running;
+    const latest = await dbRequest("files", "readonly", "get", file.file_id);
+    if (!latest?.parts?.length || latest.stale_manifest) throw new Error("Sync this file first.");
     const hiddenPeer = await ensureHiddenPeer();
-    const hiddenFile = {
-      file_id: file.file_id, path: file.path, display_name: file.display_name, original_size: file.original_size,
-      mtime_ns: file.mtime_ns, file_date: file.file_date, extension: file.extension, uploaded_at: file.uploaded_at,
-      parts, assets, hidden_storage: "json",
-    };
-    const hiddenJson = new File([JSON.stringify({ schema: "bean-gallery-hidden-media-v1", hidden_file: hiddenFile }, null, 2)], `hidden-${file.file_id.slice(0, 12)}.json`, { type: "application/json" });
-    const hiddenMessage = await state.client.sendFile(hiddenPeer, { file: hiddenJson, caption: `Hidden media record: ${file.path}` });
-    if (!hiddenMessage?.id) throw new Error("Telegram did not return the Hidden JSON message ID.");
-    hiddenFile.hidden_message_id = Number(hiddenMessage.id);
-    const operation = { operation_id: crypto.randomUUID(), type: "hide", old_file_id: file.file_id, path: file.path, hidden_file: hiddenFile, updated_at: Date.now() };
-    await postGalleryManifest({ schema: "ubuntu-linked-backup-v1", batch_id: crypto.randomUUID(), parts: [], assets: [], gallery_operations: [operation] }, "hide", () => { manifestPosted = true; });
-    say(`${file.display_name} hidden. Its JSON record is in Telegram Hidden; the media remains in Bin.`);
-    showActionToast("JSON record moved to Hidden. Original media remains in Bin.");
+    if (!await relocateFileManifests(latest, hiddenPeer, { visibility: visibilityChange(latest, true) })) {
+      throw new Error("Missing source manifest.");
+    }
+    if (state.likedFileIds.has(file.file_id) && likesSession) {
+      const data = await likesSession.update(current => {
+        editLikes(current, [[file.file_id, false]]);
+        current.pending.delete(file.file_id);
+      });
+      applyLikes(data);
+    }
+    await loadLocalFiles();
+    showActionToast("JSON moved to Hidden. Original media remains in Bin.");
   } catch (error) {
     await loadLocalFiles().catch(() => {});
-    const message = manifestPosted
-      ? `Hidden copy and JSON record were created, but the local gallery did not refresh: ${error.message}`
-      : `Could not move ${file.display_name} to Hidden: ${error.message}`;
-    say(message);
-    showActionToast(manifestPosted ? "Hidden copy saved; refresh the gallery." : `Could not move media to Hidden: ${error.message}`, "error");
+    showActionToast(`Could not hide file: ${error.message}`, "error");
   } finally { state.backupActionInProgress = false; }
 }
 async function restoreHiddenMedia(file, { confirmed = false, preserveTab = false } = {}) {
@@ -1779,6 +1775,21 @@ async function restoreHiddenMedia(file, { confirmed = false, preserveTab = false
   let manifestPosted = false;
   try {
     showActionToast(`Restoring ${file.display_name}…`, "working");
+    if (file.hidden_storage === "manifest") {
+      const latest = await dbRequest("files", "readonly", "get", file.file_id);
+      if (!latest?.visibility?.hidden || !await relocateFileManifests(latest, state.jsonPeer, { visibility: visibilityChange(latest, false) })) {
+        throw new Error("Sync Hidden and try again.");
+      }
+      if (state.folderAssignments[file.file_id] || state.hiddenFromHome.has(file.file_id)) {
+        delete state.folderAssignments[file.file_id];
+        state.hiddenFromHome.delete(file.file_id);
+        await persistFolderState();
+      }
+      if (!preserveTab) state.activeTab = "gallery";
+      await loadLocalFiles();
+      showActionToast("JSON returned to Json. Original media remains in Bin.");
+      return;
+    }
     let hiddenMessageIds = [];
     let restoredManifest = { batch_id: crypto.randomUUID(), parts: [], assets: [] };
     if (file.hidden_storage === "json" || file.hidden_message_id) {
@@ -2335,7 +2346,7 @@ function makeCard(file) {
   date.dateTime = uploadedDate(file.uploaded_at, file.file_date);
   date.textContent = file.uploaded_at ? `Uploaded ${date.dateTime}` : date.dateTime;
   const like = document.createElement("button"); like.className = "like-toggle"; like.dataset.likeFile = file.file_id;
-  if (state.activeTab === "recycleBin") like.classList.add("hidden");
+  if (state.activeTab === "recycleBin" || state.activeTab === "hidden") like.classList.add("hidden");
   like.setAttribute("aria-pressed", String(state.likedFileIds.has(file.file_id)));
   like.setAttribute("aria-label", state.likedFileIds.has(file.file_id) ? "Remove from likes" : "Add to likes");
   like.textContent = state.likedFileIds.has(file.file_id) ? "♥" : "♡";
@@ -2411,13 +2422,13 @@ function showSelectionMenu(x, y) {
   const options = recycleBin
     ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"], ["unselect", "Unselect all"]]
     : hidden
-    ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]]
+    ? [["restore", "Restore to gallery"], ["download_json", "Download JSON"], ["delete", "Delete"], ["download", "Download"]]
     : [["hide", "Hide"], ["download_json", "Download JSON"], ["delete", "Delete"], ["like", "Like / Unlike"], ["download", "Download"]];
   if (!hidden && !recycleBin) options.unshift(
     ["move_hide", currentFolder ? "Move to another folder" : "Move to folder & hide from Home"],
     ["copy", "Copy to folder"],
   );
-  if (count === 1) options.push(["rename", "Rename"], ["replace", "Replace"]);
+  if (count === 1 && !hidden && !recycleBin) options.push(["rename", "Rename"], ["replace", "Replace"]);
   else if (!hidden && !recycleBin) options.push(["bulk_rename", "Rename (add prefix)"]);
   options.push(["unselect", "Unselect all"]);
   menu.replaceChildren();
@@ -2756,6 +2767,35 @@ async function pollNewJson() {
   } catch (error) { console.warn("Live JSON check failed", error); }
 }
 
+async function syncHidden(full = false) {
+  const { client, hiddenPeer, jsonPeer } = state;
+  if (!client || !hiddenPeer || !jsonPeer) return false;
+  const cursors = { ...(await getMeta("hiddenCursors") || {}) };
+  let imported = false;
+  for (const [peer, source, caption] of [[hiddenPeer, "hidden", "BeanHidden"], [jsonPeer, "json", "BeanUnhidden"]]) {
+    const key = `${source}:${peerId(peer)}:${caption}`;
+    const minId = full ? 0 : Number(cursors[key] || 0);
+    let newest = minId;
+    let offsetId = 0;
+    while (true) {
+      const messages = Array.from(await client.getMessages(peer, { search: caption, limit: 100, minId, offsetId }));
+      if (client !== state.client) return imported;
+      const matches = messages.filter(message => message.message === caption && Number(message.id) > minId);
+      if (await processJsonMessages(matches, source, peer)) imported = true;
+      for (const message of matches) newest = Math.max(newest, Number(message.id));
+      if (messages.length < 100) break;
+      const next = Math.min(...messages.map(message => Number(message.id)));
+      if (!next || next <= minId || next === offsetId) break;
+      offsetId = next;
+    }
+    if (newest > Number(cursors[key] || 0)) {
+      cursors[key] = newest;
+      await setMeta("hiddenCursors", cursors);
+    }
+  }
+  return imported;
+}
+
 async function syncFoldersChannel() {
   if (!state.client || !state.foldersPeer) return false;
   let imported = false;
@@ -2763,6 +2803,7 @@ async function syncFoldersChannel() {
   for (const message of messages.reverse()) {
     if (messageName(message).toLowerCase() === "folders.json" && await processJsonMessage(message, "metadata", state.foldersPeer)) imported = true;
   }
+  if (await syncHidden().catch(error => { console.warn("Hidden refresh failed", error); return false; })) imported = true;
   await ensureRootChannels();
   const rootCursors = await getMeta("rootHistoryCursors") || {};
   const rootLiveCursors = await getMeta("rootLiveCursors") || {};
@@ -2805,7 +2846,7 @@ async function syncFoldersChannel() {
     const root = rootFolderFor(destination);
     const targetPeer = root && state.rootFolderPeers[root.id];
     if (!targetPeer) continue;
-    if (file.parts.some(part => part.returned_from_likes)) continue;
+    if (file.visibility?.hidden === false || file.parts.some(part => part.returned_from_likes)) continue;
     const hasJsonSource = [...(file.parts || []), ...(file.assets || [])]
       .some((entry) => !entry.manifest_chat_id || entry.manifest_chat_id === peerId(state.jsonPeer));
     if (hasJsonSource) {
@@ -3523,6 +3564,7 @@ $("#openHidden").addEventListener("click", () => {
   state.selectedFileIds.clear(); updateSelectionUi();
   state.activeTab = "hidden";
   render(true);
+  syncHidden().then(loadLocalFiles).catch(error => showActionToast("Hidden sync failed. " + error.message, "error"));
 });
 $("#openRecycleBin").addEventListener("click", () => {
   closeSettingsMenu();
@@ -3684,7 +3726,7 @@ $("#clear").addEventListener("click", async () => {
   if (pwaRegistration?.periodicSync) await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG).catch(() => {});
   releaseUrls(); state.cards.clear();
   await Promise.all(["files", "thumbs", "originals", "processed"].map((name) => dbRequest(name, "readwrite", "clear")));
-  await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "jsonManifestsParsed", "jsonManifestsTotal", "rootHistoryCursors", "rootLiveCursors", "changeLog", "likedFileIds", "likeRecords", "pendingLikeEvents", "likesCursor", "galleryOperations"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
+  await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "jsonManifestsParsed", "jsonManifestsTotal", "rootHistoryCursors", "rootLiveCursors", "hiddenCursors", "changeLog", "likedFileIds", "likeRecords", "pendingLikeEvents", "likesCursor", "galleryOperations"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
   if (likesSession) await likesSession.update(data => { data.cursor = 0; data.returnedCursor = 0; });
   renderJsonProgress(0, 0);
   state.historyComplete = false;
@@ -3706,7 +3748,7 @@ $("#logout").addEventListener("click", async () => {
   if (pwaRegistration?.periodicSync) await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG).catch(() => {});
   likesSession = null;
   state.likedFileIds.clear();
-  await state.client?.disconnect(); state.client = null; state.binPeer = null; state.jsonPeer = null; state.foldersPeer = null; state.deletePeer = null; state.rootFolderPeers = {}; state.likesPeer = null;
+  await state.client?.disconnect(); state.client = null; state.binPeer = null; state.jsonPeer = null; state.foldersPeer = null; state.deletePeer = null; state.rootFolderPeers = {}; state.likesPeer = null; state.hiddenPeer = null;
   await Promise.all(["telegramSession", "telegramApi"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
   $("#login").classList.remove("hidden"); $("#toolbar").classList.add("hidden"); $("#accountActions").classList.add("hidden"); closeSettingsMenu();
   say("Telegram disconnected. The saved local gallery index remains in this browser.");
@@ -3748,6 +3790,7 @@ $("#grid").addEventListener("click", async (event) => {
   }
   const likeButton = event.target.closest("[data-like-file]");
   if (likeButton) {
+    if (state.backupActionInProgress) return showActionToast("Wait for the current file move to finish.", "error");
     const fileId = likeButton.dataset.likeFile;
     const liked = !state.likedFileIds.has(fileId);
     try {

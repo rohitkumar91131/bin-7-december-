@@ -1,5 +1,5 @@
 import { mergeUploadDate, resolveUploadDates, saveUploadDates } from "./upload-dates.js";
-import { uploadTime, galleryHistory } from "./manifest-transfer.js";
+import { uploadTime, galleryHistory, mergeVisibility } from "./manifest-transfer.js";
 import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 
@@ -168,6 +168,7 @@ async function parseMessage(client, message, source = "json", sourcePeer = null)
       }
     }
     const merge = (oldRows, newRows, key) => [...new Map([...(oldRows || []), ...newRows].map((row) => [row[key], row])).values()];
+    if (!mergeVisibility(record, previous, manifest, toTimestamp(message.date))) continue;
     record.parts = merge(previous?.parts, record.parts, "part_id");
     record.assets = merge(previous?.assets, record.assets, "asset_id");
     mergeUploadDate(record, previous, uploadedAt);
@@ -193,7 +194,7 @@ async function updateStorageSummary() {
   if (!await getMeta("historyComplete")) return null;
   const [files, operations] = await Promise.all([dbRequest("files", "getAll"), getMeta("galleryOperations")]);
   const retired = new Set(), hidden = new Map();
-  for (const operation of galleryHistory(operations, await getMeta("folderState"))) {
+  for (const operation of galleryHistory(operations, await getMeta("folderState"), files)) {
     if (["rename", "replace"].includes(operation.type)) {
       retired.add(operation.old_file_id);
       retired.delete(operation.new_file_id);
@@ -268,6 +269,36 @@ async function syncTelegram() {
         }
       }
       await setMeta("rootLiveCursors", rootLiveCursors);
+    }
+
+    const hiddenId = await getMeta("hiddenChatId");
+    const hidden = (hiddenId && dialogs.find((dialog) => dialogMatches(dialog, hiddenId)))
+      || dialogs.find((dialog) => String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === "hidden" && dialog.isChannel && !dialog.entity?.username);
+    if (hidden) {
+      const hiddenCursors = { ...(await getMeta("hiddenCursors") || {}) };
+      for (const [peer, source, caption] of [[hidden.entity, "hidden", "BeanHidden"], [json.entity, "json", "BeanUnhidden"]]) {
+        const peerKey = String(peer?.id ?? peer?.channelId ?? "");
+        const key = `${source}:${peerKey}:${caption}`;
+        const minId = Number(hiddenCursors[key] || 0);
+        let newest = minId;
+        let offsetId = 0;
+        while (true) {
+          const batch = Array.from(await client.getMessages(peer, { search: caption, limit: 100, minId, offsetId }));
+          for (const message of batch) {
+            if (message.message !== caption || Number(message.id) <= minId) continue;
+            if (await parseMessage(client, message, source, peer)) imported = true;
+            newest = Math.max(newest, Number(message.id));
+          }
+          if (batch.length < 100) break;
+          const next = Math.min(...batch.map((message) => Number(message.id)));
+          if (!next || next <= minId || next === offsetId) break;
+          offsetId = next;
+        }
+        if (newest > Number(hiddenCursors[key] || 0)) {
+          hiddenCursors[key] = newest;
+          await setMeta("hiddenCursors", hiddenCursors);
+        }
+      }
     }
 
     const recent = Array.from(await client.getMessages(json.entity, { limit: 60 }));

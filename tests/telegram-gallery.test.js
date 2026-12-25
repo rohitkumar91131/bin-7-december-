@@ -125,14 +125,45 @@ test("hide, restore, rename and delete publish operations and update the local i
   try {
     await f.gallery.setSelection({ binId: "bin", jsonId: "json" });
     const initialMessage = manifestMessage(5, manifest());
+    const channels = { json: [initialMessage], hidden: [] };
+    const dialogs = await f.client.getDialogs();
+    f.client.createChannel = async ({ title }) => {
+      const entity = { id: "hidden" };
+      dialogs.push({ id: "hidden", title, entity, isChannel: true });
+      return entity;
+    };
+    const send = f.client.sendFile.bind(f.client);
+    f.client.sendFile = async (peer, options) => {
+      if (typeof options.file === "string") return send(peer, options);
+      const message = manifestMessage(f.client.nextId++, JSON.parse(await options.file.text()));
+      message.message = options.caption;
+      channels[peer.id].push(message);
+      return message;
+    };
+    f.client.getMessages = async (peer, { ids }) => channels[peer.id].filter(m => ids.includes(m.id));
+    f.client.deleteMessages = async (peer, ids) => {
+      channels[peer.id] = channels[peer.id].filter(m => !ids.includes(m.id));
+    };
     await f.gallery.processMessage(initialMessage, "json");
     const originalId = f.store.listFiles({ q: "one" }).items[0].file_id;
     await assert.rejects(f.gallery.performAction(originalId, "unsupported"), /Unsupported/);
     await f.gallery.performAction(originalId, "hide");
     assert.equal(f.store.getFile(originalId).hidden, true);
+    assert.equal(channels.json.length, 0);
+    assert.equal(channels.hidden.length, 1);
+    const hidden = channels.hidden[0];
+    assert.equal(hidden.message, "BeanHidden");
+    assert.deepEqual(JSON.parse(hidden.body).parts, manifest().parts);
+    assert.deepEqual(JSON.parse(hidden.body).assets, manifest().assets);
     await assert.rejects(f.gallery.performAction(originalId, "hide"), /already hidden/);
     await f.gallery.performAction(originalId, "restore");
     assert.equal(f.store.getFile(originalId).hidden, false);
+    assert.equal(channels.hidden.length, 0);
+    assert.equal(channels.json.length, 1);
+    assert.equal(channels.json[0].message, "BeanUnhidden");
+    await f.gallery.processMessage(hidden, "hidden");
+    assert.equal(f.store.getFile(originalId).hidden, false);
+    assert.equal(f.store.getFile(originalId).payload.parts[0].manifest_chat_id, "json");
     await assert.rejects(f.gallery.performAction(originalId, "rename", { name: "../unsafe.jpg" }), /filename only/);
     const renamed = await f.gallery.performAction(originalId, "rename", { name: "renamed.jpg" });
     assert.notEqual(renamed.newFileId, originalId);
@@ -142,4 +173,83 @@ test("hide, restore, rename and delete publish operations and update the local i
     assert.equal(f.store.getFile(renamed.newFileId), null);
     assert.equal(f.store.countFiles(), 0);
   } finally { f.close(); }
+});
+
+test("hiding a liked file moves its JSON from Likes to Hidden and clears local like; sync picks up Hidden and Unhidden across devices", async () => {
+  const deviceA = setup();
+  const deviceB = setup();
+  try {
+    const initial = manifestMessage(5, manifest());
+    const channels = { json: [initial], likes: [], hidden: [] };
+    const sharedDialogs = [
+      { id: "bin", title: "Bin", entity: { id: "bin" }, isChannel: true },
+      { id: "json", title: "JSON", entity: { id: "json" }, isChannel: true },
+      { id: "likes", title: "Likes Private Channel", entity: { id: "likes" }, isChannel: true },
+      { id: "hidden", title: "Hidden", entity: { id: "hidden" }, isChannel: true },
+    ];
+    let nextId = 100;
+    const wire = f => {
+      f.client.getDialogs = async () => sharedDialogs;
+      f.client.sendFile = async (peer, options) => {
+        const message = manifestMessage(nextId++, JSON.parse(await options.file.text()));
+        message.message = options.caption;
+        channels[peer.id].push(message);
+        return message;
+      };
+      f.client.getMessages = async (peer, options = {}) => {
+        let list = channels[peer.id] || [];
+        if (options.ids) return list.filter(m => options.ids.includes(m.id));
+        if (options.search) list = list.filter(m => m.message === options.search);
+        if (options.minId) list = list.filter(m => m.id > options.minId);
+        if (options.offsetId) list = list.filter(m => m.id < options.offsetId);
+        return list.slice().reverse().slice(0, options.limit || 100);
+      };
+      f.client.deleteMessages = async (peer, ids) => {
+        channels[peer.id] = channels[peer.id].filter(m => !ids.includes(m.id));
+      };
+    };
+    wire(deviceA);
+    wire(deviceB);
+    await deviceA.gallery.setSelection({ binId: "bin", jsonId: "json" });
+    await deviceB.gallery.setSelection({ binId: "bin", jsonId: "json" });
+
+    // Place file in Likes and mark liked on deviceA
+    const likedMsg = manifestMessage(10, manifest());
+    likedMsg.message = "BeanLiked";
+    channels.json = [];
+    channels.likes.push(likedMsg);
+    await deviceA.gallery.processMessage(likedMsg, "likes");
+    const fileId = deviceA.store.listFiles({ q: "one" }).items[0].file_id;
+    deviceA.store.setLike(fileId, true, Date.now(), true);
+    assert.equal(deviceA.store.getFile(fileId).liked, true);
+
+    // Hide on deviceA -> moves JSON from Likes to Hidden and clears local like
+    await deviceA.gallery.performAction(fileId, "hide");
+    assert.equal(channels.likes.length, 0);
+    assert.equal(channels.hidden.length, 1);
+    assert.equal(deviceA.store.getFile(fileId).hidden, true);
+    assert.equal(deviceA.store.getFile(fileId).liked, false);
+
+    // Sync on deviceB -> picks up BeanHidden from Hidden channel
+    deviceB.gallery.startSync("latest");
+    for (let i = 0; i < 100 && ["queued", "running"].includes(deviceB.gallery.syncStatus().phase); i++) await new Promise(r => setTimeout(r, 5));
+    assert.equal(deviceB.gallery.syncStatus().phase, "complete");
+    assert.equal(deviceB.store.getFile(fileId).hidden, true);
+
+    // Restore on deviceA -> moves JSON from Hidden to Json with BeanUnhidden
+    await deviceA.gallery.performAction(fileId, "restore");
+    assert.equal(channels.hidden.length, 0);
+    assert.equal(channels.json.length, 1);
+    assert.equal(channels.json[0].message, "BeanUnhidden");
+
+    // Sync on deviceB -> picks up BeanUnhidden even if Json had newer unrelated messages
+    deviceB.gallery.startSync("latest");
+    for (let i = 0; i < 100 && ["queued", "running"].includes(deviceB.gallery.syncStatus().phase); i++) await new Promise(r => setTimeout(r, 5));
+    assert.equal(deviceB.gallery.syncStatus().phase, "complete");
+    assert.equal(deviceB.store.getFile(fileId).hidden, false);
+    assert.equal(deviceB.store.getFile(fileId).payload.parts[0].manifest_chat_id, "json");
+  } finally {
+    deviceA.close();
+    deviceB.close();
+  }
 });

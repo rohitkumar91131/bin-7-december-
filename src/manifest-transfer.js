@@ -7,6 +7,9 @@ export function splitManifest(manifest, file, timestamp) {
   const original_uploaded_at = uploadTime(manifest, timestamp);
   const moving = { ...manifest, original_uploaded_at, parts: [], assets: [], gallery_operations: [] };
   const remaining = { ...manifest, original_uploaded_at, parts: [], assets: [] };
+  // Visibility belongs to one file, never to the other rows in a batch.
+  if (manifest.visibility?.file_id === file.file_id) delete remaining.visibility;
+  else delete moving.visibility;
   for (const field of ["parts", "assets"]) {
     for (const row of manifest[field] || []) (matches(row) ? moving : remaining)[field].push(row);
   }
@@ -31,9 +34,18 @@ export function uploadTime(manifest, timestamp) {
 }
 
 // Merge old JSON-channel operations with newer folder metadata, even on a stale device.
-export function galleryHistory(operations, folders) {
+export function galleryHistory(operations, folders, files = []) {
   const events = Object.entries(folders?.recycle_state || {}).map(([old_file_id, change]) =>
     ({ old_file_id, type: change.deleted ? "delete" : "restore", updated_at: change.time }));
+  for (const file of files) {
+    const visibility = file.visibility;
+    if (!visibility || visibility.file_id !== file.file_id) continue;
+    events.push({
+      old_file_id: file.file_id, updated_at: visibility.updated_at,
+      type: visibility.hidden ? "hide" : "restore",
+      hidden_file: visibility.hidden ? { ...file, hidden_storage: "manifest" } : undefined,
+    });
+  }
   return [...(operations || []), ...events].sort((a, b) => (a.updated_at || 0) - (b.updated_at || 0));
 }
 
@@ -45,17 +57,37 @@ export function missingHomeManifest(file, homeId, messages) {
   });
 }
 
+export function mergeVisibility(record, previous, manifest, messageTime = 0) {
+  const visibility = manifest.visibility;
+  if (visibility?.file_id === record.file_id && typeof visibility.hidden === "boolean") {
+    if (previous?.visibility?.updated_at > visibility.updated_at) return false;
+    record.visibility = visibility;
+  } else if (previous?.visibility) {
+    if (previous.visibility.hidden && !manifest.thumbnail_for && messageTime && messageTime < previous.visibility.updated_at) {
+      return false;
+    }
+    record.visibility = previous.visibility;
+  }
+  return true;
+}
+
+export function visibilityChange(file, hidden) {
+  return { file_id: file.file_id, hidden, updated_at: Math.max(Date.now(), (file.visibility?.updated_at || 0) + 1) };
+}
+
 export async function transferManifests(file, destinationPeer, {
   client, jsonPeer, peerId, peerForManifestChat, postManifestToPeer, messageName, manifestTimestamp,
-  label = "Mr. bean moved file manifest", repost = false, confirmed,
+  label = "Mr. bean moved file manifest", repost = false, confirmed, visibility,
 }) {
   const entries = [...(file.parts || []), ...(file.assets || [])];
   const sources = new Map();
+  const norm = id => String(id || "").replace(/^-100/, "");
+  const destId = norm(peerId(destinationPeer));
   for (const entry of entries) {
     const chatId = entry.manifest_chat_id || peerId(jsonPeer);
     // A legacy like only had a status record. Repost its JSON with the return
     // caption so other devices can distinguish an unlike from that old record.
-    if (chatId === peerId(destinationPeer) && !repost) continue;
+    if (norm(chatId) === destId && !repost) continue;
     const peer = peerForManifestChat(chatId);
     if (!peer) throw new Error("A source folder channel for this file could not be found. Reconnect and sync before moving it.");
     const ids = sources.get(chatId) || new Set();
@@ -87,6 +119,8 @@ export async function transferManifests(file, destinationPeer, {
   if (!plans.length) return false;
   for (const { moving, remainder, peer } of plans) {
     if (remainder) await postManifestToPeer(peer, remainder, "Mr. bean remaining file records");
+    if (visibility) moving.visibility = visibility;
+    else if (moving.visibility?.hidden) delete moving.visibility;
     await postManifestToPeer(destinationPeer, moving, label);
   }
   const byPeer = new Map();
