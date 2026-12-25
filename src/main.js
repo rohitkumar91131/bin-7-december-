@@ -2399,6 +2399,7 @@ function updateSelectionUi() {
   $("#selectionCount").classList.toggle("hidden", !state.selectMode && count === 0);
   $("#selectionActions").classList.toggle("hidden", count === 0);
   const selectAll = $("#selectAllResults");
+  selectAll.classList.toggle("hidden", count === 0);
   selectAll.textContent = allMatchesSelected ? "Unselect all" : "Select all";
   selectAll.disabled = matches.length === 0;
   selectAll.setAttribute("aria-pressed", String(allMatchesSelected));
