@@ -17,9 +17,16 @@ import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import {
+  isOverlayOpen, openMenu, closeMenu, openModal, closeModal, showToast, hideToast,
+  animateCardsEnter, animateFoldersEnter, animateThumbReveal, animateMediaReveal,
+  animateLikePop, animateToggleIcon, animateCompactSlot, animateBannerIn, animateBannerOut,
+  installPressMotion,
+} from "./motion.js";
 import "./style.css";
 import "./overrides.css";
 
+installPressMotion();
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 const BIN_CHAT_ID = "-1005959711219";
@@ -387,8 +394,8 @@ function updateNewItemsSuggestion() {
   const count = state.newlyImportedFiles.length;
   if (!count) {
     state.sortingNewItems = false;
-    $("#newItemsSuggestion").classList.add("hidden");
-    $("#newItemsModal").classList.add("hidden");
+    animateBannerOut($("#newItemsSuggestion"));
+    closeModal($("#newItemsModal"));
     state.selectedNewItemIds.clear();
     return;
   }
@@ -397,7 +404,7 @@ function updateNewItemsSuggestion() {
     : `${count.toLocaleString()} new ${count === 1 ? "item" : "items"} found`;
   $("#moveNewItems").textContent = state.sortingNewItems ? "Continue sorting" : "Move to folder";
   $("#dismissNewItems").textContent = "Cancel";
-  $("#newItemsSuggestion").classList.remove("hidden");
+  animateBannerIn($("#newItemsSuggestion"));
 }
 function openNewItemsModal() {
   if (!state.sortNewFiles || !state.newlyImportedFiles.length) return;
@@ -438,7 +445,7 @@ function openNewItemsModal() {
   updateNewItemsSelectionCount();
   const currentIndex = state.currentFolderId ? state.folders.findIndex((folder) => folder.id === state.currentFolderId) + 2 : 0;
   $("#newItemsFolderNumber").value = String(currentIndex > 1 ? currentIndex : state.folders.length ? 2 : 1);
-  $("#newItemsModal").classList.remove("hidden");
+  openModal($("#newItemsModal"));
 }
 function updateNewItemsSelectionCount() {
   const count = state.newlyImportedFiles.filter((file) => state.selectedNewItemIds.has(file.file_id)).length;
@@ -450,8 +457,8 @@ function showActionToast(message, kind = "success") {
   clearTimeout(actionToastTimer);
   toast.textContent = message;
   toast.dataset.kind = kind;
-  toast.classList.remove("hidden");
-  if (kind !== "working") actionToastTimer = setTimeout(() => toast.classList.add("hidden"), kind === "error" ? 7000 : 4500);
+  showToast(toast);
+  if (kind !== "working") actionToastTimer = setTimeout(() => hideToast(toast), kind === "error" ? 7000 : 4500);
 }
 function persistSearchQuery(value) {
   try { localStorage.setItem(SEARCH_STORAGE_KEY, value); } catch (error) { console.warn("Could not save the gallery search", error); }
@@ -969,13 +976,15 @@ async function ensureRootChannels() {
   }
   if (changed) await persistFolderState();
 }
+let lastFolderViewKey = "";
 function renderFolders() {
   const panel = $("#folderPanel"), list = $("#folderList");
   const current = state.folders.find((folder) => folder.id === state.currentFolderId);
   const children = state.folders.filter((folder) => (folder.parentId || null) === (current?.id || null));
   const showPanel = state.activeTab === "gallery" && (Boolean(current) || children.length > 0);
   panel.classList.toggle("hidden", !showPanel);
-  if (!showPanel) return;
+  if (!showPanel) { lastFolderViewKey = ""; return; }
+  const folderViewKey = `${state.activeTab}:${current?.id || "home"}:${children.map((folder) => folder.id).join(",")}`;
   $("#folderHeading").textContent = current ? current.name : "Folders";
   const breadcrumb = $("#folderPath"); breadcrumb.replaceChildren();
   const crumbs = [];
@@ -1013,6 +1022,8 @@ function renderFolders() {
     card.append(button); list.append(card);
   }
   if (!children.length) { const empty = document.createElement("span"); empty.className = "sub"; empty.textContent = "No subfolders yet."; list.append(empty); }
+  else if (folderViewKey !== lastFolderViewKey) animateFoldersEnter(list);
+  lastFolderViewKey = folderViewKey;
 }
 function renderFolderIconSettings() {
   const list = $("#folderIconSettingsList"); list.replaceChildren();
@@ -2311,6 +2322,7 @@ async function loadPreview(media, file) {
     }
     media.dataset.previewReady = "true";
     media.classList.remove("thumb-missing");
+    animateThumbReveal(media);
   } catch (error) {
     if (previewUrl) { URL.revokeObjectURL(previewUrl); state.urls.delete(previewUrl); }
     media.title = error.message;
@@ -2412,7 +2424,7 @@ function toggleSelected(fileId) {
   else state.selectedFileIds.add(fileId);
   updateSelectionUi();
 }
-function closeSelectionMenu() { $("#selectionContextMenu").classList.add("hidden"); }
+function closeSelectionMenu() { closeMenu($("#selectionContextMenu"), { origin: "top left", y: -6 }); }
 function showSelectionMenu(x, y) {
   const menu = $("#selectionContextMenu");
   const count = state.selectedFileIds.size;
@@ -2438,11 +2450,13 @@ function showSelectionMenu(x, y) {
     if (action === "copy" || action === "move_hide") { const icon = document.createElement("img"); icon.src = "/general/folder-move-icon.png"; icon.alt = ""; icon.className = "selection-action-icon"; button.append(icon); }
     const text = document.createElement("span"); text.textContent = label; button.append(text); button.setAttribute("role", "menuitem"); menu.append(button);
   }
+  closeMenu(menu, { immediate: true });
   menu.classList.remove("hidden");
   const rect = menu.getBoundingClientRect();
   menu.style.left = `${Math.max(8, Math.min(x, innerWidth - rect.width - 8))}px`;
   menu.style.top = `${Math.max(8, Math.min(y, innerHeight - rect.height - 8))}px`;
   menu._files = files;
+  openMenu(menu, { origin: "top left", y: -6 });
 }
 async function setFilesLiked(files) {
   const allLiked = files.every((file) => state.likedFileIds.has(file.file_id));
@@ -2561,6 +2575,7 @@ async function runSelectionAction(action, files, destinationNumber = null) {
   state.selectedFileIds.clear(); state.selectMode = false; updateSelectionUi(); render(true);
 }
 
+let lastAnimatedViewKey = "";
 function render(reset = false, preserveCount = false, quiet = false) {
   if (reset) state.rendered = 0;
   if (!quiet || !cachedMatches) cachedMatches = filteredFiles();
@@ -2642,6 +2657,11 @@ function render(reset = false, preserveCount = false, quiet = false) {
     }
   } else {
     grid.replaceChildren(topSpacer, ...desired, bottomSpacer);
+    const viewKey = `${state.activeTab}:${state.currentFolderId || "home"}:${$("#query").value.trim()}:${$("#galleryDate").value}`;
+    if (!quiet && desired.length && (reset || viewKey !== lastAnimatedViewKey)) {
+      lastAnimatedViewKey = viewKey;
+      animateCardsEnter(desired);
+    }
     const visibleIds = new Set(matches.slice(start, end).map((file) => file.file_id));
     for (const [id, card] of state.cards) if (!visibleIds.has(id)) {
       const media = card.querySelector(".thumb");
@@ -3137,7 +3157,7 @@ function resetViewers() {
 
 async function openOriginal(file, view = null) {
   const request = resetViewers();
-  $("#fileInfoDialog").classList.add("hidden");
+  closeModal($("#fileInfoDialog"), undefined, { immediate: true });
   $("#modal").dataset.fileId = file.file_id;
   $("#shareModal").onclick = () => shareMedia(file);
   $("#fileInfoModal").onclick = () => {
@@ -3148,7 +3168,7 @@ async function openOriginal(file, view = null) {
       const term = document.createElement("dt"), detail = document.createElement("dd");
       term.textContent = label; detail.textContent = value || "Not available"; rows.append(term, detail);
     }
-    $("#fileInfoDialog").classList.remove("hidden");
+    openModal($("#fileInfoDialog"));
   };
   showPreviewDownloads(file, request);
   const photo = photoExtensions.has(file.extension);
@@ -3166,7 +3186,7 @@ async function openOriginal(file, view = null) {
   showTelegramLink(file);
   $("#modalStatus").textContent = "Fetching original from Telegram…";
   $("#modalWaiting").classList.remove("hidden");
-  $("#fullImage").classList.add("hidden"); video.classList.add("hidden"); $("#fullPdf").classList.add("hidden"); $("#fullHtml").classList.add("hidden"); $("#fullHtml").srcdoc = ""; $("#downloadOriginal").classList.add("hidden"); $("#modal").classList.remove("hidden");
+  $("#fullImage").classList.add("hidden"); video.classList.add("hidden"); $("#fullPdf").classList.add("hidden"); $("#fullHtml").classList.add("hidden"); $("#fullHtml").srcdoc = ""; $("#downloadOriginal").classList.add("hidden"); openModal($("#modal"));
   try {
     if (file.original_size > PREVIEW_LIMIT) {
       $("#modalWaiting").classList.add("hidden");
@@ -3227,14 +3247,16 @@ async function openOriginal(file, view = null) {
       showSummary(file);
       $("#fullAudio").src = url;
       $("#fullAudio").classList.remove("hidden");
+      animateMediaReveal($("#fullAudio"));
     }
-    else if (file.extension === "csv") showCsv($("#fullCsv"), blob);
+    else if (file.extension === "csv") { showCsv($("#fullCsv"), blob); animateMediaReveal($("#fullCsv")); }
     else if (file.extension === "svg") {
       const image = $("#fullImage");
       image.onload = () => showMediaDimensions(image.naturalWidth, image.naturalHeight);
       image.onerror = () => { if (request === viewerRequest) showSummary(file); };
       image.src = url;
       image.classList.remove("hidden");
+      animateMediaReveal(image);
     }
     else if (blob.type.startsWith("image/")) {
       const image = $("#fullImage");
@@ -3249,6 +3271,7 @@ async function openOriginal(file, view = null) {
       };
       image.src = url;
       image.classList.remove("hidden");
+      animateMediaReveal(image);
     }
     else if (blob.type.startsWith("video/")) {
       video.onloadedmetadata = () => {
@@ -3256,11 +3279,12 @@ async function openOriginal(file, view = null) {
         if (video.videoWidth && video.videoHeight) enableEditing(video);
       };
       video.onerror = () => { if (request === viewerRequest) showSummary(file); };
-      video.src = url; video.classList.remove("hidden"); video.load(); }
+      video.src = url; video.classList.remove("hidden"); video.load(); animateMediaReveal(video); }
     else if (file.extension === "pdf" || blob.type === "application/pdf") {
       const pageCount = await showPdfViewer(blob);
       if (request !== viewerRequest) return;
       $("#modalStatus").textContent = `${file.path} · ${formatSize(blob.size)} · ${pageCount} pages · cached for 7 days`;
+      animateMediaReveal($("#fullPdf"));
     }
     else if (["html", "htm", "xhtml"].includes(file.extension) || blob.type === "text/html") {
       const parsed = new DOMParser().parseFromString(await blob.text(), "text/html");
@@ -3272,6 +3296,7 @@ async function openOriginal(file, view = null) {
       const viewer = $("#fullHtml");
       viewer.srcdoc = `<!doctype html>${parsed.documentElement.outerHTML}`;
       viewer.classList.remove("hidden");
+      animateMediaReveal(viewer);
       $("#modalStatus").textContent = `${file.path} · ${formatSize(blob.size)} · scripts and external requests blocked`;
     }
     else {
@@ -3281,6 +3306,7 @@ async function openOriginal(file, view = null) {
       if (readable) {
         $("#fullDocument").replaceChildren(viewer);
         $("#fullDocument").classList.remove("hidden");
+        animateMediaReveal($("#fullDocument"));
       } else showSummary(file);
     }
     restoreModalScroll();
@@ -3410,7 +3436,7 @@ async function showChanges() {
     }
     card.append(path, date, details, actions); list.append(card);
   }
-  $("#changesModal").classList.remove("hidden");
+  openModal($("#changesModal"));
 }
 
 $("#loginForm").addEventListener("submit", async (event) => {
@@ -3458,10 +3484,10 @@ $("#downloadVideo").addEventListener("click", () => {
   closeSettingsMenu();
   $("#downloadVideoError").textContent = "";
   pollTaskStatus();
-  $("#downloadVideoModal").classList.remove("hidden");
+  openModal($("#downloadVideoModal"));
   $("#downloadVideoUrl").focus();
 });
-$("#closeDownloadVideo").addEventListener("click", () => $("#downloadVideoModal").classList.add("hidden"));
+$("#closeDownloadVideo").addEventListener("click", () => closeModal($("#downloadVideoModal")));
 $("#downloadVideoForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   const url = $("#downloadVideoUrl").value.trim();
@@ -3477,7 +3503,7 @@ $("#downloadVideoForm").addEventListener("submit", async (event) => {
     const request = { schema: "bean-video-download-v1", id: crypto.randomUUID(), platform: instagram ? "instagram" : "youtube", url, created_at: new Date().toISOString() };
     const sent = await state.client.sendMessage(peer, { message: JSON.stringify(request) });
     if (!sent?.id) throw new Error("Telegram did not confirm the request.");
-    $("#downloadVideoModal").classList.add("hidden"); $("#downloadVideoUrl").value = "";
+    closeModal($("#downloadVideoModal")); $("#downloadVideoUrl").value = "";
     showActionToast("Video request added to the Ubuntu download queue.");
   } catch (error) { $("#downloadVideoError").textContent = error.message || "Could not add the request."; }
   finally { submit.disabled = false; }
@@ -3486,7 +3512,7 @@ $("#showChanges").addEventListener("click", () => {
   closeSettingsMenu();
   showChanges().catch((error) => say(`Could not load change history: ${error.message}`));
 });
-$("#closeChanges").addEventListener("click", () => $("#changesModal").classList.add("hidden"));
+$("#closeChanges").addEventListener("click", () => closeModal($("#changesModal")));
 function formatStorageSize(bytes) {
   if (!Number.isFinite(bytes)) return "Unavailable";
   if (bytes < 1024) return `${bytes} B`;
@@ -3603,18 +3629,19 @@ new IntersectionObserver(([entry]) => {
   if (accountActions.parentElement !== target) {
     if (compact) target.insertBefore(accountActions, $("#galleryDate").parentElement);
     else target.append(accountActions);
+    animateCompactSlot($("#settingsToggle"));
   }
 }).observe(headerSettings);
 
 bindSettingsHold($("#settingsToggle"), () => {
-  setSettingsMenuOpen($("#settingsMenu").classList.contains("hidden"));
+  setSettingsMenuOpen(!isOverlayOpen($("#settingsMenu")));
 }, copyRunCommand);
 $("#chooseFolders").addEventListener("click", async () => {
   closeSettingsMenu();
   if (!state.client) return;
   try {
     const dialogs = Array.from(await state.client.getDialogs({ limit: 1000 }));
-    $("#login").classList.remove("hidden");
+    openModal($("#login"));
     for (const child of $("#loginForm").children) if (child.id !== "folderPicker") child.classList.add("hidden");
     $("#folderPicker").classList.remove("hidden");
     const chosen = await chooseBackupFolders(dialogs);
@@ -3622,31 +3649,39 @@ $("#chooseFolders").addEventListener("click", async () => {
     await setMeta("backupFolderIds", { bin: idOf(chosen.bin), json: idOf(chosen.json) });
     state.binPeer = chosen.bin.entity; state.jsonPeer = chosen.json.entity;
     for (const child of $("#loginForm").children) child.classList.remove("hidden");
-    $("#login").classList.add("hidden");
+    closeModal($("#login"));
     uploads.resume();
     say("Backup folders saved in this browser.");
   } catch (error) { say(`Could not select backup folders: ${error.message}`); }
 });
 function setSettingsMenuOpen(open) {
+  const menu = $("#settingsMenu");
+  const wasOpen = isOverlayOpen(menu);
   if (open) {
     checkFrontendUpdate();
     refreshUploaderVersion();
   }
-  $("#settingsMenu").classList.toggle("hidden", !open);
+  const inSearch = Boolean(menu.closest("#searchHeading"));
+  const origin = inSearch ? "top left" : "top right";
+  if (open) openMenu(menu, { origin, y: -8 });
+  else closeMenu(menu, { origin, y: -6 });
   $("#settingsToggle").setAttribute("aria-expanded", String(open));
   $("#settingsIcon").src = open ? "/general/settings-open.png" : "/general/settings-closed.png";
+  if (open !== wasOpen) animateToggleIcon($("#settingsIcon"), open);
 }
-function closeMediaMenu() {
+function closeMediaMenu(immediate = false) {
   const toggle = $("#grid").querySelector('[data-media-menu][aria-expanded="true"]');
   if (!toggle) return;
   toggle.setAttribute("aria-expanded", "false");
-  toggle.parentElement.querySelector(".media-menu").classList.add("hidden");
+  const menu = toggle.parentElement.querySelector(".media-menu");
+  const up = menu.dataset.openDirection === "up";
+  closeMenu(menu, { origin: up ? "right bottom" : "right top", y: up ? 6 : -6, immediate: immediate === true });
 }
 
 function toggleMediaMenu(toggle) {
   const menu = toggle.parentElement.querySelector(".media-menu");
-  const opening = menu.classList.contains("hidden");
-  closeMediaMenu();
+  const opening = !isOverlayOpen(menu);
+  closeMediaMenu(opening);
   if (!opening) return;
   const files = state.activeTab === "hidden" ? state.hiddenFiles : state.files;
   const file = files.find(item => item.file_id === toggle.dataset.mediaMenu);
@@ -3658,16 +3693,19 @@ function toggleMediaMenu(toggle) {
     if (previews.childElementCount) menu.querySelector('[data-media-action="download_json"]').before(previews);
   }
   toggle.setAttribute("aria-expanded", "true");
+  closeMenu(menu, { immediate: true });
   menu.classList.remove("hidden");
   const rect = toggle.getBoundingClientRect();
   const gap = 8;
   const below = innerHeight - rect.bottom - gap * 2;
   const above = rect.top - gap * 2;
   const up = below < menu.scrollHeight && above > below;
+  menu.dataset.openDirection = up ? "up" : "down";
   menu.style.maxHeight = Math.max(96, up ? above : below) + "px";
   menu.style.left = Math.max(gap, Math.min(rect.right - menu.offsetWidth, innerWidth - menu.offsetWidth - gap)) + "px";
   menu.style.top = (up ? rect.top - gap - menu.offsetHeight : rect.bottom + gap) + "px";
   menu.scrollTop = 0;
+  openMenu(menu, { origin: up ? "right bottom" : "right top", y: up ? 8 : -8 });
 }
 
 document.addEventListener("keydown", event => {
@@ -3676,8 +3714,8 @@ document.addEventListener("keydown", event => {
   closeMediaMenu();
   toggle?.focus({ preventScroll: true });
 });
-window.addEventListener("scroll", closeMediaMenu, { passive: true });
-window.addEventListener("resize", closeMediaMenu);
+window.addEventListener("scroll", () => closeMediaMenu(), { passive: true });
+window.addEventListener("resize", () => closeMediaMenu());
 
 function closeSettingsMenu() {
   setSettingsMenuOpen(false);
@@ -3703,10 +3741,10 @@ window.addEventListener("scroll", () => {
 window.addEventListener("resize", () => render(false, true, true));
 function askClearLocalIndex() {
   const modal = $("#clearConfirmModal");
-  modal.classList.remove("hidden");
+  openModal(modal);
   return new Promise((resolve) => {
     const finish = (confirmed) => {
-      modal.classList.add("hidden");
+      closeModal(modal);
       $("#confirmClear").removeEventListener("click", onConfirm);
       $("#cancelClear").removeEventListener("click", onCancel);
       modal.removeEventListener("click", onBackdrop);
@@ -3796,6 +3834,7 @@ $("#grid").addEventListener("click", async (event) => {
     if (state.backupActionInProgress) return showActionToast("Wait for the current file move to finish.", "error");
     const fileId = likeButton.dataset.likeFile;
     const liked = !state.likedFileIds.has(fileId);
+    animateLikePop(likeButton, liked);
     try {
       await saveLikes([[fileId, liked]]);
       say(liked ? "Moving JSON to Likes…" : "Returning JSON to Json…");
@@ -3867,13 +3906,13 @@ $("#dismissNewItems").addEventListener("click", () => {
   state.selectedNewItemIds.clear();
   state.sortingNewItems = false;
   updateNewItemsSuggestion();
-  $("#newItemsModal").classList.add("hidden");
+  closeModal($("#newItemsModal"));
   showActionToast("Sorting cancelled. New files remain in Gallery.");
 });
 $("#sortLater").addEventListener("click", () => {
   state.sortingNewItems = true;
   updateNewItemsSuggestion();
-  $("#newItemsModal").classList.add("hidden");
+  closeModal($("#newItemsModal"));
   showActionToast("Sorting paused. You can continue later.");
 });
 $("#cancelNewItems").addEventListener("click", () => {
@@ -3881,7 +3920,7 @@ $("#cancelNewItems").addEventListener("click", () => {
   state.selectedNewItemIds.clear();
   state.sortingNewItems = false;
   updateNewItemsSuggestion();
-  $("#newItemsModal").classList.add("hidden");
+  closeModal($("#newItemsModal"));
   showActionToast("Sorting cancelled. New files remain in Gallery.");
 });
 $("#confirmNewItemsMove").addEventListener("click", async () => {
@@ -3892,7 +3931,7 @@ $("#confirmNewItemsMove").addEventListener("click", async () => {
   }
   const files = state.newlyImportedFiles.filter((file) => state.selectedNewItemIds.has(file.file_id));
   if (!files.length) return;
-  $("#newItemsModal").classList.add("hidden");
+  closeModal($("#newItemsModal"));
   await runSelectionAction("move_hide", files, number);
 });
 $("#newItemsModal").addEventListener("click", (event) => {
@@ -3911,11 +3950,11 @@ $("#folderPath").addEventListener("click", (event) => {
   state.selectedFileIds.clear(); updateSelectionUi(); renderFolders(); render(true);
 });
 $("#manageFolderIcons").addEventListener("click", () => {
-  closeSettingsMenu(); renderFolderIconSettings(); $("#folderIconsModal").classList.remove("hidden");
+  closeSettingsMenu(); renderFolderIconSettings(); openModal($("#folderIconsModal"));
 });
-$("#closeFolderIcons").addEventListener("click", () => $("#folderIconsModal").classList.add("hidden"));
+$("#closeFolderIcons").addEventListener("click", () => closeModal($("#folderIconsModal")));
 $("#folderIconsModal").addEventListener("click", (event) => {
-  if (event.target.id === "folderIconsModal") $("#folderIconsModal").classList.add("hidden");
+  if (event.target.id === "folderIconsModal") closeModal($("#folderIconsModal"));
   const change = event.target.closest("[data-folder-icon]");
   if (change) { const input = $("#folderIconInput"); input.dataset.folderId = change.dataset.folderIcon; input.value = ""; input.click(); return; }
   const reset = event.target.closest("[data-folder-icon-reset]");
@@ -4156,9 +4195,26 @@ $("#fullVideo").addEventListener("error", () => {
       : "The video could not be loaded. Use Full HD download to try again.";
   $("#modalStatus").textContent = message;
 });
-$("#closeModal").addEventListener("click", () => { resetViewers(); $("#modal").classList.add("hidden"); $("#fileInfoDialog").classList.add("hidden"); $("#fullImage").src = ""; const video = $("#fullVideo"); video.pause(); video.removeAttribute("src"); video.load(); $("#fullPdf").classList.add("hidden"); $("#fullHtml").classList.add("hidden"); $("#fullHtml").srcdoc = ""; resetPdfViewer(); if (state.modalUrl) URL.revokeObjectURL(state.modalUrl); state.modalUrl = null; });
-$("#closeFileInfo").addEventListener("click", () => $("#fileInfoDialog").classList.add("hidden"));
-$("#fileInfoDialog").addEventListener("click", (event) => { if (event.target.id === "fileInfoDialog") $("#fileInfoDialog").classList.add("hidden"); });
+$("#closeModal").addEventListener("click", () => {
+  const closedRequest = resetViewers();
+  const video = $("#fullVideo");
+  video.pause();
+  closeModal($("#fileInfoDialog"), undefined, { immediate: true });
+  closeModal($("#modal"), () => {
+    if (viewerRequest !== closedRequest) return;
+    $("#fullImage").src = "";
+    video.removeAttribute("src");
+    video.load();
+    $("#fullPdf").classList.add("hidden");
+    $("#fullHtml").classList.add("hidden");
+    $("#fullHtml").srcdoc = "";
+    resetPdfViewer();
+    if (state.modalUrl) URL.revokeObjectURL(state.modalUrl);
+    state.modalUrl = null;
+  });
+});
+$("#closeFileInfo").addEventListener("click", () => closeModal($("#fileInfoDialog")));
+$("#fileInfoDialog").addEventListener("click", (event) => { if (event.target.id === "fileInfoDialog") closeModal($("#fileInfoDialog")); });
 $("#modal").addEventListener("click", (event) => { if (event.target.id === "modal") $("#closeModal").click(); });
 
 cacheWaitingGif().catch((error) => console.warn("Waiting GIF could not be saved in IndexedDB", error));

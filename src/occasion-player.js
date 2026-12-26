@@ -1,3 +1,4 @@
+import gsap from "gsap";
 import { playlist } from "./occasion-space.js";
 import { cacheAssetInBackground, pruneExpired, readCachedBlob } from "./occasion-cache.js";
 
@@ -161,7 +162,11 @@ async function syncMusic(refresh = false) {
   releaseTrackBlobs();
   tracks = [];
   updateControls();
+  const wasHidden = player.hidden;
   player.hidden = !pack || dismissed;
+  if (wasHidden && !player.hidden && !window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+    gsap.fromTo(player, { y: -14, opacity: 0 }, { y: 0, opacity: 1, duration: 0.28, ease: "power3.out", clearProps: "transform,opacity" });
+  }
   await pruneExpired(Date.now(), pack?.occasion || null);
   if (player.hidden || request !== generation) return;
   control("Title").textContent = (pack.name || pack.occasion).replaceAll("-", " ").replace(/\b\w/g, c => c.toUpperCase()) + " music";

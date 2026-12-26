@@ -265,3 +265,15 @@ body.previews-hidden .media .thumb{visibility:hidden}body.previews-hidden .media
 .media-editor p:empty { display: none; }
 .media-editor output { font-size: 14px; font-variant-numeric: tabular-nums; }
 .media-editor input[type=range] { display: block; width: 95%; margin: 20px auto 0; accent-color: var(--accent); }
+
+/* Butter-smooth hover & focus micro-transitions harmonized with GSAP motion. */
+:root { --motion-ease: cubic-bezier(0.22, 1, 0.36, 1); }
+.card { transition: transform .24s var(--motion-ease), border-color .2s var(--motion-ease), box-shadow .24s var(--motion-ease); }
+.card:hover { transform: translateY(-2px); }
+button, .view-tab, .folder-item, .settings-menu button, .media-menu button, .selection-context-menu button {
+  transition: background-color .18s var(--motion-ease), border-color .18s var(--motion-ease), color .18s var(--motion-ease), box-shadow .2s var(--motion-ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .card, button, .view-tab, .folder-item { transition: none !important; }
+  .card:hover { transform: none; }
+}
