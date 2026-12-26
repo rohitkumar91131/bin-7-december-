@@ -3694,16 +3694,24 @@ function toggleMediaMenu(toggle) {
   }
   toggle.setAttribute("aria-expanded", "true");
   closeMenu(menu, { immediate: true });
+  menu.style.maxHeight = "";
   menu.classList.remove("hidden");
   const rect = toggle.getBoundingClientRect();
   const gap = 8;
+  const toolbar = $("#toolbar");
+  const toolbarBottom = toolbar && !toolbar.classList.contains("hidden") ? toolbar.getBoundingClientRect().bottom : 0;
+  const musicPlayer = $("#musicPlayer");
+  const musicBottom = musicPlayer && !musicPlayer.hidden ? musicPlayer.getBoundingClientRect().bottom : 0;
+  const topLimit = Math.max(0, toolbarBottom, musicBottom);
   const below = innerHeight - rect.bottom - gap * 2;
-  const above = rect.top - gap * 2;
+  const above = rect.top - topLimit - gap * 2;
   const up = below < menu.scrollHeight && above > below;
   menu.dataset.openDirection = up ? "up" : "down";
-  menu.style.maxHeight = Math.max(96, up ? above : below) + "px";
+  const maxHeight = Math.max(96, Math.min(up ? above : below, innerHeight - topLimit - gap * 2));
+  menu.style.maxHeight = maxHeight + "px";
   menu.style.left = Math.max(gap, Math.min(rect.right - menu.offsetWidth, innerWidth - menu.offsetWidth - gap)) + "px";
-  menu.style.top = (up ? rect.top - gap - menu.offsetHeight : rect.bottom + gap) + "px";
+  const rawTop = up ? rect.top - gap - menu.offsetHeight : rect.bottom + gap;
+  menu.style.top = Math.max(topLimit + gap, Math.min(rawTop, innerHeight - menu.offsetHeight - gap)) + "px";
   menu.scrollTop = 0;
   openMenu(menu, { origin: up ? "right bottom" : "right top", y: up ? 8 : -8 });
 }
