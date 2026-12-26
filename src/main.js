@@ -3599,8 +3599,11 @@ const headerSettings = $("#headerSettings");
 const accountActions = $("#accountActions");
 new IntersectionObserver(([entry]) => {
   const compact = !entry.isIntersecting && entry.boundingClientRect.bottom <= 0;
-  const target = compact ? $("#toolbar .search") : headerSettings;
-  if (accountActions.parentElement !== target) target.append(accountActions);
+  const target = compact ? $("#searchHeading") : headerSettings;
+  if (accountActions.parentElement !== target) {
+    if (compact) target.insertBefore(accountActions, $("#galleryDate").parentElement);
+    else target.append(accountActions);
+  }
 }).observe(headerSettings);
 
 bindSettingsHold($("#settingsToggle"), () => {

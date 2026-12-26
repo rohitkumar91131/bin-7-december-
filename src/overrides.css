@@ -148,35 +148,53 @@ body.previews-hidden .media .thumb{visibility:hidden}body.previews-hidden .media
 #viewTelegram:hover, #viewTelegram:focus-visible { background: #224962; color: white; }
 #telegramPart { width: auto; max-width: 100%; padding: 9px; border-radius: 10px; font-size: 14px; }
 
-/* Keep the observed header slot stable while Settings moves beside the inputs. */
+/* Keep the observed header slot stable while Settings moves beside the Search label. */
 #headerSettings { flex: 0 0 50px; height: 50px; }
 #toolbar .search {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-auto-columns: max-content;
   align-items: end;
-  gap: 5px 10px;
+  gap: 5px 8px;
   min-width: 0;
 }
 #toolbar #query { grid-area: 2 / 1; width: 100%; min-width: 0; font-size: 12px; }
-#toolbar .account-actions { grid-row: 2; align-self: center; }
-#toolbar .settings-toggle { width: 40px; height: 40px; }
-#toolbar .settings-toggle img { width: 36px; height: 36px; }
-#toolbar .settings-menu {
-  width: min(290px, calc(100vw - 64px));
+#toolbar #searchHeading > label:first-child { flex: none; }
+#toolbar #searchHeading .account-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  width: 28px;
+  height: 18px;
+}
+#toolbar #searchHeading .settings-toggle {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  border-radius: 7px;
+}
+#toolbar #searchHeading .settings-toggle img { width: 22px; height: 22px; }
+#toolbar #searchHeading .settings-menu {
+  left: -46px;
+  right: auto;
+  top: calc(100% + 12px);
+  width: min(290px, calc(100vw - 48px));
   max-height: calc(100dvh - var(--music-player-height, 0px) - 125px);
 }
 @media (min-width: 561px) {
+  #toolbar .search { grid-template-columns: auto minmax(0, 1fr) 154px; }
   #searchHeading { display: contents; }
-  #searchHeading > label:first-child { grid-area: 1 / 1; }
-  #searchHeading > .gallery-date-filter { grid-area: 1 / 2 / 3 / 3; width: 154px; }
+  #searchHeading > label:first-child { grid-area: 1 / 1; align-self: center; }
+  #searchHeading > .account-actions { grid-area: 1 / 2; justify-self: start; align-self: center; }
+  #toolbar #query { grid-area: 2 / 1 / 3 / 3; }
+  #searchHeading > .gallery-date-filter { grid-area: 1 / 3 / 3 / 4; width: 154px; }
 }
 @media (min-width: 561px) and (max-width: 960px) {
   #toolbar .search { flex-basis: 100%; }
 }
 @media (max-width: 560px) {
-  #searchHeading { display: flex; align-items: center; grid-area: 1 / 1 / 2 / -1; }
-  #toolbar .search:has(.account-actions) { grid-template-columns: minmax(0, 1fr) 40px; }
+  #searchHeading { display: flex; align-items: center; gap: 6px; grid-area: 1 / 1 / 2 / -1; }
+  #toolbar #searchHeading .account-actions { height: 28px; }
+  #toolbar #searchHeading .settings-menu { top: calc(100% + 9px); }
 }
 
 .share-file { display: grid; place-items: center; flex: none; width: 40px; height: 40px; padding: 0; border-radius: 50%; color: white; }
