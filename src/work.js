@@ -1,3 +1,4 @@
+import gsap from "gsap";
 import {
   WORK_STATE_SCHEMA,
   mergeWorkStates,
@@ -6,7 +7,7 @@ import {
   syncWorkWithTelegram,
   todayKey,
 } from "./work-sync.js";
-import { openModal, closeModal, isOverlayOpen, animateLikePop } from "./motion.js";
+import { openModal, closeModal, animateLikePop } from "./motion.js";
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -18,20 +19,27 @@ function emptyState() {
   return { schema: WORK_STATE_SCHEMA, updated_at: 0, tasks: [], categories: [] };
 }
 
+function formatDisplayDate(iso) {
+  const [y, m, d] = String(iso || "").split("-").map(Number);
+  if (!y || !m || !d) return iso || "";
+  return new Date(y, m - 1, d).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata" });
+}
+
 export function initWork({
   getClient,
   getAccountId,
+  isActive,
   getFile,
   openFile,
   uploadToBin,
   toast,
-  onOpen,
+  onStatus,
 }) {
   const ctx = {
     accountId: "default",
     state: emptyState(),
     dirty: false,
-    view: "today",
+    view: "date",
     categoryFilter: "",
     syncing: false,
     syncPromise: null,
@@ -39,6 +47,7 @@ export function initWork({
     pollTimer: null,
     currentId: null,
     resumeAfterPreview: false,
+    lastListKey: "",
   };
 
   function keys() {
@@ -79,13 +88,19 @@ export function initWork({
     try { if (id) localStorage.setItem(keys().chat, String(id)); } catch {}
   }
 
+  function selectedDate() {
+    return $("#galleryDate")?.value || todayKey();
+  }
+
+  function activeQuery() {
+    return isActive?.() ? ($("#query")?.value || "").trim().toLowerCase() : "";
+  }
+
   function setSyncBanner(text, kind = "idle") {
     const el = $("#workSyncStatus");
     if (!el) return;
     el.textContent = text;
     el.dataset.state = kind;
-    const syncBtn = $("#workSyncNow");
-    if (syncBtn) syncBtn.disabled = ctx.syncing;
   }
 
   function activeTasks() {
@@ -148,25 +163,30 @@ export function initWork({
     return clean;
   }
 
-  function visibleTasks() {
+  function matchesSearch(task, query) {
+    if (!query) return true;
+    return [task.title, task.notes, task.category, task.date, ...(task.attachments || []).map((a) => a.original_filename || a.name)]
+      .join(" ").toLowerCase().includes(query);
+  }
+
+  function visibleTasks(viewOverride = ctx.view) {
     const today = todayKey();
-    const query = ($("#workSearch")?.value || "").trim().toLowerCase();
+    const date = selectedDate();
+    const query = activeQuery();
     return activeTasks()
       .filter((task) => {
-        if (ctx.view === "today") {
-          if (task.status === "completed") return task.date === today;
-          return task.date <= today;
+        if (viewOverride === "date") {
+          if (date === today) {
+            return task.status === "completed" ? task.date === today : task.date <= today;
+          }
+          return task.date === date;
         }
-        if (ctx.view === "upcoming") return task.status !== "completed" && task.date > today;
-        if (ctx.view === "done") return task.status === "completed";
+        if (viewOverride === "upcoming") return task.status !== "completed" && task.date > date;
+        if (viewOverride === "done") return task.status === "completed";
         return true;
       })
       .filter((task) => !ctx.categoryFilter || task.category === ctx.categoryFilter)
-      .filter((task) => {
-        if (!query) return true;
-        return [task.title, task.notes, task.category, task.date, ...(task.attachments || []).map((a) => a.original_filename || a.name)]
-          .join(" ").toLowerCase().includes(query);
-      })
+      .filter((task) => matchesSearch(task, query))
       .sort((a, b) => {
         const aDone = a.status === "completed" ? 1 : 0;
         const bDone = b.status === "completed" ? 1 : 0;
@@ -182,11 +202,34 @@ export function initWork({
   function formatRelativeDate(dateStr, today) {
     if (!dateStr) return "";
     if (dateStr === today) return "Today";
-    if (dateStr < today) return `Overdue · ${dateStr}`;
-    return dateStr;
+    if (dateStr < today) return `Overdue · ${formatDisplayDate(dateStr)}`;
+    return formatDisplayDate(dateStr);
   }
 
-  function render() {
+  function statusText() {
+    const items = visibleTasks();
+    const pending = items.filter((task) => task.status !== "completed").length;
+    const today = todayKey();
+    const date = selectedDate();
+    const label = ctx.view === "date"
+      ? (date === today ? "Today" : formatDisplayDate(date))
+      : ctx.view === "upcoming" ? "Upcoming" : ctx.view === "done" ? "Done" : "All dates";
+    return `${items.length.toLocaleString()} Work ${items.length === 1 ? "task" : "tasks"} (${pending} pending) · ${label} · synced via Telegram Work channel.`;
+  }
+
+  function animateRows(list) {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+    const rows = Array.from(list.querySelectorAll(".work-row")).slice(0, 20);
+    if (!rows.length) return;
+    gsap.killTweensOf(rows);
+    gsap.fromTo(
+      rows,
+      { opacity: 0, y: 12 },
+      { opacity: 1, y: 0, duration: 0.26, stagger: { each: 0.02, amount: 0.16 }, ease: "power3.out", overwrite: "auto", clearProps: "transform,opacity" },
+    );
+  }
+
+  function render(animate = false) {
     const rolled = rolloverDailyTasks(ctx.state.tasks);
     if (rolled.changed) {
       ctx.state = normalizeWorkState({ ...ctx.state, tasks: rolled.tasks, updated_at: Date.now() });
@@ -194,6 +237,15 @@ export function initWork({
       writeLocal();
     }
     updateBadge();
+
+    const today = todayKey();
+    const date = selectedDate();
+    const datePill = document.querySelector('[data-work-view="date"]');
+    if (datePill) datePill.textContent = date === today ? "Today" : formatDisplayDate(date);
+    const quickInput = $("#workQuickTitle");
+    if (quickInput) {
+      quickInput.placeholder = date === today ? "Add a task for today…" : `Add a task for ${formatDisplayDate(date)}…`;
+    }
 
     for (const tab of document.querySelectorAll("[data-work-view]")) {
       const active = tab.dataset.workView === ctx.view;
@@ -203,19 +255,37 @@ export function initWork({
 
     const list = $("#workList");
     if (!list) return;
+    if (!isActive?.()) return;
+
     list.replaceChildren();
-    const today = todayKey();
     const items = visibleTasks();
+    const query = activeQuery();
 
     if (!items.length) {
-      const empty = document.createElement("p");
-      empty.className = "work-empty";
-      empty.textContent = ctx.view === "today"
-        ? "All clear for today. Add a task above!"
-        : ctx.view === "done"
-          ? "No completed tasks yet."
-          : "No tasks match this view.";
-      list.append(empty);
+      const emptyWrap = document.createElement("div");
+      emptyWrap.className = "work-empty";
+      const message = document.createElement("p");
+      message.textContent = query
+        ? `No tasks match “${query}” in this view.`
+        : ctx.view === "date"
+          ? (date === today ? "All clear for today. Add a task above!" : `No tasks scheduled for ${formatDisplayDate(date)}.`)
+          : ctx.view === "done"
+            ? "No completed tasks yet."
+            : "No tasks match these filters.";
+      emptyWrap.append(message);
+      if (ctx.view !== "all" && query) {
+        const otherMatches = visibleTasks("all").length;
+        if (otherMatches > 0) {
+          const showAll = document.createElement("button");
+          showAll.type = "button";
+          showAll.className = "secondary";
+          showAll.textContent = `Show ${otherMatches} matching task${otherMatches === 1 ? "" : "s"} across all dates`;
+          showAll.addEventListener("click", () => { ctx.view = "all"; render(true); });
+          emptyWrap.append(showAll);
+        }
+      }
+      list.append(emptyWrap);
+      onStatus?.(statusText());
       return;
     }
 
@@ -266,6 +336,13 @@ export function initWork({
       row.append(check, body, del);
       list.append(row);
     }
+
+    const listKey = `${ctx.view}:${date}:${ctx.categoryFilter}:${query}`;
+    if (animate || listKey !== ctx.lastListKey) {
+      ctx.lastListKey = listKey;
+      animateRows(list);
+    }
+    onStatus?.(statusText());
   }
 
   function mutateTask(updater) {
@@ -279,7 +356,7 @@ export function initWork({
     writeLocal();
     fillCategorySelects();
     render();
-    setSyncBanner("Saved locally · Syncing…", "syncing");
+    setSyncBanner("Saved · Syncing…", "syncing");
     scheduleSync();
   }
 
@@ -287,7 +364,7 @@ export function initWork({
     const input = $("#workQuickTitle");
     const title = input.value.trim();
     if (!title) { input.focus(); return; }
-    const date = $("#workQuickDate").value || todayKey();
+    const date = selectedDate();
     const priority = $("#workQuickPriority").value === "high" ? "high" : "normal";
     const category = $("#workQuickCategory").value === "__add__" ? "" : $("#workQuickCategory").value;
     const daily = Boolean($("#workQuickDaily").checked);
@@ -310,11 +387,8 @@ export function initWork({
     input.value = "";
     $("#workQuickDaily").checked = false;
     $("#workQuickPriority").value = "normal";
+    if (ctx.view === "done") ctx.view = "date";
     mutateTask((tasks) => [...tasks, task]);
-    if (ctx.view === "done" || (ctx.view === "today" && date > todayKey())) {
-      ctx.view = date > todayKey() ? "upcoming" : "today";
-      render();
-    }
   }
 
   function toggleTaskDone(taskId, buttonEl) {
@@ -369,7 +443,6 @@ export function initWork({
         }
         ctx.resumeAfterPreview = true;
         closeModal($("#workDetailModal"), undefined, { immediate: true });
-        closeModal($("#workModal"), undefined, { immediate: true });
         await openFile?.(mediaFile);
       });
 
@@ -398,7 +471,7 @@ export function initWork({
     if (!task) return;
     ctx.currentId = task.id;
     $("#workDetailTitle").value = task.title;
-    $("#workDetailDate").value = task.date || todayKey();
+    $("#workDetailDate").value = task.date || selectedDate();
     $("#workDetailPriority").value = task.priority || "normal";
     $("#workDetailStatus").value = task.status || "pending";
     $("#workDetailDaily").checked = Boolean(task.daily);
@@ -412,7 +485,7 @@ export function initWork({
     if (!files?.length || !ctx.currentId) return;
     const task = ctx.state.tasks.find((item) => item.id === ctx.currentId);
     if (!task || !uploadToBin) return;
-    setSyncBanner("Uploading attachment to Bin…", "syncing");
+    setSyncBanner("Uploading attachment…", "syncing");
     for (const raw of files) {
       try {
         const binName = `${task.date}_${safePart(task.title)}_${raw.name}`;
@@ -448,12 +521,12 @@ export function initWork({
   async function syncNow(force = false) {
     const client = getClient?.();
     if (!client) {
-      setSyncBanner(ctx.dirty ? "Offline · Changes saved locally" : "Connect Telegram to sync", "offline");
+      setSyncBanner(ctx.dirty ? "Offline · Saved locally" : "Connect Telegram to sync", "offline");
       return false;
     }
     if (ctx.syncPromise) return ctx.syncPromise;
     ctx.syncing = true;
-    setSyncBanner("Syncing with Telegram Work channel…", "syncing");
+    setSyncBanner("Syncing…", "syncing");
     ctx.syncPromise = (async () => {
       try {
         const result = await syncWorkWithTelegram(client, ctx.state, {
@@ -476,11 +549,30 @@ export function initWork({
       } finally {
         ctx.syncing = false;
         ctx.syncPromise = null;
-        const syncBtn = $("#workSyncNow");
-        if (syncBtn) syncBtn.disabled = false;
       }
     })();
     return ctx.syncPromise;
+  }
+
+  async function syncFromToolbar() {
+    const syncBtn = $("#sync");
+    const syncIcon = $("#syncIcon");
+    if (syncBtn) syncBtn.disabled = true;
+    if (syncIcon) syncIcon.src = "/general/mr-bean-sync-v2.gif";
+    onStatus?.("Syncing Work tasks with Telegram…");
+    try {
+      const ok = await syncNow(true);
+      if (isActive?.()) onStatus?.(ok ? statusText() : "Work sync incomplete. Retry when connected.");
+      if (ok) toast?.("Work tasks synced with Telegram.");
+    } finally {
+      if (syncBtn) syncBtn.disabled = false;
+      if (syncIcon) syncIcon.src = "/general/sync-icon.png";
+    }
+  }
+
+  function onDateChange() {
+    ctx.view = "date";
+    render(true);
   }
 
   function setAccount(accountId) {
@@ -490,34 +582,13 @@ export function initWork({
     render();
   }
 
-  // Wire UI listeners once.
-  $("#workQuickDate").value = todayKey();
-  $("#openWork")?.addEventListener("click", () => {
-    onOpen?.();
-    $("#workQuickDate").value = todayKey();
-    fillCategorySelects();
-    render();
-    openModal($("#workModal"));
-    void syncNow(false);
-    if (!ctx.pollTimer) {
-      ctx.pollTimer = setInterval(() => {
-        if (isOverlayOpen($("#workModal"))) void syncNow(false);
-      }, 2 * 60 * 1000);
-    }
-  });
-  $("#closeWorkModal")?.addEventListener("click", () => closeModal($("#workModal")));
-  $("#workModal")?.addEventListener("click", (event) => {
-    if (event.target.id === "workModal") closeModal($("#workModal"));
-  });
-  $("#workSyncNow")?.addEventListener("click", () => void syncNow(true));
   $("#workQuickForm")?.addEventListener("submit", (event) => {
     event.preventDefault();
     addQuickTask();
   });
-  $("#workSearch")?.addEventListener("input", render);
   $("#workCategoryFilter")?.addEventListener("change", (event) => {
     ctx.categoryFilter = event.currentTarget.value;
-    render();
+    render(true);
   });
 
   for (const selectId of ["#workQuickCategory", "#workDetailCategory"]) {
@@ -531,7 +602,7 @@ export function initWork({
   document.querySelectorAll("[data-work-view]").forEach((button) => {
     button.addEventListener("click", () => {
       ctx.view = button.dataset.workView;
-      render();
+      render(true);
     });
   });
 
@@ -556,7 +627,7 @@ export function initWork({
     if (!ctx.currentId) return;
     const title = $("#workDetailTitle").value.trim();
     if (!title) { $("#workDetailTitle").focus(); return; }
-    const date = $("#workDetailDate").value || todayKey();
+    const date = $("#workDetailDate").value || selectedDate();
     const priority = $("#workDetailPriority").value === "high" ? "high" : "normal";
     const status = $("#workDetailStatus").value;
     const category = $("#workDetailCategory").value === "__add__" ? "" : $("#workDetailCategory").value;
@@ -582,7 +653,6 @@ export function initWork({
     closeModal($("#workDetailModal"));
   });
 
-  // Preserve helpful numbered-list continuation in notes.
   $("#workDetailNotes")?.addEventListener("keydown", (event) => {
     if (event.key !== "Enter") return;
     const field = event.currentTarget;
@@ -611,20 +681,22 @@ export function initWork({
   $("#closeModal")?.addEventListener("click", () => {
     if (!ctx.resumeAfterPreview) return;
     ctx.resumeAfterPreview = false;
-    openModal($("#workModal"));
     if (ctx.currentId) openDetail(ctx.currentId);
   });
 
-  window.addEventListener("online", () => { if (ctx.dirty || isOverlayOpen($("#workModal"))) void syncNow(false); });
+  window.addEventListener("online", () => { if (ctx.dirty || isActive?.()) void syncNow(false); });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && (ctx.dirty || isOverlayOpen($("#workModal")))) void syncNow(false);
+    if (document.visibilityState === "visible" && (ctx.dirty || isActive?.())) void syncNow(false);
   });
 
   setAccount(getAccountId?.() || "default");
 
   return {
     setAccount,
+    render,
+    onDateChange,
     sync: syncNow,
-    open: () => $("#openWork")?.click(),
+    syncFromToolbar,
+    statusText,
   };
 }

@@ -2599,7 +2599,55 @@ async function runSelectionAction(action, files, destinationNumber = null) {
 }
 
 let lastAnimatedViewKey = "";
+const GALLERY_SEARCH_PLACEHOLDER = "File name or folder path · photo / video / PDF / HTML / CSV";
+const WORK_SEARCH_PLACEHOLDER = "Search Work tasks, tags or notes…";
+let savedGalleryQuery = $("#query").value;
+let savedWorkQuery = "";
+
+function setActiveTab(nextTab) {
+  const prevTab = state.activeTab;
+  if (prevTab === "work" && nextTab !== "work") {
+    savedWorkQuery = $("#query").value;
+    $("#query").value = savedGalleryQuery;
+    $("#query").placeholder = GALLERY_SEARCH_PLACEHOLDER;
+  } else if (prevTab !== "work" && nextTab === "work") {
+    savedGalleryQuery = $("#query").value;
+    $("#query").value = savedWorkQuery;
+    $("#query").placeholder = WORK_SEARCH_PLACEHOLDER;
+  }
+  state.activeTab = nextTab;
+}
+
 function render(reset = false, preserveCount = false, quiet = false) {
+  const onWork = state.activeTab === "work";
+  $("#workPanel").classList.toggle("hidden", !onWork);
+  $("#grid").classList.toggle("hidden", onWork);
+  $("#openWork").classList.toggle("active", onWork);
+  $("#openWork").setAttribute("aria-selected", String(onWork));
+  $("#query").placeholder = onWork ? WORK_SEARCH_PLACEHOLDER : GALLERY_SEARCH_PLACEHOLDER;
+  $("#sync").title = onWork ? "Sync Work tasks with Telegram" : "Sync latest and history";
+  $("#sync").setAttribute("aria-label", onWork ? "Sync Work tasks with Telegram" : "Sync latest and history");
+
+  if (onWork) {
+    if (quiet) return;
+    $("#galleryDate").parentElement.classList.remove("hidden");
+    $("#folderPanel").classList.add("hidden");
+    $("#recycleBinPanel").classList.add("hidden");
+    $("#sentinel").classList.add("hidden");
+    $("#galleryTab").classList.remove("active");
+    $("#galleryTab").setAttribute("aria-selected", "false");
+    $("#likesTab").classList.remove("active");
+    $("#likesTab").setAttribute("aria-selected", "false");
+    $("#syncLikes").classList.add("hidden");
+    state.selectedFileIds.clear();
+    state.selectMode = false;
+    updateSelectionUi();
+    if (!quiet) $("#likesCount").textContent = String(state.files.filter((file) => state.likedFileIds.has(file.file_id)).length);
+    $("#settingsHiddenCount").textContent = String(state.hiddenFiles.length);
+    work.render(reset);
+    return;
+  }
+
   if (reset) state.rendered = 0;
   if (!quiet || !cachedMatches) cachedMatches = filteredFiles();
   const matches = cachedMatches;
@@ -3471,7 +3519,10 @@ $("#loginForm").addEventListener("submit", async (event) => {
   } catch (error) { $("#loginError").textContent = error.message; say("Telegram connection did not complete."); }
   finally { $("#connect").disabled = false; }
 });
-$("#sync").addEventListener("click", syncHistory);
+$("#sync").addEventListener("click", () => {
+  if (state.activeTab === "work") void work.syncFromToolbar();
+  else void syncHistory();
+});
 const checkFrontendUpdate = bindFrontendUpdate({
   busy: () => state.working || state.backupActionInProgress || originalDownloads.size || largeDownloads.size ||
     (!$("#uploadPanel").hidden && $("#uploadPanel button").hidden),
@@ -3598,10 +3649,52 @@ $("#changesList").addEventListener("click", async (event) => {
   const newData = { path: change.path, ...change.new_version };
   await copyText(JSON.stringify(button.dataset.copySide === "old" ? oldData : newData, null, 2), `Copied ${button.dataset.copySide} version data.`);
 });
-$("#query").addEventListener("input", () => { persistSearchQuery($("#query").value); render(true); });
-$("#galleryDate").addEventListener("change", () => { updateGalleryDateLabel(); cachedMatches = null; virtualWindowKey = ""; render(true); });
-$("#galleryTab").addEventListener("click", () => { state.activeTab = "gallery"; state.selectedFileIds.clear(); updateSelectionUi(); render(true); });
-$("#likesTab").addEventListener("click", () => { closeSettingsMenu(); state.activeTab = "likes"; state.selectedFileIds.clear(); updateSelectionUi(); render(true); void syncLikes(); });
+$("#query").addEventListener("input", () => {
+  if (state.activeTab === "work") {
+    savedWorkQuery = $("#query").value;
+    work.render();
+    return;
+  }
+  savedGalleryQuery = $("#query").value;
+  persistSearchQuery($("#query").value);
+  render(true);
+});
+$("#galleryDate").addEventListener("change", () => {
+  updateGalleryDateLabel();
+  if (state.activeTab === "work") {
+    work.onDateChange();
+    return;
+  }
+  cachedMatches = null;
+  virtualWindowKey = "";
+  render(true);
+});
+$("#galleryTab").addEventListener("click", () => {
+  closeSettingsMenu();
+  closeMediaMenu();
+  setActiveTab("gallery");
+  state.selectedFileIds.clear();
+  updateSelectionUi();
+  render(true);
+});
+$("#likesTab").addEventListener("click", () => {
+  closeSettingsMenu();
+  closeMediaMenu();
+  setActiveTab("likes");
+  state.selectedFileIds.clear();
+  updateSelectionUi();
+  render(true);
+  void syncLikes();
+});
+$("#openWork").addEventListener("click", () => {
+  closeSettingsMenu();
+  closeMediaMenu();
+  setActiveTab("work");
+  state.selectedFileIds.clear();
+  updateSelectionUi();
+  render(true);
+  void work.sync(false);
+});
 $("#syncLikes").addEventListener("click", async () => {
   const ok = await syncLikes(true);
   showActionToast(ok ? "Likes synced with Telegram." : "Likes sync incomplete. Retry when connected.", ok ? "success" : "error");
@@ -3630,12 +3723,13 @@ document.addEventListener("visibilitychange", () => {
 $("#openHidden").addEventListener("click", () => {
   closeSettingsMenu();
   state.selectedFileIds.clear(); updateSelectionUi();
-  state.activeTab = "hidden";
+  setActiveTab("hidden");
   render(true);
   syncHidden().then(loadLocalFiles).catch(error => showActionToast("Hidden sync failed. " + error.message, "error"));
 });
 $("#openRecycleBin").addEventListener("click", () => {
   closeSettingsMenu();
+  setActiveTab("recycleBin");
   loadRecycleBin();
 });
 async function copyUploaderCommand(command, label) {
@@ -4270,6 +4364,7 @@ $("#modal").addEventListener("click", (event) => { if (event.target.id === "moda
 const work = initWork({
   getClient: () => state.client,
   getAccountId: () => uploadAccount || "default",
+  isActive: () => state.activeTab === "work",
   getFile: (id) => state.previewFilesById.get(id) || state.files.find((item) => item.file_id === id) || null,
   openFile: (file) => openOriginal(file),
   uploadToBin: async (rawFile) => {
@@ -4306,7 +4401,7 @@ const work = initWork({
     return state.previewFilesById.get(id) || { file_id: id, original_size: rawFile.size, mime_type: rawFile.type };
   },
   toast: showActionToast,
-  onOpen: () => { closeSettingsMenu(); closeMediaMenu(); },
+  onStatus: (text) => { if (state.activeTab === "work") say(text); },
 });
 
 cacheWaitingGif().catch((error) => console.warn("Waiting GIF could not be saved in IndexedDB", error));
