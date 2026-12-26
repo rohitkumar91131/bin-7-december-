@@ -1,6 +1,6 @@
 import gsap from "gsap";
 import {
-  WORK_STATE_SCHEMA,
+  WORK_DAY_SCHEMA,
   mergeWorkStates,
   normalizeWorkState,
   rolloverDailyTasks,
@@ -11,12 +11,35 @@ import { openModal, closeModal, animateLikePop } from "./motion.js";
 
 const $ = (selector) => document.querySelector(selector);
 
+const WORK_ICONS = {
+  main: "/work/work-icon.png",
+  add: "/work/work-add-icon.png",
+  today: "/work/work-today-icon.png",
+  upcoming: "/work/work-upcoming-icon.png",
+  all: "/work/work-all-icon.png",
+  done: "/work/work-done-icon.png",
+  daily: "/work/work-daily-icon.png",
+  tag: "/work/work-tag-icon.png",
+  notes: "/work/work-notes-icon.png",
+  attach: "/work/work-attach-icon.png",
+  delete: "/work/work-delete-icon.png",
+};
+
+function makeIcon(src, className) {
+  const img = document.createElement("img");
+  img.src = src;
+  img.alt = "";
+  img.className = className;
+  img.decoding = "async";
+  return img;
+}
+
 function safePart(value) {
   return String(value || "").normalize("NFKC").replace(/[\\/:*?"<>|]/g, "_").replace(/\s+/g, " ").trim().slice(0, 80) || "task";
 }
 
 function emptyState() {
-  return { schema: WORK_STATE_SCHEMA, updated_at: 0, tasks: [], categories: [] };
+  return { schema: WORK_DAY_SCHEMA, updated_at: 0, tasks: [], categories: [] };
 }
 
 function formatDisplayDate(iso) {
@@ -38,13 +61,15 @@ export function initWork({
   const ctx = {
     accountId: "default",
     state: emptyState(),
-    dirty: false,
+    dirtyDays: new Set(),
+    dirtyCategories: false,
+    syncedDayIds: {},
+    syncedCategoriesId: 0,
     view: "date",
     categoryFilter: "",
     syncing: false,
     syncPromise: null,
     pushTimer: null,
-    pollTimer: null,
     currentId: null,
     resumeAfterPreview: false,
     lastListKey: "",
@@ -55,17 +80,29 @@ export function initWork({
     return {
       state: `bean-work-state-v2:${scope}`,
       chat: `bean-work-chat-v2:${scope}`,
-      dirty: `bean-work-dirty-v2:${scope}`,
+      meta: `bean-work-day-meta-v1:${scope}`,
     };
+  }
+
+  function hasPendingChanges() {
+    return ctx.dirtyDays.size > 0 || ctx.dirtyCategories;
   }
 
   function readLocal() {
     try {
       const k = keys();
       const raw = JSON.parse(localStorage.getItem(k.state) || "null");
-      ctx.dirty = localStorage.getItem(k.dirty) === "1";
+      const meta = JSON.parse(localStorage.getItem(k.meta) || "null");
+      ctx.dirtyDays = new Set(Array.isArray(meta?.dirtyDays) ? meta.dirtyDays : []);
+      ctx.dirtyCategories = Boolean(meta?.dirtyCategories);
+      ctx.syncedDayIds = meta?.syncedDayIds && typeof meta.syncedDayIds === "object" ? meta.syncedDayIds : {};
+      ctx.syncedCategoriesId = Number(meta?.syncedCategoriesId || 0);
       return raw ? normalizeWorkState(raw) : emptyState();
     } catch {
+      ctx.dirtyDays = new Set();
+      ctx.dirtyCategories = false;
+      ctx.syncedDayIds = {};
+      ctx.syncedCategoriesId = 0;
       return emptyState();
     }
   }
@@ -74,7 +111,12 @@ export function initWork({
     try {
       const k = keys();
       localStorage.setItem(k.state, JSON.stringify(ctx.state));
-      localStorage.setItem(k.dirty, ctx.dirty ? "1" : "0");
+      localStorage.setItem(k.meta, JSON.stringify({
+        dirtyDays: [...ctx.dirtyDays],
+        dirtyCategories: ctx.dirtyCategories,
+        syncedDayIds: ctx.syncedDayIds,
+        syncedCategoriesId: ctx.syncedCategoriesId,
+      }));
     } catch (error) {
       console.warn("Could not save Work tasks locally", error);
     }
@@ -156,7 +198,7 @@ export function initWork({
       categories: [...ctx.state.categories, clean],
       updated_at: Date.now(),
     });
-    ctx.dirty = true;
+    ctx.dirtyCategories = true;
     writeLocal();
     fillCategorySelects();
     scheduleSync();
@@ -191,9 +233,6 @@ export function initWork({
         const aDone = a.status === "completed" ? 1 : 0;
         const bDone = b.status === "completed" ? 1 : 0;
         if (aDone !== bDone) return aDone - bDone;
-        const aHigh = a.priority === "high" ? 0 : 1;
-        const bHigh = b.priority === "high" ? 0 : 1;
-        if (aHigh !== bHigh) return aHigh - bHigh;
         if (a.date !== b.date) return a.date.localeCompare(b.date);
         return b.updated_at - a.updated_at;
       });
@@ -214,7 +253,7 @@ export function initWork({
     const label = ctx.view === "date"
       ? (date === today ? "Today" : formatDisplayDate(date))
       : ctx.view === "upcoming" ? "Upcoming" : ctx.view === "done" ? "Done" : "All dates";
-    return `${items.length.toLocaleString()} Work ${items.length === 1 ? "task" : "tasks"} (${pending} pending) · ${label} · synced via Telegram Work channel.`;
+    return `${items.length.toLocaleString()} Work ${items.length === 1 ? "task" : "tasks"} (${pending} pending) · ${label} · per-day JSON synced via Telegram.`;
   }
 
   function animateRows(list) {
@@ -229,19 +268,29 @@ export function initWork({
     );
   }
 
+  function createMetaChip(iconSrc, text) {
+    const chip = document.createElement("span");
+    chip.className = "work-meta-chip";
+    if (iconSrc) chip.append(makeIcon(iconSrc, "work-meta-icon"));
+    const span = document.createElement("span");
+    span.textContent = text;
+    chip.append(span);
+    return chip;
+  }
+
   function render(animate = false) {
     const rolled = rolloverDailyTasks(ctx.state.tasks);
     if (rolled.changed) {
       ctx.state = normalizeWorkState({ ...ctx.state, tasks: rolled.tasks, updated_at: Date.now() });
-      ctx.dirty = true;
+      for (const day of rolled.affectedDays) ctx.dirtyDays.add(day);
       writeLocal();
     }
     updateBadge();
 
     const today = todayKey();
     const date = selectedDate();
-    const datePill = document.querySelector('[data-work-view="date"]');
-    if (datePill) datePill.textContent = date === today ? "Today" : formatDisplayDate(date);
+    const datePillLabel = document.querySelector('[data-work-view="date"] .work-pill-label');
+    if (datePillLabel) datePillLabel.textContent = date === today ? "Today" : formatDisplayDate(date);
     const quickInput = $("#workQuickTitle");
     if (quickInput) {
       quickInput.placeholder = date === today ? "Add a task for today…" : `Add a task for ${formatDisplayDate(date)}…`;
@@ -264,6 +313,8 @@ export function initWork({
     if (!items.length) {
       const emptyWrap = document.createElement("div");
       emptyWrap.className = "work-empty";
+      const emptyIconSrc = !query && ctx.view === "date" && date === today ? WORK_ICONS.done : WORK_ICONS.main;
+      emptyWrap.append(makeIcon(emptyIconSrc, "work-empty-icon"));
       const message = document.createElement("p");
       message.textContent = query
         ? `No tasks match “${query}” in this view.`
@@ -279,7 +330,10 @@ export function initWork({
           const showAll = document.createElement("button");
           showAll.type = "button";
           showAll.className = "secondary";
-          showAll.textContent = `Show ${otherMatches} matching task${otherMatches === 1 ? "" : "s"} across all dates`;
+          showAll.append(makeIcon(WORK_ICONS.all, "work-btn-icon"));
+          const label = document.createElement("span");
+          label.textContent = `Show ${otherMatches} matching task${otherMatches === 1 ? "" : "s"} across all dates`;
+          showAll.append(label);
           showAll.addEventListener("click", () => { ctx.view = "all"; render(true); });
           emptyWrap.append(showAll);
         }
@@ -293,7 +347,7 @@ export function initWork({
       const done = task.status === "completed";
       const overdue = !done && task.date < today;
       const row = document.createElement("div");
-      row.className = `work-row${done ? " is-done" : ""}${task.priority === "high" ? " is-high" : ""}${overdue ? " is-overdue" : ""}`;
+      row.className = `work-row${done ? " is-done" : ""}${overdue ? " is-overdue" : ""}`;
       row.dataset.taskId = task.id;
 
       const check = document.createElement("button");
@@ -302,7 +356,7 @@ export function initWork({
       check.dataset.workToggle = task.id;
       check.setAttribute("aria-pressed", String(done));
       check.setAttribute("aria-label", done ? `Mark ${task.title} pending` : `Mark ${task.title} done`);
-      check.textContent = done ? "✓" : "";
+      if (done) check.append(makeIcon(WORK_ICONS.done, "work-check-icon"));
 
       const body = document.createElement("button");
       body.type = "button";
@@ -315,13 +369,14 @@ export function initWork({
 
       const meta = document.createElement("span");
       meta.className = "work-row-meta";
-      const parts = [formatRelativeDate(task.date, today)];
-      if (task.category) parts.push(task.category);
-      if (task.daily) parts.push("Daily");
-      if (task.priority === "high") parts.push("High");
-      if (task.notes?.trim()) parts.push("Notes");
-      if (task.attachments?.length) parts.push(`${task.attachments.length} file${task.attachments.length === 1 ? "" : "s"}`);
-      meta.textContent = parts.filter(Boolean).join(" · ");
+      const dateIcon = task.date === today ? WORK_ICONS.today : WORK_ICONS.upcoming;
+      meta.append(createMetaChip(dateIcon, formatRelativeDate(task.date, today)));
+      if (task.category) meta.append(createMetaChip(WORK_ICONS.tag, task.category));
+      if (task.daily) meta.append(createMetaChip(WORK_ICONS.daily, "Daily"));
+      if (task.notes?.trim()) meta.append(createMetaChip(WORK_ICONS.notes, "Notes"));
+      if (task.attachments?.length) {
+        meta.append(createMetaChip(WORK_ICONS.attach, `${task.attachments.length} file${task.attachments.length === 1 ? "" : "s"}`));
+      }
 
       body.append(title, meta);
 
@@ -331,7 +386,7 @@ export function initWork({
       del.dataset.workDelete = task.id;
       del.setAttribute("aria-label", `Delete ${task.title}`);
       del.title = "Delete task";
-      del.textContent = "×";
+      del.append(makeIcon(WORK_ICONS.delete, "work-delete-icon"));
 
       row.append(check, body, del);
       list.append(row);
@@ -345,14 +400,30 @@ export function initWork({
     onStatus?.(statusText());
   }
 
-  function mutateTask(updater) {
+  function mutateTask(updater, touchedDays = []) {
     const now = Date.now();
+    const beforeDates = new Map(ctx.state.tasks.map((task) => [task.id, task.date]));
+    const nextTasks = updater(ctx.state.tasks, now);
     ctx.state = normalizeWorkState({
       ...ctx.state,
-      tasks: updater(ctx.state.tasks, now),
+      tasks: nextTasks,
       updated_at: now,
     });
-    ctx.dirty = true;
+
+    // Track every day whose per-day JSON changed (including old date if a task moved dates).
+    for (const day of touchedDays) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(day)) ctx.dirtyDays.add(day);
+    }
+    for (const task of ctx.state.tasks) {
+      const prevDate = beforeDates.get(task.id);
+      if (prevDate && prevDate !== task.date) {
+        ctx.dirtyDays.add(prevDate);
+        ctx.dirtyDays.add(task.date);
+      } else if (task.updated_at === now || task.deleted_at === now) {
+        ctx.dirtyDays.add(task.date);
+      }
+    }
+
     writeLocal();
     fillCategorySelects();
     render();
@@ -365,7 +436,6 @@ export function initWork({
     const title = input.value.trim();
     if (!title) { input.focus(); return; }
     const date = selectedDate();
-    const priority = $("#workQuickPriority").value === "high" ? "high" : "normal";
     const category = $("#workQuickCategory").value === "__add__" ? "" : $("#workQuickCategory").value;
     const daily = Boolean($("#workQuickDaily").checked);
     const now = Date.now();
@@ -375,7 +445,6 @@ export function initWork({
       notes: "",
       date,
       category,
-      priority,
       status: "pending",
       daily,
       last_completed_date: "",
@@ -386,9 +455,8 @@ export function initWork({
     };
     input.value = "";
     $("#workQuickDaily").checked = false;
-    $("#workQuickPriority").value = "normal";
     if (ctx.view === "done") ctx.view = "date";
-    mutateTask((tasks) => [...tasks, task]);
+    mutateTask((tasks) => [...tasks, task], [date]);
   }
 
   function toggleTaskDone(taskId, buttonEl) {
@@ -434,7 +502,10 @@ export function initWork({
       const openBtn = document.createElement("button");
       openBtn.type = "button";
       openBtn.className = "secondary work-attachment-open";
-      openBtn.textContent = item.original_filename || item.name || "File";
+      openBtn.append(makeIcon(WORK_ICONS.attach, "work-meta-icon"));
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = item.original_filename || item.name || "File";
+      openBtn.append(nameSpan);
       openBtn.addEventListener("click", async () => {
         const mediaFile = item.file_id ? await getFile?.(item.file_id) : null;
         if (!mediaFile) {
@@ -450,13 +521,13 @@ export function initWork({
       removeBtn.type = "button";
       removeBtn.className = "secondary work-attachment-remove";
       removeBtn.setAttribute("aria-label", `Remove ${item.original_filename || item.name}`);
-      removeBtn.textContent = "×";
+      removeBtn.append(makeIcon(WORK_ICONS.delete, "work-meta-icon"));
       removeBtn.addEventListener("click", () => {
         mutateTask((tasks, now) => tasks.map((t) => (
           t.id === task.id
             ? { ...t, attachments: (t.attachments || []).filter((a) => a !== item && a.file_id !== item.file_id), updated_at: now }
             : t
-        )));
+        )), [task.date]);
         const fresh = ctx.state.tasks.find((t) => t.id === task.id);
         if (fresh) renderAttachments(fresh);
       });
@@ -472,7 +543,6 @@ export function initWork({
     ctx.currentId = task.id;
     $("#workDetailTitle").value = task.title;
     $("#workDetailDate").value = task.date || selectedDate();
-    $("#workDetailPriority").value = task.priority || "normal";
     $("#workDetailStatus").value = task.status || "pending";
     $("#workDetailDaily").checked = Boolean(task.daily);
     $("#workDetailNotes").value = task.notes || "";
@@ -504,7 +574,7 @@ export function initWork({
           t.id === task.id
             ? { ...t, attachments: [...(t.attachments || []).filter((a) => a.file_id !== attachment.file_id), attachment], updated_at: now }
             : t
-        )));
+        )), [task.date]);
         const fresh = ctx.state.tasks.find((t) => t.id === task.id);
         if (fresh) renderAttachments(fresh);
       } catch (error) {
@@ -521,21 +591,30 @@ export function initWork({
   async function syncNow(force = false) {
     const client = getClient?.();
     if (!client) {
-      setSyncBanner(ctx.dirty ? "Offline · Saved locally" : "Connect Telegram to sync", "offline");
+      setSyncBanner(hasPendingChanges() ? "Offline · Saved locally" : "Connect Telegram to sync", "offline");
       return false;
     }
     if (ctx.syncPromise) return ctx.syncPromise;
     ctx.syncing = true;
     setSyncBanner("Syncing…", "syncing");
+    const dirtyDaysSnapshot = [...ctx.dirtyDays];
+    const dirtyCatsSnapshot = ctx.dirtyCategories;
     ctx.syncPromise = (async () => {
       try {
         const result = await syncWorkWithTelegram(client, ctx.state, {
           savedChatId: savedChatId(),
           saveChatId,
-          forcePush: force || ctx.dirty,
+          dirtyDays: dirtyDaysSnapshot,
+          dirtyCategories: dirtyCatsSnapshot,
+          syncedDayIds: ctx.syncedDayIds,
+          syncedCategoriesId: ctx.syncedCategoriesId,
+          forcePush: force,
         });
         ctx.state = mergeWorkStates(ctx.state, result.state);
-        ctx.dirty = false;
+        for (const day of dirtyDaysSnapshot) ctx.dirtyDays.delete(day);
+        if (dirtyCatsSnapshot) ctx.dirtyCategories = false;
+        ctx.syncedDayIds = result.syncedDayIds || ctx.syncedDayIds;
+        ctx.syncedCategoriesId = result.syncedCategoriesId || ctx.syncedCategoriesId;
         writeLocal();
         fillCategorySelects();
         render();
@@ -544,11 +623,13 @@ export function initWork({
         return true;
       } catch (error) {
         console.warn("Work sync failed", error);
-        setSyncBanner(ctx.dirty ? `Pending sync · ${error.message}` : `Sync paused · ${error.message}`, "error");
+        setSyncBanner(hasPendingChanges() ? `Pending sync · ${error.message}` : `Sync paused · ${error.message}`, "error");
         return false;
       } finally {
         ctx.syncing = false;
         ctx.syncPromise = null;
+        // If user edited another day while this sync was in flight, push it promptly.
+        if (hasPendingChanges()) scheduleSync(350);
       }
     })();
     return ctx.syncPromise;
@@ -559,7 +640,7 @@ export function initWork({
     const syncIcon = $("#syncIcon");
     if (syncBtn) syncBtn.disabled = true;
     if (syncIcon) syncIcon.src = "/general/mr-bean-sync-v2.gif";
-    onStatus?.("Syncing Work tasks with Telegram…");
+    onStatus?.("Syncing Work daily JSONs with Telegram…");
     try {
       const ok = await syncNow(true);
       if (isActive?.()) onStatus?.(ok ? statusText() : "Work sync incomplete. Retry when connected.");
@@ -628,7 +709,6 @@ export function initWork({
     const title = $("#workDetailTitle").value.trim();
     if (!title) { $("#workDetailTitle").focus(); return; }
     const date = $("#workDetailDate").value || selectedDate();
-    const priority = $("#workDetailPriority").value === "high" ? "high" : "normal";
     const status = $("#workDetailStatus").value;
     const category = $("#workDetailCategory").value === "__add__" ? "" : $("#workDetailCategory").value;
     const daily = Boolean($("#workDetailDaily").checked);
@@ -640,7 +720,6 @@ export function initWork({
           ...task,
           title,
           date,
-          priority,
           status,
           category,
           daily,
@@ -684,9 +763,9 @@ export function initWork({
     if (ctx.currentId) openDetail(ctx.currentId);
   });
 
-  window.addEventListener("online", () => { if (ctx.dirty || isActive?.()) void syncNow(false); });
+  window.addEventListener("online", () => { if (hasPendingChanges() || isActive?.()) void syncNow(false); });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && (ctx.dirty || isActive?.())) void syncNow(false);
+    if (document.visibilityState === "visible" && (hasPendingChanges() || isActive?.())) void syncNow(false);
   });
 
   setAccount(getAccountId?.() || "default");

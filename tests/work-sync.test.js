@@ -1,10 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  WORK_STATE_CAPTION,
-  WORK_STATE_FILENAME,
-  WORK_STATE_SCHEMA,
+  LEGACY_WORK_STATE_CAPTION,
+  LEGACY_WORK_STATE_FILENAME,
+  LEGACY_WORK_STATE_SCHEMA,
+  WORK_CATEGORIES_CAPTION,
+  WORK_CATEGORIES_FILENAME,
+  WORK_CATEGORIES_SCHEMA,
+  WORK_DAY_SCHEMA,
+  dayCaption,
+  dayFilename,
   mergeWorkStates,
+  normalizeTask,
   pickWorkDialog,
   rolloverDailyTasks,
   syncWorkWithTelegram,
@@ -20,19 +27,24 @@ function makeFakeTelegram(initialMessages = [], extraDialogs = []) {
   const messages = [...initialMessages];
   const deleted = [];
   const uploads = [];
+  const downloads = [];
   let failUpload = false;
 
   const client = {
     async getDialogs() { return dialogs; },
     async getMessages() { return [...messages]; },
-    async downloadMedia(message) { return new TextEncoder().encode(message._body); },
+    async downloadMedia(message) {
+      downloads.push(message.id);
+      return new TextEncoder().encode(message._body);
+    },
     async sendFile(_peer, { file, caption }) {
       if (failUpload) throw new Error("Simulated Telegram failure");
       const text = typeof file.text === "function" ? await file.text() : String(file);
       const id = ++nextId;
-      const msg = { id, message: caption, media: true, file: { name: file.name || WORK_STATE_FILENAME }, _body: text };
+      const filename = file.name || "work.json";
+      const msg = { id, message: caption, media: true, file: { name: filename }, _body: text };
       messages.unshift(msg);
-      uploads.push({ id, caption, body: JSON.parse(text) });
+      uploads.push({ id, caption, filename, body: JSON.parse(text) });
       return msg;
     },
     async deleteMessages(_peer, ids) {
@@ -43,53 +55,177 @@ function makeFakeTelegram(initialMessages = [], extraDialogs = []) {
     },
     async createChannel() { throw new Error("Should not create duplicate Work channel"); },
   };
-  return { client, messages, deleted, uploads, setFailUpload: (v) => { failUpload = v; } };
+  return { client, messages, deleted, uploads, downloads, setFailUpload: (v) => { failUpload = v; } };
 }
 
-test("concurrent tasks from two devices merge without losing either device's changes", async () => {
+test("saves one separate JSON file per day and removes priority field", async () => {
   const now = Date.now();
+  const tg = makeFakeTelegram([]);
+  const local = {
+    schema: WORK_DAY_SCHEMA,
+    updated_at: now,
+    tasks: [
+      { id: "t-1", title: "Morning run", date: "2026-12-26", priority: "high", category: "Health", status: "pending", updated_at: now },
+      { id: "t-2", title: "Client call", date: "2026-12-27", priority: "normal", category: "Office", status: "pending", updated_at: now },
+    ],
+    categories: ["Health", "Office"],
+  };
+
+  const result = await syncWorkWithTelegram(tg.client, local, {
+    dirtyDays: ["2026-12-26", "2026-12-27"],
+    dirtyCategories: true,
+    today: "2026-12-26",
+  });
+
+  assert.deepEqual(result.uploadedDays, ["2026-12-26", "2026-12-27"]);
+  assert.equal(result.uploadedCategories, true);
+
+  const dayUploads = tg.uploads.filter((u) => u.filename.startsWith("work-"));
+  assert.equal(dayUploads.length, 2);
+  assert.equal(dayUploads[0].filename, "work-2026-12-26.json");
+  assert.equal(dayUploads[0].caption, "Work tasks 2026-12-26");
+  assert.equal(dayUploads[0].body.schema, WORK_DAY_SCHEMA);
+  assert.equal(dayUploads[0].body.tasks.length, 1);
+  assert.equal("priority" in dayUploads[0].body.tasks[0], false);
+
+  assert.equal(dayUploads[1].filename, "work-2026-12-27.json");
+  assert.equal(dayUploads[1].caption, "Work tasks 2026-12-27");
+  assert.equal(dayUploads[1].body.tasks.length, 1);
+  assert.equal("priority" in normalizeTask({ id: "x", title: "Test", priority: "high" }), false);
+
+  const catUpload = tg.uploads.find((u) => u.filename === WORK_CATEGORIES_FILENAME);
+  assert.ok(catUpload);
+  assert.equal(catUpload.caption, WORK_CATEGORIES_CAPTION);
+  assert.deepEqual(catUpload.body.categories, ["Health", "Office"]);
+});
+
+test("concurrent edits from two devices on the same day merge without losing tasks", async () => {
+  const now = Date.now();
+  const day = "2026-12-27";
   const snapA = {
-    schema: WORK_STATE_SCHEMA,
+    schema: WORK_DAY_SCHEMA,
+    date: day,
     updated_at: now - 2000,
-    tasks: [{ id: "t-phone", title: "Buy milk", date: "2026-12-26", status: "pending", updated_at: now - 2000 }],
-    categories: ["Personal"],
+    tasks: [{ id: "t-phone", title: "Buy milk", date: day, category: "Personal", status: "pending", updated_at: now - 2000 }],
   };
   const snapB = {
-    schema: WORK_STATE_SCHEMA,
+    schema: WORK_DAY_SCHEMA,
+    date: day,
     updated_at: now - 1000,
-    tasks: [{ id: "t-ubuntu", title: "Fix server", date: "2026-12-26", status: "pending", updated_at: now - 1000 }],
-    categories: ["Coding"],
+    tasks: [{ id: "t-ubuntu", title: "Fix server", date: day, category: "Coding", status: "pending", updated_at: now - 1000 }],
   };
   const tg = makeFakeTelegram([
-    { id: 102, message: WORK_STATE_CAPTION, media: true, file: { name: WORK_STATE_FILENAME }, _body: JSON.stringify(snapB) },
-    { id: 101, message: WORK_STATE_CAPTION, media: true, file: { name: WORK_STATE_FILENAME }, _body: JSON.stringify(snapA) },
+    { id: 102, message: dayCaption(day), media: true, file: { name: dayFilename(day) }, _body: JSON.stringify(snapB) },
+    { id: 101, message: dayCaption(day), media: true, file: { name: dayFilename(day) }, _body: JSON.stringify(snapA) },
   ]);
 
   const local = {
-    schema: WORK_STATE_SCHEMA,
+    schema: WORK_DAY_SCHEMA,
     updated_at: now,
-    tasks: [{ id: "t-local", title: "Call mom", date: "2026-12-26", status: "pending", updated_at: now }],
+    tasks: [{ id: "t-local", title: "Call mom", date: day, category: "Home", status: "pending", updated_at: now }],
     categories: ["Home"],
   };
 
-  const result = await syncWorkWithTelegram(tg.client, local, { today: "2026-12-26" });
+  const result = await syncWorkWithTelegram(tg.client, local, { dirtyDays: [day], today: day });
   const ids = result.state.tasks.map((t) => t.id).sort();
   assert.deepEqual(ids, ["t-local", "t-phone", "t-ubuntu"]);
   assert.deepEqual(result.state.categories, ["Coding", "Home", "Personal"]);
-  assert.equal(result.uploaded, true);
+  assert.deepEqual(result.uploadedDays, [day]);
   assert.deepEqual(tg.deleted.sort((a, b) => a - b), [101, 102]);
+});
+
+test("unchanged days are neither downloaded nor re-uploaded during incremental sync", async () => {
+  const now = Date.now();
+  const oldDay = "2026-12-25";
+  const today = "2026-12-27";
+  const oldPayload = {
+    schema: WORK_DAY_SCHEMA,
+    date: oldDay,
+    updated_at: now - 50000,
+    tasks: [{ id: "t-old", title: "Old done", date: oldDay, status: "completed", updated_at: now - 50000 }],
+  };
+  const todayPayload = {
+    schema: WORK_DAY_SCHEMA,
+    date: today,
+    updated_at: now - 2000,
+    tasks: [{ id: "t-today-1", title: "Task 1", date: today, status: "pending", updated_at: now - 2000 }],
+  };
+  const tg = makeFakeTelegram([
+    { id: 202, message: dayCaption(today), media: true, file: { name: dayFilename(today) }, _body: JSON.stringify(todayPayload) },
+    { id: 201, message: dayCaption(oldDay), media: true, file: { name: dayFilename(oldDay) }, _body: JSON.stringify(oldPayload) },
+  ]);
+
+  const local = {
+    schema: WORK_DAY_SCHEMA,
+    updated_at: now,
+    tasks: [
+      ...oldPayload.tasks,
+      ...todayPayload.tasks,
+      { id: "t-today-2", title: "Task 2", date: today, status: "pending", updated_at: now },
+    ],
+    categories: [],
+  };
+
+  const result = await syncWorkWithTelegram(tg.client, local, {
+    dirtyDays: [today],
+    syncedDayIds: { [oldDay]: 201, [today]: 202 },
+    today,
+  });
+
+  assert.deepEqual(tg.downloads, [202]);
+  assert.deepEqual(result.uploadedDays, [today]);
+  assert.equal(tg.uploads.length, 1);
+  assert.equal(tg.uploads[0].filename, dayFilename(today));
+  assert.deepEqual(tg.deleted, [202]);
+});
+
+test("moving a task to another date updates both old and new day JSON files cleanly", async () => {
+  const now = Date.now();
+  const dayA = "2026-12-26";
+  const dayB = "2026-12-28";
+  const oldDayA = {
+    schema: WORK_DAY_SCHEMA,
+    date: dayA,
+    updated_at: now - 5000,
+    tasks: [{ id: "t-move", title: "Submit report", date: dayA, status: "pending", updated_at: now - 5000 }],
+  };
+  const tg = makeFakeTelegram([
+    { id: 301, message: dayCaption(dayA), media: true, file: { name: dayFilename(dayA) }, _body: JSON.stringify(oldDayA) },
+  ]);
+
+  const local = {
+    schema: WORK_DAY_SCHEMA,
+    updated_at: now,
+    tasks: [{ id: "t-move", title: "Submit report", date: dayB, status: "pending", updated_at: now }],
+    categories: [],
+  };
+
+  const result = await syncWorkWithTelegram(tg.client, local, {
+    dirtyDays: [dayA, dayB],
+    syncedDayIds: { [dayA]: 301 },
+    today: "2026-12-27",
+  });
+
+  assert.deepEqual(result.uploadedDays, [dayA, dayB]);
+  const uploadA = tg.uploads.find((u) => u.filename === dayFilename(dayA));
+  const uploadB = tg.uploads.find((u) => u.filename === dayFilename(dayB));
+  assert.deepEqual(uploadA.body.tasks, []);
+  assert.equal(uploadB.body.tasks.length, 1);
+  assert.equal(uploadB.body.tasks[0].id, "t-move");
+  assert.equal(uploadB.body.tasks[0].date, dayB);
+  assert.deepEqual(tg.deleted, [301]);
 });
 
 test("deleted tasks propagate via tombstones across devices and never resurrect", async () => {
   const now = Date.now();
   const remote = {
-    schema: WORK_STATE_SCHEMA,
+    schema: WORK_DAY_SCHEMA,
     updated_at: now - 100,
     tasks: [{ id: "t-1", title: "Old task", date: "2026-12-26", status: "pending", updated_at: now - 100, deleted_at: now - 100 }],
     categories: [],
   };
   const localStale = {
-    schema: WORK_STATE_SCHEMA,
+    schema: WORK_DAY_SCHEMA,
     updated_at: now - 5000,
     tasks: [{ id: "t-1", title: "Old task", date: "2026-12-26", status: "pending", updated_at: now - 5000, deleted_at: 0 }],
     categories: [],
@@ -99,36 +235,39 @@ test("deleted tasks propagate via tombstones across devices and never resurrect"
   assert.ok(merged.tasks[0].deleted_at > 0);
 });
 
-test("legacy bean-work-day-v1 and categories messages import seamlessly into v2", async () => {
-  const legacyDay = {
-    schema: "bean-work-day-v1",
-    date: "2026-12-21",
-    tasks: [{ id: "legacy-1", title: "Old Work task", description: "Step 1", category: "Office", status: "pending", updated_at: "2026-12-21T10:00:00.000Z" }],
+test("legacy single-file BeanWorkState migrates seamlessly into per-day JSON files", async () => {
+  const now = Date.now();
+  const legacyState = {
+    schema: LEGACY_WORK_STATE_SCHEMA,
+    updated_at: now - 1000,
+    tasks: [
+      { id: "leg-1", title: "Day 1 task", date: "2026-12-25", status: "pending", updated_at: now - 1000 },
+      { id: "leg-2", title: "Day 2 task", date: "2026-12-27", status: "pending", category: "Study", updated_at: now - 1000 },
+    ],
+    categories: ["Study"],
   };
-  const legacyCats = { schema: "bean-work-categories-v1", categories: ["Office", "Study"] };
   const tg = makeFakeTelegram([
-    { id: 50, message: "Work categories", media: true, file: { name: "categories.json" }, _body: JSON.stringify(legacyCats) },
-    { id: 49, message: "Work tasks 2026-12-21", media: true, file: { name: "work-2026-12-21.json" }, _body: JSON.stringify(legacyDay) },
+    { id: 90, message: LEGACY_WORK_STATE_CAPTION, media: true, file: { name: LEGACY_WORK_STATE_FILENAME }, _body: JSON.stringify(legacyState) },
   ]);
 
-  const result = await syncWorkWithTelegram(tg.client, null, { today: "2026-12-26" });
-  assert.equal(result.state.tasks.length, 1);
-  assert.equal(result.state.tasks[0].title, "Old Work task");
-  assert.equal(result.state.tasks[0].notes, "Step 1");
-  assert.deepEqual(result.state.categories, ["Office", "Study"]);
-  assert.equal(tg.uploads.length, 1);
+  const result = await syncWorkWithTelegram(tg.client, null, { today: "2026-12-27" });
+  assert.deepEqual(result.uploadedDays, ["2026-12-25", "2026-12-27"]);
+  assert.equal(result.uploadedCategories, true);
+  assert.deepEqual(tg.deleted, [90]);
+  assert.equal(result.state.tasks.length, 2);
 });
 
-test("failed upload preserves previous Telegram snapshots without deleting them", async () => {
+test("failed upload preserves previous Telegram day JSONs without deleting them", async () => {
   const now = Date.now();
-  const snap = { schema: WORK_STATE_SCHEMA, updated_at: now - 2000, tasks: [{ id: "t-keep", title: "Keep me", date: "2026-12-26", updated_at: now - 2000 }], categories: [] };
+  const day = "2026-12-27";
+  const snap = { schema: WORK_DAY_SCHEMA, date: day, updated_at: now - 2000, tasks: [{ id: "t-keep", title: "Keep me", date: day, updated_at: now - 2000 }] };
   const tg = makeFakeTelegram([
-    { id: 77, message: WORK_STATE_CAPTION, media: true, file: { name: WORK_STATE_FILENAME }, _body: JSON.stringify(snap) },
+    { id: 77, message: dayCaption(day), media: true, file: { name: dayFilename(day) }, _body: JSON.stringify(snap) },
   ]);
   tg.setFailUpload(true);
 
-  const local = { schema: WORK_STATE_SCHEMA, updated_at: now, tasks: [{ id: "t-new", title: "New", date: "2026-12-26", updated_at: now }], categories: [] };
-  await assert.rejects(() => syncWorkWithTelegram(tg.client, local, { today: "2026-12-26" }), /Simulated Telegram failure/);
+  const local = { schema: WORK_DAY_SCHEMA, updated_at: now, tasks: [{ id: "t-new", title: "New", date: day, updated_at: now }], categories: [] };
+  await assert.rejects(() => syncWorkWithTelegram(tg.client, local, { dirtyDays: [day], today: day }), /Simulated Telegram failure/);
   assert.deepEqual(tg.deleted, []);
   assert.equal(tg.messages.length, 1);
 });
@@ -142,12 +281,13 @@ test("pickWorkDialog chooses saved or most active private Work channel over empt
   assert.equal(pickWorkDialog([emptyDup, activeChan, publicChan], "111").id, "-100111");
 });
 
-test("daily repeating tasks roll over cleanly to today without duplicating entries", () => {
+test("daily repeating tasks roll over cleanly to today and report affected days", () => {
   const rolled = rolloverDailyTasks([
     { id: "d1", title: "Gym", date: "2026-12-25", status: "completed", daily: true, last_completed_date: "2026-12-25", updated_at: 1000, deleted_at: 0 },
-  ], "2026-12-26");
+  ], "2026-12-27");
   assert.equal(rolled.changed, true);
   assert.equal(rolled.tasks.length, 1);
-  assert.equal(rolled.tasks[0].date, "2026-12-26");
+  assert.equal(rolled.tasks[0].date, "2026-12-27");
   assert.equal(rolled.tasks[0].status, "pending");
+  assert.deepEqual(rolled.affectedDays, ["2026-12-25", "2026-12-27"]);
 });

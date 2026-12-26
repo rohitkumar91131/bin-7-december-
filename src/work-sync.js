@@ -1,10 +1,33 @@
-export const WORK_STATE_SCHEMA = "bean-work-state-v2";
-export const WORK_STATE_CAPTION = "BeanWorkState";
-export const WORK_STATE_FILENAME = "work-state.json";
+export const WORK_DAY_SCHEMA = "bean-work-day-v1";
+export const WORK_CATEGORIES_SCHEMA = "bean-work-categories-v1";
+export const WORK_CATEGORIES_CAPTION = "Work categories";
+export const WORK_CATEGORIES_FILENAME = "categories.json";
+export const LEGACY_WORK_STATE_SCHEMA = "bean-work-state-v2";
+export const LEGACY_WORK_STATE_CAPTION = "BeanWorkState";
+export const LEGACY_WORK_STATE_FILENAME = "work-state.json";
 export const WORK_CHANNEL_TITLE = "Work";
+
+export function dayCaption(date) {
+  return `Work tasks ${date}`;
+}
+
+export function dayFilename(date) {
+  return `work-${date}.json`;
+}
 
 export function todayKey(now = new Date()) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(now);
+}
+
+export function toEpochMs(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value > 0 && value < 1e12 ? value * 1000 : Math.trunc(value);
+  if (typeof value === "string" && value.trim()) {
+    const numeric = Number(value);
+    if (Number.isFinite(numeric) && numeric > 0) return numeric < 1e12 ? numeric * 1000 : Math.trunc(numeric);
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return 0;
 }
 
 export function normalizeTask(raw, fallbackDate = todayKey()) {
@@ -15,7 +38,6 @@ export function normalizeTask(raw, fallbackDate = todayKey()) {
   const deletedAt = raw.deleted_at ? toEpochMs(raw.deleted_at) : 0;
   const status = raw.status === "completed" || raw.status === "done" ? "completed"
     : raw.status === "in_progress" ? "in_progress" : "pending";
-  const priority = raw.priority === "high" ? "high" : "normal";
   const attachments = Array.isArray(raw.attachments)
     ? raw.attachments.filter((item) => item && (item.file_id || item.name || item.original_filename)).map((item) => ({
       file_id: item.file_id ? String(item.file_id) : "",
@@ -32,7 +54,6 @@ export function normalizeTask(raw, fallbackDate = todayKey()) {
     notes: String(raw.notes ?? raw.description ?? ""),
     date: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.date || "")) ? String(raw.date) : fallbackDate,
     category: String(raw.category || "").trim(),
-    priority,
     status,
     daily: Boolean(raw.daily),
     last_completed_date: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.last_completed_date || "")) ? String(raw.last_completed_date) : "",
@@ -41,17 +62,6 @@ export function normalizeTask(raw, fallbackDate = todayKey()) {
     updated_at: updatedAt,
     deleted_at: deletedAt,
   };
-}
-
-export function toEpochMs(value) {
-  if (typeof value === "number" && Number.isFinite(value)) return value > 0 && value < 1e12 ? value * 1000 : Math.trunc(value);
-  if (typeof value === "string" && value.trim()) {
-    const numeric = Number(value);
-    if (Number.isFinite(numeric) && numeric > 0) return numeric < 1e12 ? numeric * 1000 : Math.trunc(numeric);
-    const parsed = Date.parse(value);
-    if (Number.isFinite(parsed) && parsed > 0) return parsed;
-  }
-  return 0;
 }
 
 export function normalizeWorkState(raw) {
@@ -65,20 +75,23 @@ export function normalizeWorkState(raw) {
     ...tasks.filter((task) => !task.deleted_at && task.category).map((task) => task.category),
   ].map((value) => String(value || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   return {
-    schema: WORK_STATE_SCHEMA,
+    schema: WORK_DAY_SCHEMA,
     updated_at: toEpochMs(raw?.updated_at) || Math.max(0, ...tasks.map((task) => Math.max(task.updated_at, task.deleted_at))),
     tasks,
     categories,
   };
 }
 
-// Roll over daily habits cleanly to today without generating duplicate copies across days.
+// Roll over daily tasks cleanly to today and report every day whose JSON file changed.
 export function rolloverDailyTasks(tasks, today = todayKey()) {
   let changed = false;
+  const affectedDays = new Set();
   const next = tasks.map((task) => {
     if (!task.daily || task.deleted_at) return task;
     if (task.date >= today) return task;
     changed = true;
+    affectedDays.add(task.date);
+    affectedDays.add(today);
     return {
       ...task,
       date: today,
@@ -86,10 +99,10 @@ export function rolloverDailyTasks(tasks, today = todayKey()) {
       updated_at: Math.max(task.updated_at + 1, Date.now()),
     };
   });
-  return { tasks: next, changed };
+  return { tasks: next, changed, affectedDays: [...affectedDays].sort() };
 }
 
-// Last-write-wins CRDT merge by task.id using max(updated_at, deleted_at) so deletes propagate reliably.
+// Last-write-wins CRDT merge by task.id using max(updated_at, deleted_at) so deletes and date moves propagate reliably.
 export function mergeWorkStates(...states) {
   const byId = new Map();
   const categorySet = new Set();
@@ -118,17 +131,15 @@ export function mergeWorkStates(...states) {
   }
   const categories = [...categorySet].sort((a, b) => a.localeCompare(b));
   const updated_at = Math.max(0, ...tasks.map((task) => Math.max(task.updated_at, task.deleted_at)));
-  return { schema: WORK_STATE_SCHEMA, updated_at, tasks, categories };
+  return { schema: WORK_DAY_SCHEMA, updated_at, tasks, categories };
 }
 
-export function statesEqual(a, b) {
-  const left = normalizeWorkState(a);
-  const right = normalizeWorkState(b);
-  if (left.categories.length !== right.categories.length) return false;
-  for (let i = 0; i < left.categories.length; i++) if (left.categories[i] !== right.categories[i]) return false;
-  if (left.tasks.length !== right.tasks.length) return false;
-  const mapA = new Map(left.tasks.map((task) => [task.id, task]));
-  for (const taskB of right.tasks) {
+export function tasksEqual(listA, listB) {
+  const normA = (Array.isArray(listA) ? listA : []).map((task) => normalizeTask(task)).filter(Boolean);
+  const normB = (Array.isArray(listB) ? listB : []).map((task) => normalizeTask(task)).filter(Boolean);
+  if (normA.length !== normB.length) return false;
+  const mapA = new Map(normA.map((task) => [task.id, task]));
+  for (const taskB of normB) {
     const taskA = mapA.get(taskB.id);
     if (!taskA) return false;
     if (
@@ -136,7 +147,6 @@ export function statesEqual(a, b) {
       || taskA.notes !== taskB.notes
       || taskA.date !== taskB.date
       || taskA.category !== taskB.category
-      || taskA.priority !== taskB.priority
       || taskA.status !== taskB.status
       || taskA.daily !== taskB.daily
       || taskA.last_completed_date !== taskB.last_completed_date
@@ -146,6 +156,42 @@ export function statesEqual(a, b) {
     ) return false;
   }
   return true;
+}
+
+export function categoriesEqual(a, b) {
+  const left = [...new Set((Array.isArray(a) ? a : []).map((v) => String(v || "").trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y));
+  const right = [...new Set((Array.isArray(b) ? b : []).map((v) => String(v || "").trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y));
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false;
+  return true;
+}
+
+export function groupTasksByDay(tasks) {
+  const byDay = new Map();
+  for (const raw of Array.isArray(tasks) ? tasks : []) {
+    const task = normalizeTask(raw);
+    if (!task) continue;
+    const list = byDay.get(task.date) || [];
+    list.push(task);
+    byDay.set(task.date, list);
+  }
+  for (const list of byDay.values()) {
+    list.sort((a, b) => (a.created_at - b.created_at) || a.id.localeCompare(b.id));
+  }
+  return byDay;
+}
+
+export function buildDayPayload(date, tasks) {
+  const clean = (Array.isArray(tasks) ? tasks : [])
+    .map((task) => normalizeTask({ ...task, date }, date))
+    .filter(Boolean)
+    .sort((a, b) => (a.created_at - b.created_at) || a.id.localeCompare(b.id));
+  return {
+    schema: WORK_DAY_SCHEMA,
+    date,
+    updated_at: Math.max(Date.now(), ...clean.map((task) => Math.max(task.updated_at, task.deleted_at))),
+    tasks: clean,
+  };
 }
 
 export function dialogIdOf(dialog) {
@@ -213,7 +259,7 @@ export async function resolveWorkChannel(client, { savedChatId = "", saveChatId 
   if (!peer) {
     peer = await client.createChannel({
       title: WORK_CHANNEL_TITLE,
-      about: "Private cross-device task sync for Mr. bean",
+      about: "Private cross-device daily task sync for Mr. bean",
       megagroup: false,
     });
     chatId = dialogIdOf({ entity: peer });
@@ -222,117 +268,236 @@ export async function resolveWorkChannel(client, { savedChatId = "", saveChatId 
   return { peer, chatId };
 }
 
-// Append-only sync: reads all BeanWorkState snapshots (+ legacy daily JSONs), CRDT-merges them
-// with local state, uploads ONE confirmed snapshot if anything changed, and only THEN prunes old copies.
+// Per-day append-only sync: stores one JSON file per day (work-YYYY-MM-DD.json) + categories.json.
+// Reads all duplicate messages for any changed/dirty day, CRDT-merges with local tasks, uploads ONE
+// confirmed JSON per changed day via sendFile, and ONLY AFTER confirmation deletes older duplicates for that day.
 export async function syncWorkWithTelegram(client, localState, {
   savedChatId = "",
   saveChatId,
-  uploadFile,
+  dirtyDays = [],
+  dirtyCategories = false,
+  syncedDayIds = {},
+  syncedCategoriesId = 0,
   today = todayKey(),
   forcePush = false,
 } = {}) {
   const { peer, chatId } = await resolveWorkChannel(client, { savedChatId, saveChatId });
-  const messages = Array.from(await client.getMessages(peer, { limit: 200 }));
+  const messages = Array.from(await client.getMessages(peer, { limit: 400 }));
 
-  const v2Messages = [];
-  const legacyDayByDate = new Map();
-  const legacyCategoryMessages = [];
+  const dayMessagesByDate = new Map();
+  const categoryMessages = [];
+  const legacyV2Messages = [];
 
   for (const message of messages) {
     if (!message?.media) continue;
     const caption = String(message.message || "").trim();
     const filename = messageFilename(message).toLowerCase();
-    if (caption === WORK_STATE_CAPTION || filename === WORK_STATE_FILENAME) {
-      v2Messages.push(message);
+    if (caption === WORK_CATEGORIES_CAPTION || filename === WORK_CATEGORIES_FILENAME) {
+      categoryMessages.push(message);
       continue;
     }
-    if (caption === "Work categories" || filename === "categories.json") {
-      legacyCategoryMessages.push(message);
+    if (caption === LEGACY_WORK_STATE_CAPTION || filename === LEGACY_WORK_STATE_FILENAME) {
+      legacyV2Messages.push(message);
       continue;
     }
     const dayMatch = caption.match(/^Work tasks (\d{4}-\d{2}-\d{2})$/) || filename.match(/^work-(\d{4}-\d{2}-\d{2})\.json$/);
     if (dayMatch) {
-      const list = legacyDayByDate.get(dayMatch[1]) || [];
+      const list = dayMessagesByDate.get(dayMatch[1]) || [];
       list.push(message);
-      legacyDayByDate.set(dayMatch[1], list);
+      dayMessagesByDate.set(dayMatch[1], list);
     }
   }
 
-  v2Messages.sort((a, b) => Number(b.id) - Number(a.id));
+  for (const rows of dayMessagesByDate.values()) rows.sort((a, b) => Number(b.id) - Number(a.id));
+  categoryMessages.sort((a, b) => Number(b.id) - Number(a.id));
+  legacyV2Messages.sort((a, b) => Number(b.id) - Number(a.id));
+
+  const dirtySet = new Set(Array.from(dirtyDays || []).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)));
   const remoteStates = [];
-  let newestV2State = null;
+  const newestRemoteTasksByDay = new Map();
+  const nextSyncedDayIds = { ...(syncedDayIds || {}) };
+  const downloadedDays = new Set();
 
-  // Read ALL recent v2 snapshots (up to 10) so concurrent saves from multiple devices NEVER lose a task.
-  for (const message of v2Messages.slice(0, 10)) {
-    const parsed = await decodeMessageJson(client, message);
-    if (parsed?.schema === WORK_STATE_SCHEMA && Array.isArray(parsed.tasks)) {
-      remoteStates.push(parsed);
-      if (!newestV2State) newestV2State = parsed;
+  // Download every day whose newest Telegram message changed, has duplicate messages to merge, is dirty, or on forcePush.
+  for (const [day, rows] of dayMessagesByDate) {
+    const newestId = Number(rows[0].id);
+    const unchanged = !forcePush && rows.length === 1 && !dirtySet.has(day) && Number(syncedDayIds?.[day] || 0) === newestId;
+    if (unchanged) {
+      nextSyncedDayIds[day] = newestId;
+      continue;
     }
+    downloadedDays.add(day);
+    let newestTasks = null;
+    for (const message of rows.slice(0, 10)) {
+      const parsed = await decodeMessageJson(client, message);
+      if (parsed?.schema === WORK_DAY_SCHEMA && Array.isArray(parsed.tasks)) {
+        const dayTasks = parsed.tasks.map((task) => ({ ...task, date: task.date || day }));
+        remoteStates.push({ schema: WORK_DAY_SCHEMA, tasks: dayTasks, categories: [] });
+        if (newestTasks === null) newestTasks = dayTasks;
+      }
+    }
+    if (newestTasks !== null) newestRemoteTasksByDay.set(day, newestTasks);
+    nextSyncedDayIds[day] = newestId;
   }
 
-  // One-time seamless import of any legacy v1 daily JSONs and categories.
-  const legacyTasks = [];
-  const legacyCategories = [];
-  if (legacyCategoryMessages.length) {
-    legacyCategoryMessages.sort((a, b) => Number(b.id) - Number(a.id));
-    const parsed = await decodeMessageJson(client, legacyCategoryMessages[0]);
-    if (parsed?.schema === "bean-work-categories-v1" && Array.isArray(parsed.categories)) {
-      legacyCategories.push(...parsed.categories);
-    }
-  }
-  if (!v2Messages.length && legacyDayByDate.size) {
-    for (const [day, rows] of legacyDayByDate) {
-      rows.sort((a, b) => Number(b.id) - Number(a.id));
-      const parsed = await decodeMessageJson(client, rows[0]);
-      if (parsed?.schema === "bean-work-day-v1" && Array.isArray(parsed.tasks)) {
-        for (const task of parsed.tasks) legacyTasks.push({ ...task, date: task.date || day });
+  // Seamless migration from any legacy single-file BeanWorkState snapshots into per-day JSON files.
+  const migratedDays = new Set();
+  if (legacyV2Messages.length) {
+    for (const message of legacyV2Messages.slice(0, 10)) {
+      const parsed = await decodeMessageJson(client, message);
+      if (parsed?.schema === LEGACY_WORK_STATE_SCHEMA && Array.isArray(parsed.tasks)) {
+        remoteStates.push(parsed);
+        for (const task of parsed.tasks) {
+          if (task?.date && /^\d{4}-\d{2}-\d{2}$/.test(task.date)) migratedDays.add(task.date);
+        }
       }
     }
   }
-  if (legacyTasks.length || legacyCategories.length) {
-    remoteStates.push({ schema: WORK_STATE_SCHEMA, tasks: legacyTasks, categories: legacyCategories });
+
+  // Download categories.json if changed, duplicated, dirty, or on forcePush.
+  let newestRemoteCategories = null;
+  let nextSyncedCategoriesId = Number(syncedCategoriesId || 0);
+  if (categoryMessages.length) {
+    const newestCatId = Number(categoryMessages[0].id);
+    const catsUnchanged = !forcePush && categoryMessages.length === 1 && !dirtyCategories && nextSyncedCategoriesId === newestCatId;
+    if (!catsUnchanged) {
+      for (const message of categoryMessages.slice(0, 5)) {
+        const parsed = await decodeMessageJson(client, message);
+        if (parsed?.schema === WORK_CATEGORIES_SCHEMA && Array.isArray(parsed.categories)) {
+          remoteStates.push({ schema: WORK_DAY_SCHEMA, tasks: [], categories: parsed.categories });
+          if (newestRemoteCategories === null) newestRemoteCategories = parsed.categories;
+        }
+      }
+    }
+    nextSyncedCategoriesId = newestCatId;
   }
 
   let merged = mergeWorkStates(localState, ...remoteStates);
   const rolled = rolloverDailyTasks(merged.tasks, today);
   if (rolled.changed) {
     merged = normalizeWorkState({ ...merged, tasks: rolled.tasks, updated_at: Date.now() });
+    for (const day of rolled.affectedDays) dirtySet.add(day);
   }
 
-  // Prune tombstones older than 30 days so the snapshot stays tiny forever.
+  // Prune tombstones older than 30 days so per-day JSONs stay lean forever.
   const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
   merged = normalizeWorkState({
     ...merged,
     tasks: merged.tasks.filter((task) => !task.deleted_at || task.deleted_at >= cutoff),
   });
 
-  const needsUpload = forcePush
-    || !newestV2State
-    || v2Messages.length > 1
-    || !statesEqual(merged, newestV2State);
+  const mergedByDay = groupTasksByDay(merged.tasks);
 
-  let uploadedMessageId = v2Messages[0] ? Number(v2Messages[0].id) : 0;
-  if (needsUpload) {
-    const payload = JSON.stringify(merged, null, 2);
-    const sent = uploadFile
-      ? await uploadFile(peer, payload)
-      : await client.sendFile(peer, {
-        file: new File([payload], WORK_STATE_FILENAME, { type: "application/json" }),
-        caption: WORK_STATE_CAPTION,
-        forceDocument: true,
-      });
-    if (!sent?.id) throw new Error("Telegram did not confirm Work sync upload.");
-    uploadedMessageId = Number(sent.id);
+  // Determine which days need a fresh per-day JSON upload.
+  const candidateDays = new Set([
+    ...mergedByDay.keys(),
+    ...dirtySet,
+    ...migratedDays,
+    ...downloadedDays,
+  ]);
+  const daysToUpload = [];
+  for (const day of [...candidateDays].sort()) {
+    const mergedTasks = mergedByDay.get(day) || [];
+    const existingMessages = dayMessagesByDate.get(day) || [];
+    if (!existingMessages.length && !mergedTasks.length) continue;
 
-    // Delete older superseded v2 snapshots ONLY AFTER the new merged snapshot is confirmed!
-    const oldIds = v2Messages.map((message) => Number(message.id)).filter((id) => id && id !== uploadedMessageId);
+    // If this day wasn't downloaded yet because it wasn't dirty/changed, check if local has tasks that aren't uploaded.
+    if (!existingMessages.length && mergedTasks.length) {
+      daysToUpload.push(day);
+      continue;
+    }
+    if (existingMessages.length > 1) {
+      daysToUpload.push(day);
+      continue;
+    }
+    if (downloadedDays.has(day)) {
+      const newestRemote = newestRemoteTasksByDay.get(day);
+      if (newestRemote === undefined || !tasksEqual(mergedTasks, newestRemote)) {
+        daysToUpload.push(day);
+      }
+      continue;
+    }
+    if (dirtySet.has(day) || migratedDays.has(day) || forcePush) {
+      daysToUpload.push(day);
+    }
+  }
+
+  const uploadedDays = [];
+  for (const day of daysToUpload) {
+    const dayTasks = mergedByDay.get(day) || [];
+    const payload = JSON.stringify(buildDayPayload(day, dayTasks), null, 2);
+    const sent = await client.sendFile(peer, {
+      file: new File([payload], dayFilename(day), { type: "application/json" }),
+      caption: dayCaption(day),
+      forceDocument: true,
+    });
+    if (!sent?.id) throw new Error(`Telegram did not confirm Work sync upload for ${day}.`);
+    const uploadedId = Number(sent.id);
+    nextSyncedDayIds[day] = uploadedId;
+    uploadedDays.push(day);
+
+    // Delete older superseded JSON files for THIS day ONLY AFTER the new file is confirmed!
+    const oldIds = (dayMessagesByDate.get(day) || [])
+      .map((message) => Number(message.id))
+      .filter((id) => id && id !== uploadedId);
     if (oldIds.length) {
       await client.deleteMessages(peer, oldIds, { revoke: true }).catch((error) => {
-        console.warn("Could not prune superseded Work snapshots", error);
+        console.warn(`Could not prune superseded Work JSON for ${day}`, error);
       });
     }
   }
 
-  return { state: merged, chatId, uploaded: needsUpload, messageId: uploadedMessageId };
+  // Sync categories.json when changed, duplicated, or newly created.
+  let uploadedCategories = false;
+  const needsCategoriesUpload = (
+    categoryMessages.length > 1
+    || (merged.categories.length > 0 && !categoryMessages.length)
+    || (newestRemoteCategories !== null && !categoriesEqual(merged.categories, newestRemoteCategories))
+    || (dirtyCategories && merged.categories.length > 0)
+  );
+  if (needsCategoriesUpload) {
+    const payload = JSON.stringify({
+      schema: WORK_CATEGORIES_SCHEMA,
+      updated_at: Date.now(),
+      categories: merged.categories,
+    }, null, 2);
+    const sent = await client.sendFile(peer, {
+      file: new File([payload], WORK_CATEGORIES_FILENAME, { type: "application/json" }),
+      caption: WORK_CATEGORIES_CAPTION,
+      forceDocument: true,
+    });
+    if (!sent?.id) throw new Error("Telegram did not confirm Work categories upload.");
+    const uploadedCatId = Number(sent.id);
+    nextSyncedCategoriesId = uploadedCatId;
+    uploadedCategories = true;
+
+    const oldCatIds = categoryMessages
+      .map((message) => Number(message.id))
+      .filter((id) => id && id !== uploadedCatId);
+    if (oldCatIds.length) {
+      await client.deleteMessages(peer, oldCatIds, { revoke: true }).catch((error) => {
+        console.warn("Could not prune superseded Work categories JSON", error);
+      });
+    }
+  }
+
+  // Prune legacy BeanWorkState snapshots ONLY AFTER all per-day JSONs are safely uploaded.
+  if (legacyV2Messages.length) {
+    const legacyIds = legacyV2Messages.map((message) => Number(message.id)).filter(Boolean);
+    if (legacyIds.length) {
+      await client.deleteMessages(peer, legacyIds, { revoke: true }).catch((error) => {
+        console.warn("Could not prune migrated legacy Work snapshot", error);
+      });
+    }
+  }
+
+  return {
+    state: merged,
+    chatId,
+    uploaded: uploadedDays.length > 0 || uploadedCategories,
+    uploadedDays,
+    uploadedCategories,
+    syncedDayIds: nextSyncedDayIds,
+    syncedCategoriesId: nextSyncedCategoriesId,
+  };
 }
