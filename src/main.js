@@ -1615,7 +1615,7 @@ async function startLikes(account) {
   }
   const session = { client, peer, jsonPeer, read, update, index, move, cleanup };
   likesSession = session;
-  $("#syncLikes").disabled = false;
+  setTabSyncing("likes", false);
   likesStatus = "Saved locally";
   applyLikes(initial);
 }
@@ -1652,9 +1652,9 @@ function syncLikes(full = false, edited = false) {
     session.full ||= full;
     return session.running;
   }
-  $("#syncLikes").disabled = true;
-  $("#syncLikes").textContent = "Syncing…";
+  setTabSyncing("likes", true);
   likesStatus = "Syncing with Telegram…";
+  if (state.activeTab === "likes") render(false, true);
   session.running = (async () => {
     try {
       let data;
@@ -1676,15 +1676,14 @@ function syncLikes(full = false, edited = false) {
     } catch (error) {
       console.warn("Likes sync failed", error);
       if (session === likesSession) {
-        likesStatus = "Sync failed · tap Sync likes to retry";
-        if (edited) showActionToast("Likes saved locally. Retry from Likes → Sync likes.", "error");
+        likesStatus = "Sync failed · tap Sync to retry";
+        if (edited) showActionToast("Likes saved locally. Tap Sync in Likes to retry.", "error");
       }
       return false;
     } finally {
       session.running = null;
       if (session === likesSession) {
-        $("#syncLikes").disabled = false;
-        $("#syncLikes").textContent = "Sync likes";
+        setTabSyncing("likes", false);
         render();
       }
     }
@@ -2661,6 +2660,46 @@ if (state.activeTab === "work") {
   $("#query").placeholder = WORK_SEARCH_PLACEHOLDER;
 }
 
+const tabSyncing = {
+  gallery: false,
+  likes: false,
+  work: false,
+  hidden: false,
+  recycleBin: false,
+};
+const SYNC_LABELS = {
+  gallery: "Sync gallery with Telegram",
+  likes: "Sync likes with Telegram",
+  work: "Sync Work tasks with Telegram",
+  hidden: "Sync hidden files with Telegram",
+  recycleBin: "Refresh recycle bin",
+};
+
+function updateSyncButtonUi() {
+  const btn = $("#sync");
+  const icon = $("#syncIcon");
+  if (!btn) return;
+  const tab = state.activeTab || "gallery";
+  const busy = Boolean(tabSyncing[tab]);
+  btn.disabled = busy;
+  btn.classList.toggle("is-syncing", busy);
+  const label = SYNC_LABELS[tab] || SYNC_LABELS.gallery;
+  btn.title = busy ? `${label} (in progress)` : label;
+  btn.setAttribute("aria-label", label);
+  if (icon) {
+    const wanted = busy ? "/general/mr-bean-sync-v2.gif" : "/general/sync-icon.png";
+    if (icon.dataset.syncRole !== wanted) {
+      icon.dataset.syncRole = wanted;
+      icon.src = wanted;
+    }
+  }
+}
+
+function setTabSyncing(tab, busy) {
+  tabSyncing[tab] = Boolean(busy);
+  updateSyncButtonUi();
+}
+
 function setActiveTab(nextTab) {
   const prevTab = state.activeTab;
   if (prevTab === "work" && nextTab !== "work") {
@@ -2674,6 +2713,7 @@ function setActiveTab(nextTab) {
   }
   state.activeTab = nextTab;
   persistActiveTab(nextTab);
+  updateSyncButtonUi();
 }
 
 function render(reset = false, preserveCount = false, quiet = false) {
@@ -2683,8 +2723,7 @@ function render(reset = false, preserveCount = false, quiet = false) {
   $("#openWork").classList.toggle("active", onWork);
   $("#openWork").setAttribute("aria-selected", String(onWork));
   $("#query").placeholder = onWork ? WORK_SEARCH_PLACEHOLDER : GALLERY_SEARCH_PLACEHOLDER;
-  $("#sync").title = onWork ? "Sync Work tasks with Telegram" : "Sync latest and history";
-  $("#sync").setAttribute("aria-label", onWork ? "Sync Work tasks with Telegram" : "Sync latest and history");
+  updateSyncButtonUi();
 
   if (onWork) {
     if (quiet) return;
@@ -2696,7 +2735,6 @@ function render(reset = false, preserveCount = false, quiet = false) {
     $("#galleryTab").setAttribute("aria-selected", "false");
     $("#likesTab").classList.remove("active");
     $("#likesTab").setAttribute("aria-selected", "false");
-    $("#syncLikes").classList.add("hidden");
     state.selectedFileIds.clear();
     state.selectMode = false;
     updateSelectionUi();
@@ -2804,7 +2842,6 @@ function render(reset = false, preserveCount = false, quiet = false) {
   state.rendered = matches.length;
   $("#sentinel").classList.add("hidden");
   $("#galleryTab").classList.toggle("active", state.activeTab === "gallery");
-  $("#syncLikes").classList.toggle("hidden", state.activeTab !== "likes");
   $("#likesTab").classList.toggle("active", state.activeTab === "likes");
   $("#galleryTab").setAttribute("aria-selected", String(state.activeTab === "gallery"));
   $("#likesTab").setAttribute("aria-selected", String(state.activeTab === "likes"));
@@ -2815,7 +2852,7 @@ function render(reset = false, preserveCount = false, quiet = false) {
   $("#settingsHiddenCount").textContent = String(state.hiddenFiles.length);
   if (!quiet) renderFolders();
   updateSelectionUi();
-  if (!quiet && !state.working) say(state.activeTab === "likes"
+  if (!quiet && !(state.activeTab === "gallery" && state.working)) say(state.activeTab === "likes"
     ? `${matches.length.toLocaleString()} liked files · ${likesStatus}.`
     : state.activeTab === "hidden" ? `${matches.length.toLocaleString()} hidden files · saved in your Telegram Hidden channel.`
     : state.activeTab === "recycleBin" ? `${matches.length.toLocaleString()} deleted files · saved in your Telegram Delete channel.`
@@ -2826,15 +2863,17 @@ async function syncHistory() {
   if (!state.client || state.working) return;
   const previousFileIds = new Set(state.files.map((file) => file.file_id));
   const hadCompletedHistory = state.historyComplete;
-  state.working = true; $("#sync").disabled = true; $("#syncIcon").src = "/general/mr-bean-sync-v2.gif";
+  const sayGallery = (text) => { if (state.activeTab === "gallery") say(text); };
+  state.working = true;
+  setTabSyncing("gallery", true);
   try {
     let latestImported = 0;
-    say("Syncing folder channels and Likes…");
+    sayGallery("Syncing folder channels and Likes…");
     try { await syncFoldersChannel(); }
     catch (error) { console.warn("Folder-channel manual sync failed", error); }
     const likesOk = await syncLikes();
     await syncCardPreviews(true);
-    say("Checking recent JSON manifests…");
+    sayGallery("Checking recent JSON manifests…");
     const recentMessages = Array.from(await state.client.getMessages(state.jsonPeer, { limit: 60 }));
     latestImported = await processJsonMessages(recentMessages.slice().reverse());
     await loadLocalFiles();
@@ -2853,7 +2892,7 @@ async function syncHistory() {
       try { imported += await processJsonMessages(messages); }
       catch (error) { console.warn(`Manifest page failed and will retry`, error); throw error; }
       cursor = nextCursor; await setMeta("historyCursor", cursor); await setMeta("historyScanned", scanned); await setMeta("historyImported", imported);
-      say(`Reading JSON chat…\n${scanned.toLocaleString()} messages scanned · ${imported.toLocaleString()} manifests parsed`);
+      sayGallery(`Reading JSON chat…\n${scanned.toLocaleString()} messages scanned · ${imported.toLocaleString()} manifests parsed`);
       if (scanned <= HISTORY_PAGE || scanned % (HISTORY_PAGE * 10) < messages.length) await loadLocalFiles();
       if (messages.length < HISTORY_PAGE) { await setMeta("historyComplete", true); break; }
       await new Promise((resolve) => setTimeout(resolve, 180));
@@ -2863,10 +2902,11 @@ async function syncHistory() {
     await refreshUploadDates();
     await repairHomeIndex();
     if (hadCompletedHistory) showNewItemsSuggestion(previousFileIds);
-    say(`Sync complete · folder channels and JSON checked · ${likesOk ? "Likes synced" : "Likes sync pending"} · ${latestImported.toLocaleString()} recent manifests updated · ${scanned.toLocaleString()} history messages scanned · ${imported.toLocaleString()} older manifests parsed · saved in this browser.`);
-  } catch (error) { await loadLocalFiles(); say(`Sync paused: ${error.message}\nClick Sync latest + history to resume.`); }
+    sayGallery(`Sync complete · folder channels and JSON checked · ${likesOk ? "Likes synced" : "Likes sync pending"} · ${latestImported.toLocaleString()} recent manifests updated · ${scanned.toLocaleString()} history messages scanned · ${imported.toLocaleString()} older manifests parsed · saved in this browser.`);
+  } catch (error) { await loadLocalFiles(); sayGallery(`Sync paused: ${error.message}\nTap Sync to resume.`); }
   finally {
-    state.working = false; $("#sync").disabled = false; $("#syncIcon").src = "/general/sync-icon.png";
+    state.working = false;
+    setTabSyncing("gallery", false);
     scrollObserver.unobserve($("#sentinel")); scrollObserver.observe($("#sentinel"));
   }
 }
@@ -3578,12 +3618,39 @@ $("#loginForm").addEventListener("submit", async (event) => {
   finally { $("#connect").disabled = false; }
 });
 $("#sync").addEventListener("click", async () => {
+  const targetTab = state.activeTab || "gallery";
   if (!state.client) {
     const ok = await retryTelegramConnection({ showProgress: true });
     if (!ok) return;
   }
-  if (state.activeTab === "work") void work.syncFromToolbar();
-  else void syncHistory();
+  if (targetTab === "work") {
+    void work.syncFromToolbar();
+    return;
+  }
+  if (targetTab === "likes") {
+    void syncLikes(true).then((ok) => {
+      showActionToast(ok ? "Likes synced with Telegram." : "Likes sync incomplete. Retry when connected.", ok ? "success" : "error");
+    });
+    return;
+  }
+  if (targetTab === "hidden") {
+    if (tabSyncing.hidden) return;
+    setTabSyncing("hidden", true);
+    void syncHidden()
+      .then(loadLocalFiles)
+      .then(() => showActionToast("Hidden files synced with Telegram."))
+      .catch((error) => showActionToast("Hidden sync failed. " + error.message, "error"))
+      .finally(() => setTabSyncing("hidden", false));
+    return;
+  }
+  if (targetTab === "recycleBin") {
+    if (tabSyncing.recycleBin) return;
+    setTabSyncing("recycleBin", true);
+    void Promise.resolve(loadRecycleBin())
+      .finally(() => setTabSyncing("recycleBin", false));
+    return;
+  }
+  void syncHistory();
 });
 const checkFrontendUpdate = bindFrontendUpdate({
   busy: () => state.working || state.backupActionInProgress || originalDownloads.size || largeDownloads.size ||
@@ -3770,10 +3837,6 @@ $("#openWork").addEventListener("click", () => {
   updateSelectionUi();
   render(true);
   void work.sync(false);
-});
-$("#syncLikes").addEventListener("click", async () => {
-  const ok = await syncLikes(true);
-  showActionToast(ok ? "Likes synced with Telegram." : "Likes sync incomplete. Retry when connected.", ok ? "success" : "error");
 });
 async function catchUpIfSyncDue() {
   if (!state.client || !state.jsonPeer || state.working || !pwaRegistration?.periodicSync) return;
@@ -4481,6 +4544,7 @@ const work = initWork({
   },
   toast: showActionToast,
   onStatus: (text) => { if (state.activeTab === "work") say(text); },
+  onSyncStateChange: (busy) => setTabSyncing("work", busy),
 });
 
 cacheWaitingGif().catch((error) => console.warn("Waiting GIF could not be saved in IndexedDB", error));

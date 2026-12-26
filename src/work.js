@@ -64,6 +64,7 @@ export function initWork({
   uploadToBin,
   toast,
   onStatus,
+  onSyncStateChange,
 }) {
   const ctx = {
     accountId: "default",
@@ -708,18 +709,14 @@ export function initWork({
   }
 
   async function syncFromToolbar() {
-    const syncBtn = $("#sync");
-    const syncIcon = $("#syncIcon");
-    if (syncBtn) syncBtn.disabled = true;
-    if (syncIcon) syncIcon.src = "/general/mr-bean-sync-v2.gif";
+    onSyncStateChange?.(true);
     onStatus?.("Syncing Work daily JSONs with Telegram…");
     try {
       const ok = await syncNow(true);
       if (isActive?.()) onStatus?.(ok ? statusText() : "Work sync incomplete. Retry when connected.");
       if (ok) toast?.("Work tasks synced with Telegram.");
     } finally {
-      if (syncBtn) syncBtn.disabled = false;
-      if (syncIcon) syncIcon.src = "/general/sync-icon.png";
+      onSyncStateChange?.(false);
     }
   }
 

@@ -337,7 +337,6 @@ export function installPressMotion() {
   const pressSelector = [
     ".view-tab",
     "#sync",
-    "#syncLikes",
     ".settings-toggle",
     ".media-menu-toggle",
     ".folder-item",

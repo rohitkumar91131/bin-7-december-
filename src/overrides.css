@@ -11,7 +11,6 @@
 @media(min-width:561px){
   #toolbar{align-items:end;gap:12px;padding:16px}
   #toolbar .view-tabs{align-self:end}
-  #toolbar #syncLikes{align-self:end;height:44px;padding:0 14px;white-space:nowrap}
   #toolbar #sync{align-self:end}
 }
 @media(max-width:560px){
@@ -22,7 +21,6 @@
   .gallery-date-caption{display:none}
   #toolbar #galleryDateBtn{min-width:96px;height:34px;min-height:34px;padding:0 9px;border-radius:8px;font-size:12.5px}
   #toolbar .view-tabs{grid-column:1;grid-row:2;justify-self:start}
-  #toolbar #syncLikes{grid-column:2;grid-row:2;justify-self:end;height:44px;max-width:100%;padding:0 10px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #toolbar #sync{grid-column:3;grid-row:2;width:44px;min-width:44px;height:44px}
   #toolbar #sync img{width:40px;height:32px}
   #toolbar #selectionCount,#toolbar #selectAllResults,#toolbar #selectionActions{grid-column:1/-1}
