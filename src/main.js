@@ -24,6 +24,7 @@ import {
   installPressMotion,
 } from "./motion.js";
 import { initWork } from "./work.js";
+import { getBeanDatePicker } from "./custom-pickers.js";
 import "./style.css";
 import "./overrides.css";
 
@@ -3658,6 +3659,20 @@ $("#query").addEventListener("input", () => {
   savedGalleryQuery = $("#query").value;
   persistSearchQuery($("#query").value);
   render(true);
+});
+$("#galleryDateBtn")?.addEventListener("click", () => {
+  closeSettingsMenu();
+  closeMediaMenu();
+  const picker = getBeanDatePicker();
+  picker?.open({
+    value: $("#galleryDate").value,
+    title: state.activeTab === "work" ? "Work date" : "Gallery date",
+    showDots: state.activeTab === "work",
+    onSelect(iso) {
+      $("#galleryDate").value = iso;
+      $("#galleryDate").dispatchEvent(new Event("change", { bubbles: true }));
+    },
+  });
 });
 $("#galleryDate").addEventListener("change", () => {
   updateGalleryDateLabel();

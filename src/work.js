@@ -8,6 +8,7 @@ import {
   todayKey,
 } from "./work-sync.js";
 import { openModal, closeModal, animateLikePop } from "./motion.js";
+import { createCustomSelect, getBeanDatePicker, closeAllCustomSelects, formatSlashDate } from "./custom-pickers.js";
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -164,34 +165,85 @@ export function initWork({
     if (badge) badge.textContent = String(pendingToday || totalPending);
   }
 
+  const STATUS_OPTIONS = [
+    { value: "pending", label: "Pending", icon: WORK_ICONS.today },
+    { value: "in_progress", label: "In progress", icon: WORK_ICONS.daily },
+    { value: "completed", label: "Completed", icon: WORK_ICONS.done },
+  ];
+
+  const datePicker = getBeanDatePicker({
+    getHighlightDates: () => activeTasks()
+      .filter((task) => task.status !== "completed" && task.date)
+      .map((task) => task.date),
+  });
+
+  function setDetailDate(iso) {
+    const clean = /^\d{4}-\d{2}-\d{2}$/.test(String(iso || "")) ? String(iso) : selectedDate();
+    const input = $("#workDetailDate");
+    const label = $("#workDetailDateValue");
+    if (input) input.value = clean;
+    if (label) label.textContent = formatSlashDate(clean);
+  }
+
+  const filterTagSelect = createCustomSelect({
+    trigger: $("#workCategoryBtn"),
+    menu: $("#workCategoryMenu"),
+    hiddenInput: $("#workCategoryFilter"),
+    defaultIcon: WORK_ICONS.tag,
+    onSelect(value) {
+      ctx.categoryFilter = value;
+      render(true);
+    },
+  });
+
+  const detailStatusSelect = createCustomSelect({
+    trigger: $("#workDetailStatusBtn"),
+    menu: $("#workDetailStatusMenu"),
+    hiddenInput: $("#workDetailStatus"),
+    defaultIcon: WORK_ICONS.today,
+  });
+  detailStatusSelect?.setOptions(STATUS_OPTIONS, "pending");
+
+  const detailTagSelect = createCustomSelect({
+    trigger: $("#workDetailCategoryBtn"),
+    menu: $("#workDetailCategoryMenu"),
+    hiddenInput: $("#workDetailCategory"),
+    defaultIcon: WORK_ICONS.tag,
+    allowCreate: true,
+    createPlaceholder: "New tag name…",
+    onCreate(name) {
+      return addCategory(name);
+    },
+  });
+
   function fillCategorySelects(selectedDetail = null) {
     const categories = ctx.state.categories;
-    for (const [id, includeAll, includeAdd] of [
-      ["#workCategoryFilter", true, false],
-      ["#workDetailCategory", false, true],
-    ]) {
-      const select = $(id);
-      if (!select) continue;
-      const previous = id === "#workDetailCategory" && selectedDetail !== null ? selectedDetail : select.value;
-      select.replaceChildren();
-      const first = document.createElement("option");
-      first.value = "";
-      first.textContent = includeAll ? "All tags" : "No tag";
-      select.append(first);
-      for (const category of categories) {
-        const option = document.createElement("option");
-        option.value = category;
-        option.textContent = category;
-        select.append(option);
-      }
-      if (includeAdd) {
-        const add = document.createElement("option");
-        add.value = "__add__";
-        add.textContent = "+ New tag…";
-        select.append(add);
-      }
-      select.value = categories.includes(previous) ? previous : "";
+    const allActive = activeTasks();
+    const countByTag = new Map();
+    for (const task of allActive) {
+      if (task.category) countByTag.set(task.category, (countByTag.get(task.category) || 0) + 1);
     }
+
+    const filterOpts = [
+      { value: "", label: "All tags", icon: WORK_ICONS.tag, count: allActive.length },
+      ...categories.map((cat) => ({
+        value: cat,
+        label: cat,
+        icon: WORK_ICONS.tag,
+        count: countByTag.get(cat) || 0,
+      })),
+    ];
+    if (ctx.categoryFilter && !categories.includes(ctx.categoryFilter)) ctx.categoryFilter = "";
+    filterTagSelect?.setOptions(filterOpts, ctx.categoryFilter);
+
+    const detailOpts = [
+      { value: "", label: "No tag", icon: WORK_ICONS.tag },
+      ...categories.map((cat) => ({ value: cat, label: cat, icon: WORK_ICONS.tag })),
+    ];
+    const nextDetail = selectedDetail !== null
+      ? (categories.includes(selectedDetail) ? selectedDetail : "")
+      : detailTagSelect?.getValue();
+    detailTagSelect?.setOptions(detailOpts, nextDetail);
   }
 
   function addCategory(name) {
@@ -532,13 +584,14 @@ export function initWork({
   }
 
   function openCreate() {
+    closeAllCustomSelects();
     ctx.currentId = null;
     ctx.draftAttachments = [];
     setModalMode("create");
     const titleInput = $("#workDetailTitle");
     titleInput.value = "";
-    $("#workDetailDate").value = selectedDate();
-    $("#workDetailStatus").value = "pending";
+    setDetailDate(selectedDate());
+    detailStatusSelect?.setValue("pending", false);
     $("#workDetailDaily").checked = false;
     $("#workDetailNotes").value = "";
     fillCategorySelects(ctx.categoryFilter || "");
@@ -548,14 +601,15 @@ export function initWork({
   }
 
   function openDetail(taskId) {
+    closeAllCustomSelects();
     const task = ctx.state.tasks.find((item) => item.id === taskId && !item.deleted_at);
     if (!task) return;
     ctx.currentId = task.id;
     ctx.draftAttachments = [];
     setModalMode("edit");
     $("#workDetailTitle").value = task.title;
-    $("#workDetailDate").value = task.date || selectedDate();
-    $("#workDetailStatus").value = task.status || "pending";
+    setDetailDate(task.date || selectedDate());
+    detailStatusSelect?.setValue(task.status || "pending", false);
     $("#workDetailDaily").checked = Boolean(task.daily);
     $("#workDetailNotes").value = task.notes || "";
     fillCategorySelects(task.category || "");
@@ -682,19 +736,20 @@ export function initWork({
   }
 
   $("#workFab")?.addEventListener("click", openCreate);
-  $("#workCategoryFilter")?.addEventListener("change", (event) => {
-    ctx.categoryFilter = event.currentTarget.value;
-    render(true);
-  });
-
-  $("#workDetailCategory")?.addEventListener("change", (event) => {
-    if (event.currentTarget.value !== "__add__") return;
-    const created = addCategory(window.prompt("New tag name:"));
-    event.currentTarget.value = created || "";
+  $("#workDetailDateBtn")?.addEventListener("click", () => {
+    datePicker?.open({
+      value: $("#workDetailDate").value || selectedDate(),
+      title: "Task date",
+      showDots: true,
+      onSelect(iso) {
+        setDetailDate(iso);
+      },
+    });
   });
 
   document.querySelectorAll("[data-work-view]").forEach((button) => {
     button.addEventListener("click", () => {
+      closeAllCustomSelects();
       ctx.view = button.dataset.workView;
       render(true);
     });
@@ -709,9 +764,15 @@ export function initWork({
     if (open) openDetail(open.dataset.workOpen);
   });
 
-  $("#closeWorkDetail")?.addEventListener("click", () => closeModal($("#workDetailModal")));
+  $("#closeWorkDetail")?.addEventListener("click", () => {
+    closeAllCustomSelects(null);
+    closeModal($("#workDetailModal"));
+  });
   $("#workDetailModal")?.addEventListener("click", (event) => {
-    if (event.target.id === "workDetailModal") closeModal($("#workDetailModal"));
+    if (event.target.id === "workDetailModal") {
+      closeAllCustomSelects(null);
+      closeModal($("#workDetailModal"));
+    }
   });
   $("#workDetailDelete")?.addEventListener("click", () => {
     if (ctx.currentId) deleteTask(ctx.currentId);

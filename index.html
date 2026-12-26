@@ -39,7 +39,7 @@
   <main>
     <section id="toolbar" class="panel hidden">
       <div class="search">
-        <div id="searchHeading"><label for="query">Search</label><label class="gallery-date-filter" for="galleryDate"><span class="gallery-date-caption">Date</span><span id="galleryDateValue" class="gallery-date-value" aria-hidden="true"></span><input id="galleryDate" type="date" aria-label="Show gallery files uploaded on this date"></label></div>
+        <div id="searchHeading"><label for="query">Search</label><div class="gallery-date-filter"><span class="gallery-date-caption">Date</span><button id="galleryDateBtn" class="gallery-date-trigger secondary" type="button" aria-label="Choose date"><img class="work-meta-icon" src="/work/work-upcoming-icon.png" alt=""><span id="galleryDateValue" class="gallery-date-value"></span></button><input id="galleryDate" type="hidden"></div></div>
         <input id="query" type="search" placeholder="File name or folder path · photo / video / PDF / HTML / CSV">
       </div>
       <div class="view-tabs" role="tablist" aria-label="Gallery views">
@@ -72,7 +72,15 @@
         <button type="button" class="secondary" data-work-view="done" role="tab" aria-selected="false"><img class="work-pill-icon" src="/work/work-done-icon.png" alt=""><span>Done</span></button>
       </div>
       <div class="work-filters">
-        <label class="work-tag-wrap work-filter-tag-wrap"><img class="work-inline-icon" src="/work/work-tag-icon.png" alt=""><select id="workCategoryFilter" aria-label="Filter by tag"><option value="">All tags</option></select></label>
+        <div class="work-select work-filter-tag-wrap">
+          <button id="workCategoryBtn" class="work-select-trigger secondary" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Filter by tag">
+            <img class="work-select-icon work-inline-icon" src="/work/work-tag-icon.png" alt="">
+            <span class="work-select-label">All tags</span>
+            <svg class="work-select-caret" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div id="workCategoryMenu" class="work-select-menu hidden"></div>
+          <input id="workCategoryFilter" type="hidden" value="">
+        </div>
         <span id="workSyncStatus" class="sub work-sync-pill" aria-live="polite">Ready</span>
       </div>
       <div id="workList" class="work-list"></div>
@@ -152,15 +160,38 @@
       <form id="workDetailForm" class="work-detail-form">
         <label>Title<input id="workDetailTitle" type="text" required placeholder="Task title"></label>
         <div class="work-detail-grid work-detail-grid-3">
-          <label>Date<input id="workDetailDate" type="date"></label>
-          <label>Status
-            <select id="workDetailStatus">
-              <option value="pending">Pending</option>
-              <option value="in_progress">In progress</option>
-              <option value="completed">Completed</option>
-            </select>
-          </label>
-          <label>Tag<select id="workDetailCategory"><option value="">No tag</option></select></label>
+          <div class="work-field">
+            <span class="work-field-label">Date</span>
+            <button id="workDetailDateBtn" class="work-select-trigger secondary" type="button" aria-label="Choose task date">
+              <img class="work-select-icon work-meta-icon" src="/work/work-upcoming-icon.png" alt="">
+              <span id="workDetailDateValue" class="work-select-label"></span>
+            </button>
+            <input id="workDetailDate" type="hidden">
+          </div>
+          <div class="work-field">
+            <span class="work-field-label">Status</span>
+            <div class="work-select">
+              <button id="workDetailStatusBtn" class="work-select-trigger secondary" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Task status">
+                <img class="work-select-icon work-meta-icon hidden" src="" alt="">
+                <span class="work-select-label">Pending</span>
+                <svg class="work-select-caret" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <div id="workDetailStatusMenu" class="work-select-menu hidden"></div>
+              <input id="workDetailStatus" type="hidden" value="pending">
+            </div>
+          </div>
+          <div class="work-field">
+            <span class="work-field-label">Tag</span>
+            <div class="work-select">
+              <button id="workDetailCategoryBtn" class="work-select-trigger secondary" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Task tag">
+                <img class="work-select-icon work-meta-icon" src="/work/work-tag-icon.png" alt="">
+                <span class="work-select-label">No tag</span>
+                <svg class="work-select-caret" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <div id="workDetailCategoryMenu" class="work-select-menu hidden"></div>
+              <input id="workDetailCategory" type="hidden" value="">
+            </div>
+          </div>
         </div>
         <label class="work-daily-toggle"><input id="workDetailDaily" type="checkbox"><img class="work-inline-icon" src="/work/work-daily-icon.png" alt=""><span>Repeat daily (auto-resets each morning)</span></label>
         <label>Notes<textarea id="workDetailNotes" rows="5" placeholder="Add notes or numbered steps (1. …)"></textarea></label>
@@ -177,6 +208,32 @@
           <button id="workDetailSave" type="submit"><img class="work-btn-icon" src="/work/work-done-icon.png" alt=""><span>Save task</span></button>
         </div>
       </form>
+    </section>
+  </div>
+  <div id="beanDateModal" class="veil hidden">
+    <section class="modalbox bean-cal-modal" role="dialog" aria-modal="true" aria-labelledby="beanDateHeading">
+      <div class="modalbar bean-cal-bar">
+        <div class="bean-cal-title-wrap">
+          <img class="work-inline-icon" src="/work/work-upcoming-icon.png" alt="">
+          <div>
+            <div id="beanDateHeading" class="bean-cal-kicker">Select date</div>
+            <strong id="beanDateSelected" class="bean-cal-selected"></strong>
+          </div>
+        </div>
+        <button id="closeBeanDate" class="secondary" type="button">Close</button>
+      </div>
+      <div id="beanDateQuick" class="bean-cal-quick">
+        <button type="button" class="secondary" data-date-offset="-1">Yesterday</button>
+        <button type="button" class="secondary" data-date-offset="0"><img class="work-meta-icon" src="/work/work-today-icon.png" alt=""><span>Today</span></button>
+        <button type="button" class="secondary" data-date-offset="1">Tomorrow</button>
+      </div>
+      <div class="bean-cal-nav">
+        <button id="beanDatePrev" class="bean-cal-arrow secondary" type="button" aria-label="Previous month">‹</button>
+        <strong id="beanDateMonthLabel" class="bean-cal-month"></strong>
+        <button id="beanDateNext" class="bean-cal-arrow secondary" type="button" aria-label="Next month">›</button>
+      </div>
+      <div id="beanDateWeekdays" class="bean-cal-weekdays" aria-hidden="true"></div>
+      <div id="beanDateGrid" class="bean-cal-grid"></div>
     </section>
   </div>
   <div id="actionToast" class="action-toast hidden" role="status" aria-live="polite"></div>

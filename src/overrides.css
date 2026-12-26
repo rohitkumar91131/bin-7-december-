@@ -4,9 +4,10 @@
 .activity{display:grid;justify-items:center;width:100%;text-align:center}.activity .status{min-width:0;max-width:100%;overflow-wrap:anywhere;margin:10px 0 12px;font-size:15px;text-align:center}.waiting{width:100px;height:100px;object-fit:contain;border-radius:12px;margin:0 auto 14px}.modal-waiting{margin:12px auto}
 .head{max-width:1500px;margin:0 auto;padding:0 clamp(16px,4vw,52px)}.activity.is-loading{position:fixed;inset:0;z-index:4;display:flex;flex-direction:column;justify-content:center;align-items:center;background:#111318f2;text-align:center;padding:24px}.activity.is-loading .status{margin:0 0 16px;font-size:16px}.activity.is-loading .waiting{margin:0}
 #toolbar{position:sticky;top:var(--music-player-height, 0px);z-index:3;background:var(--sticky-bg);box-shadow:0 8px 20px #0003}
-#galleryDate{min-height:40px;background:#101218;color:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit}
 .gallery-date-filter{display:flex;flex-direction:column;gap:5px;color:var(--muted);font-size:12px;white-space:nowrap}
-.gallery-date-value{display:none}
+#toolbar #galleryDateBtn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:7px 11px;background:var(--input-bg,#101218);color:var(--text,#fff);border:1px solid var(--line);border-radius:9px;font:inherit;font-size:13px;font-weight:600;white-space:nowrap;box-shadow:none}
+#toolbar #galleryDateBtn:hover{border-color:var(--accent);background:var(--input-bg,#101218)}
+.gallery-date-value{display:inline;white-space:nowrap}
 @media(min-width:561px){
   #toolbar{align-items:end;gap:12px;padding:16px}
   #toolbar .view-tabs{align-self:end}
@@ -17,10 +18,9 @@
   #toolbar{display:grid;grid-template-columns:auto minmax(0,1fr) 44px;align-items:center;gap:8px}
   #toolbar .search{grid-column:1/-1;min-width:0;width:100%}
   #searchHeading{width:100%;min-height:34px}
-  #searchHeading .gallery-date-filter{position:relative;display:flex;align-items:center;justify-content:center;flex:none;min-width:84px;height:34px;margin-left:auto;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:#101218;color:#fff;font-size:13px}
+  #searchHeading .gallery-date-filter{display:flex;align-items:center;flex:none;margin-left:auto}
   .gallery-date-caption{display:none}
-  .gallery-date-value{display:block;white-space:nowrap}
-  #galleryDate{position:absolute;inset:0;width:100%;height:100%;min-height:0;padding:0;border:0;opacity:0.01;cursor:pointer}
+  #toolbar #galleryDateBtn{min-width:96px;height:34px;min-height:34px;padding:0 9px;border-radius:8px;font-size:12.5px}
   #toolbar .view-tabs{grid-column:1;grid-row:2;justify-self:start}
   #toolbar #syncLikes{grid-column:2;grid-row:2;justify-self:end;height:44px;max-width:100%;padding:0 10px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   #toolbar #sync{grid-column:3;grid-row:2;width:44px;min-width:44px;height:44px}
@@ -429,9 +429,157 @@ button, .view-tab, .folder-item, .settings-menu button, .media-menu button, .sel
 .work-detail-footer button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 112px; }
 .work-detail-footer.is-create { justify-content: flex-end; }
 
+.work-field { display: grid; gap: 5px; min-width: 0; }
+.work-field-label { color: var(--muted); font-size: 12px; }
+.work-select { position: relative; min-width: 0; }
+#workPanel .work-select-trigger,
+#workDetailModal .work-select-trigger {
+  display: inline-flex; align-items: center; gap: 8px;
+  width: 100%; min-width: 0; min-height: 38px; padding: 6px 11px;
+  border-radius: 10px; border: 1px solid var(--line);
+  background: var(--input-bg, #101218); color: var(--text, #f4f5f8);
+  font-size: 13px; font-weight: 550; text-align: left; box-shadow: none;
+}
+#workPanel .work-select-trigger:hover,
+#workDetailModal .work-select-trigger:hover,
+#workPanel .work-select-trigger.is-open,
+#workDetailModal .work-select-trigger.is-open {
+  border-color: var(--accent);
+  background: var(--input-bg, #101218);
+}
+.work-select-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-select-caret {
+  flex: none; color: var(--muted);
+  transition: transform .18s var(--motion-ease), color .18s ease;
+}
+.work-select-trigger.is-open .work-select-caret { transform: rotate(180deg); color: var(--accent); }
+.work-select-menu {
+  position: absolute; left: 0; top: calc(100% + 6px); z-index: 22;
+  min-width: max(100%, 200px); max-width: min(290px, calc(100vw - 32px));
+  padding: 6px; border-radius: 14px;
+  background: var(--panel); border: 1px solid var(--control-line, var(--line));
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.54);
+}
+.work-select-menu.open-up { top: auto; bottom: calc(100% + 6px); }
+.work-select-menu.hidden { display: none !important; }
+.work-select-list {
+  display: grid; gap: 3px; max-height: 220px; overflow-y: auto;
+}
+#workPanel .work-select-option,
+#workDetailModal .work-select-option {
+  display: flex; align-items: center; gap: 9px;
+  width: 100%; min-height: 38px; padding: 7px 10px;
+  border-radius: 10px; border: 1px solid transparent;
+  background: transparent; color: var(--text, #f4f5f8);
+  font-size: 13.5px; font-weight: 550; text-align: left; box-shadow: none;
+}
+#workPanel .work-select-option:hover,
+#workDetailModal .work-select-option:hover {
+  background: color-mix(in srgb, var(--secondary, #353945) 75%, transparent);
+  border-color: transparent;
+}
+#workPanel .work-select-option.is-selected,
+#workDetailModal .work-select-option.is-selected {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+  color: var(--text, #fff);
+}
+.work-select-opt-icon { width: 18px; height: 18px; object-fit: contain; flex: none; pointer-events: none; }
+.work-select-opt-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-select-opt-count {
+  font-size: 11px; color: var(--muted); font-weight: 600;
+  padding: 2px 7px; border-radius: 999px;
+  background: var(--input-bg, #101218); border: 1px solid var(--line);
+}
+.work-select-opt-check { width: 17px; height: 17px; object-fit: contain; flex: none; pointer-events: none; }
+.work-select-create {
+  display: flex; align-items: center; gap: 6px;
+  margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line);
+}
+.work-select-create input {
+  flex: 1; min-width: 0; min-height: 34px; padding: 5px 9px; font-size: 13px;
+  background: var(--input-bg, #101218); color: var(--text, #fff);
+  border: 1px solid var(--line); border-radius: 8px;
+}
+#workDetailModal .work-select-create-btn {
+  flex: none; width: 34px; height: 34px; min-height: 34px; padding: 0;
+  display: grid; place-items: center; border-radius: 9px;
+}
+
 #workDetailModal { z-index: 12; }
 #modal { z-index: 14; }
 #fileInfoDialog { z-index: 15; }
+#beanDateModal { z-index: 16; }
+
+/* Custom theme-aware Bean Calendar picker */
+.bean-cal-modal {
+  width: min(352px, 100%); padding: 16px; border-radius: 18px;
+  display: grid; gap: 12px;
+}
+.bean-cal-bar { align-items: center; }
+.bean-cal-title-wrap { display: inline-flex; align-items: center; gap: 10px; }
+.bean-cal-kicker { font-size: 11px; color: var(--muted); line-height: 1.2; }
+.bean-cal-selected { font-size: 16px; color: var(--text, #f4f5f8); line-height: 1.25; }
+.bean-cal-quick {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+}
+#beanDateModal .bean-cal-quick button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 34px; padding: 5px 8px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  background: var(--input-bg, #101218); color: var(--muted); border: 1px solid var(--line);
+  box-shadow: none;
+}
+#beanDateModal .bean-cal-quick button:hover { color: var(--text, #fff); border-color: var(--accent); }
+#beanDateModal .bean-cal-quick button.active {
+  background: var(--primary-gradient, var(--accent));
+  color: var(--on-accent, #fff);
+  border-color: var(--accent);
+}
+.bean-cal-nav {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.bean-cal-month { font-size: 14px; font-weight: 700; color: var(--text, #f4f5f8); }
+#beanDateModal .bean-cal-arrow {
+  width: 34px; height: 34px; min-height: 34px; padding: 0; border-radius: 50%;
+  display: grid; place-items: center; font-size: 18px; line-height: 1;
+  background: var(--input-bg, #101218); color: var(--text, #f4f5f8); border: 1px solid var(--line);
+  box-shadow: none;
+}
+#beanDateModal .bean-cal-arrow:hover { border-color: var(--accent); color: var(--accent); }
+.bean-cal-weekdays {
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px;
+  text-align: center; font-size: 11px; font-weight: 700; color: var(--muted);
+}
+.bean-cal-grid {
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px;
+}
+.bean-cal-blank { aspect-ratio: 1; }
+#beanDateModal .bean-cal-day {
+  position: relative; aspect-ratio: 1; min-height: 36px; padding: 0;
+  border-radius: 50%; border: 1px solid transparent;
+  background: transparent; color: var(--text, #f4f5f8);
+  font-size: 13px; font-weight: 600; display: grid; place-items: center; box-shadow: none;
+}
+#beanDateModal .bean-cal-day:hover {
+  background: color-mix(in srgb, var(--secondary, #353945) 80%, transparent);
+  border-color: var(--line);
+}
+#beanDateModal .bean-cal-day.is-today {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+#beanDateModal .bean-cal-day.is-selected {
+  background: var(--primary-gradient, var(--accent));
+  color: var(--on-accent, #fff);
+  border-color: var(--accent);
+  font-weight: 750;
+  box-shadow: 0 3px 12px var(--accent-shadow, rgba(138, 116, 255, 0.38));
+}
+#beanDateModal .bean-cal-day.has-dot::after {
+  content: ""; position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%);
+  width: 4px; height: 4px; border-radius: 50%; background: var(--accent);
+}
+#beanDateModal .bean-cal-day.is-selected.has-dot::after { background: var(--on-accent, #fff); }
 
 @media (max-width: 560px) {
   .work-detail-modal { padding: 16px; }
