@@ -65,27 +65,18 @@
     <input id="folderIconInput" class="hidden" type="file" accept="image/*" aria-label="Choose folder icon image">
     <div id="folderIconsModal" class="veil hidden"><section class="modalbox folder-icons-box" role="dialog" aria-modal="true" aria-labelledby="folderIconsTitle"><div class="modalbar"><strong id="folderIconsTitle">Folder icons</strong><button id="closeFolderIcons" class="secondary" type="button">Close</button></div><p class="sub">Choose a custom image for any folder or subfolder.</p><div id="folderIconSettingsList" class="folder-icon-settings-list"></div></section></div>
     <section id="workPanel" class="work-panel hidden" aria-label="Work tasks">
-      <form id="workQuickForm" class="work-quick-form">
-        <div class="work-quick-row">
-          <input id="workQuickTitle" type="text" placeholder="Add a task for this date…" autocomplete="off" aria-label="New task title">
-          <button id="workQuickAdd" type="submit"><img class="work-btn-icon" src="/work/work-add-icon.png" alt=""><span>Add</span></button>
-        </div>
-        <div class="work-quick-options">
-          <label class="work-tag-wrap"><img class="work-inline-icon" src="/work/work-tag-icon.png" alt=""><select id="workQuickCategory" aria-label="Task tag"><option value="">No tag</option></select></label>
-          <label class="work-daily-toggle"><input id="workQuickDaily" type="checkbox"><img class="work-inline-icon" src="/work/work-daily-icon.png" alt=""><span>Daily</span></label>
-          <span id="workSyncStatus" class="sub work-sync-pill" aria-live="polite">Ready</span>
-        </div>
-      </form>
+      <div class="work-view-pills" role="tablist" aria-label="Work views">
+        <button type="button" class="secondary active" data-work-view="date" role="tab" aria-selected="true"><img class="work-pill-icon" src="/work/work-today-icon.png" alt=""><span class="work-pill-label">Today</span></button>
+        <button type="button" class="secondary" data-work-view="upcoming" role="tab" aria-selected="false"><img class="work-pill-icon" src="/work/work-upcoming-icon.png" alt=""><span>Upcoming</span></button>
+        <button type="button" class="secondary" data-work-view="all" role="tab" aria-selected="false"><img class="work-pill-icon" src="/work/work-all-icon.png" alt=""><span>All</span></button>
+        <button type="button" class="secondary" data-work-view="done" role="tab" aria-selected="false"><img class="work-pill-icon" src="/work/work-done-icon.png" alt=""><span>Done</span></button>
+      </div>
       <div class="work-filters">
-        <div class="work-view-pills" role="tablist" aria-label="Work views">
-          <button type="button" class="secondary active" data-work-view="date" role="tab" aria-selected="true"><img class="work-pill-icon" src="/work/work-today-icon.png" alt=""><span class="work-pill-label">Today</span></button>
-          <button type="button" class="secondary" data-work-view="upcoming" role="tab" aria-selected="false"><img class="work-pill-icon" src="/work/work-upcoming-icon.png" alt=""><span>Upcoming</span></button>
-          <button type="button" class="secondary" data-work-view="all" role="tab" aria-selected="false"><img class="work-pill-icon" src="/work/work-all-icon.png" alt=""><span>All</span></button>
-          <button type="button" class="secondary" data-work-view="done" role="tab" aria-selected="false"><img class="work-pill-icon" src="/work/work-done-icon.png" alt=""><span>Done</span></button>
-        </div>
         <label class="work-tag-wrap work-filter-tag-wrap"><img class="work-inline-icon" src="/work/work-tag-icon.png" alt=""><select id="workCategoryFilter" aria-label="Filter by tag"><option value="">All tags</option></select></label>
+        <span id="workSyncStatus" class="sub work-sync-pill" aria-live="polite">Ready</span>
       </div>
       <div id="workList" class="work-list"></div>
+      <button id="workFab" class="work-fab secondary" type="button" aria-label="Add new task" title="Add new task"><img src="/work/work-add-icon.png" alt=""></button>
     </section>
     <section id="grid" class="grid"></section>
     <div id="sentinel" class="sentinel hidden" aria-hidden="true"></div>

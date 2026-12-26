@@ -48,6 +48,12 @@ function formatDisplayDate(iso) {
   return new Date(y, m - 1, d).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata" });
 }
 
+function formatShortDate(iso) {
+  const [y, m, d] = String(iso || "").split("-").map(Number);
+  if (!y || !m || !d) return iso || "";
+  return new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+}
+
 export function initWork({
   getClient,
   getAccountId,
@@ -71,6 +77,7 @@ export function initWork({
     syncPromise: null,
     pushTimer: null,
     currentId: null,
+    draftAttachments: [],
     resumeAfterPreview: false,
     lastListKey: "",
   };
@@ -161,7 +168,6 @@ export function initWork({
     const categories = ctx.state.categories;
     for (const [id, includeAll, includeAdd] of [
       ["#workCategoryFilter", true, false],
-      ["#workQuickCategory", false, true],
       ["#workDetailCategory", false, true],
     ]) {
       const select = $(id);
@@ -290,11 +296,7 @@ export function initWork({
     const today = todayKey();
     const date = selectedDate();
     const datePillLabel = document.querySelector('[data-work-view="date"] .work-pill-label');
-    if (datePillLabel) datePillLabel.textContent = date === today ? "Today" : formatDisplayDate(date);
-    const quickInput = $("#workQuickTitle");
-    if (quickInput) {
-      quickInput.placeholder = date === today ? "Add a task for today…" : `Add a task for ${formatDisplayDate(date)}…`;
-    }
+    if (datePillLabel) datePillLabel.textContent = date === today ? "Today" : formatShortDate(date);
 
     for (const tab of document.querySelectorAll("[data-work-view]")) {
       const active = tab.dataset.workView === ctx.view;
@@ -319,7 +321,7 @@ export function initWork({
       message.textContent = query
         ? `No tasks match “${query}” in this view.`
         : ctx.view === "date"
-          ? (date === today ? "All clear for today. Add a task above!" : `No tasks scheduled for ${formatDisplayDate(date)}.`)
+          ? (date === today ? "All clear for today. Tap + to add a task!" : `No tasks scheduled for ${formatDisplayDate(date)}.`)
           : ctx.view === "done"
             ? "No completed tasks yet."
             : "No tasks match these filters.";
@@ -431,34 +433,6 @@ export function initWork({
     scheduleSync();
   }
 
-  function addQuickTask() {
-    const input = $("#workQuickTitle");
-    const title = input.value.trim();
-    if (!title) { input.focus(); return; }
-    const date = selectedDate();
-    const category = $("#workQuickCategory").value === "__add__" ? "" : $("#workQuickCategory").value;
-    const daily = Boolean($("#workQuickDaily").checked);
-    const now = Date.now();
-    const task = {
-      id: crypto.randomUUID(),
-      title,
-      notes: "",
-      date,
-      category,
-      status: "pending",
-      daily,
-      last_completed_date: "",
-      attachments: [],
-      created_at: now,
-      updated_at: now,
-      deleted_at: 0,
-    };
-    input.value = "";
-    $("#workQuickDaily").checked = false;
-    if (ctx.view === "done") ctx.view = "date";
-    mutateTask((tasks) => [...tasks, task], [date]);
-  }
-
   function toggleTaskDone(taskId, buttonEl) {
     const today = todayKey();
     let nowDone = false;
@@ -483,11 +457,26 @@ export function initWork({
     toast?.("Task deleted and syncing across devices.");
   }
 
-  function renderAttachments(task) {
+  function setModalMode(mode) {
+    const isCreate = mode === "create";
+    const heading = $("#workDetailHeading");
+    if (heading) {
+      const icon = heading.querySelector("img");
+      const label = heading.querySelector("span");
+      if (icon) icon.src = isCreate ? WORK_ICONS.add : WORK_ICONS.notes;
+      if (label) label.textContent = isCreate ? "New task" : "Edit task";
+    }
+    $("#workDetailDelete")?.classList.toggle("hidden", isCreate);
+    document.querySelector(".work-detail-footer")?.classList.toggle("is-create", isCreate);
+    const saveSpan = $("#workDetailSave span");
+    if (saveSpan) saveSpan.textContent = isCreate ? "Add task" : "Save task";
+  }
+
+  function renderAttachments(attachments, task = null) {
     const area = $("#workAttachmentsList");
     if (!area) return;
     area.replaceChildren();
-    const list = task.attachments || [];
+    const list = attachments || [];
     if (!list.length) {
       const hint = document.createElement("p");
       hint.className = "sub work-attach-empty";
@@ -523,13 +512,18 @@ export function initWork({
       removeBtn.setAttribute("aria-label", `Remove ${item.original_filename || item.name}`);
       removeBtn.append(makeIcon(WORK_ICONS.delete, "work-meta-icon"));
       removeBtn.addEventListener("click", () => {
+        if (!task) {
+          ctx.draftAttachments = ctx.draftAttachments.filter((a) => a !== item && a.file_id !== item.file_id);
+          renderAttachments(ctx.draftAttachments, null);
+          return;
+        }
         mutateTask((tasks, now) => tasks.map((t) => (
           t.id === task.id
             ? { ...t, attachments: (t.attachments || []).filter((a) => a !== item && a.file_id !== item.file_id), updated_at: now }
             : t
         )), [task.date]);
         const fresh = ctx.state.tasks.find((t) => t.id === task.id);
-        if (fresh) renderAttachments(fresh);
+        if (fresh) renderAttachments(fresh.attachments, fresh);
       });
 
       chip.append(openBtn, removeBtn);
@@ -537,28 +531,47 @@ export function initWork({
     }
   }
 
+  function openCreate() {
+    ctx.currentId = null;
+    ctx.draftAttachments = [];
+    setModalMode("create");
+    const titleInput = $("#workDetailTitle");
+    titleInput.value = "";
+    $("#workDetailDate").value = selectedDate();
+    $("#workDetailStatus").value = "pending";
+    $("#workDetailDaily").checked = false;
+    $("#workDetailNotes").value = "";
+    fillCategorySelects(ctx.categoryFilter || "");
+    renderAttachments(ctx.draftAttachments, null);
+    openModal($("#workDetailModal"));
+    setTimeout(() => titleInput.focus(), 60);
+  }
+
   function openDetail(taskId) {
     const task = ctx.state.tasks.find((item) => item.id === taskId && !item.deleted_at);
     if (!task) return;
     ctx.currentId = task.id;
+    ctx.draftAttachments = [];
+    setModalMode("edit");
     $("#workDetailTitle").value = task.title;
     $("#workDetailDate").value = task.date || selectedDate();
     $("#workDetailStatus").value = task.status || "pending";
     $("#workDetailDaily").checked = Boolean(task.daily);
     $("#workDetailNotes").value = task.notes || "";
     fillCategorySelects(task.category || "");
-    renderAttachments(task);
+    renderAttachments(task.attachments, task);
     openModal($("#workDetailModal"));
   }
 
   async function attachLocalFiles(files) {
-    if (!files?.length || !ctx.currentId) return;
-    const task = ctx.state.tasks.find((item) => item.id === ctx.currentId);
-    if (!task || !uploadToBin) return;
+    if (!files?.length || !uploadToBin) return;
+    const task = ctx.currentId ? ctx.state.tasks.find((item) => item.id === ctx.currentId) : null;
+    const attachDate = task?.date || $("#workDetailDate")?.value || selectedDate();
+    const attachTitle = task?.title || $("#workDetailTitle")?.value.trim() || "task";
     setSyncBanner("Uploading attachment…", "syncing");
     for (const raw of files) {
       try {
-        const binName = `${task.date}_${safePart(task.title)}_${raw.name}`;
+        const binName = `${attachDate}_${safePart(attachTitle)}_${raw.name}`;
         const renamed = new File([raw], binName, { type: raw.type || "application/octet-stream", lastModified: raw.lastModified });
         const uploaded = await uploadToBin(renamed);
         if (!uploaded?.file_id) continue;
@@ -570,13 +583,18 @@ export function initWork({
           size: uploaded.original_size || raw.size,
           source: "Bin",
         };
-        mutateTask((tasks, now) => tasks.map((t) => (
-          t.id === task.id
-            ? { ...t, attachments: [...(t.attachments || []).filter((a) => a.file_id !== attachment.file_id), attachment], updated_at: now }
-            : t
-        )), [task.date]);
-        const fresh = ctx.state.tasks.find((t) => t.id === task.id);
-        if (fresh) renderAttachments(fresh);
+        if (task) {
+          mutateTask((tasks, now) => tasks.map((t) => (
+            t.id === task.id
+              ? { ...t, attachments: [...(t.attachments || []).filter((a) => a.file_id !== attachment.file_id), attachment], updated_at: now }
+              : t
+          )), [task.date]);
+          const fresh = ctx.state.tasks.find((t) => t.id === task.id);
+          if (fresh) renderAttachments(fresh.attachments, fresh);
+        } else {
+          ctx.draftAttachments = [...ctx.draftAttachments.filter((a) => a.file_id !== attachment.file_id), attachment];
+          renderAttachments(ctx.draftAttachments, null);
+        }
       } catch (error) {
         toast?.(`Could not attach ${raw.name}: ${error.message}`, "error");
       }
@@ -663,22 +681,17 @@ export function initWork({
     render();
   }
 
-  $("#workQuickForm")?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    addQuickTask();
-  });
+  $("#workFab")?.addEventListener("click", openCreate);
   $("#workCategoryFilter")?.addEventListener("change", (event) => {
     ctx.categoryFilter = event.currentTarget.value;
     render(true);
   });
 
-  for (const selectId of ["#workQuickCategory", "#workDetailCategory"]) {
-    $(selectId)?.addEventListener("change", (event) => {
-      if (event.currentTarget.value !== "__add__") return;
-      const created = addCategory(window.prompt("New tag name:"));
-      event.currentTarget.value = created || "";
-    });
-  }
+  $("#workDetailCategory")?.addEventListener("change", (event) => {
+    if (event.currentTarget.value !== "__add__") return;
+    const created = addCategory(window.prompt("New tag name:"));
+    event.currentTarget.value = created || "";
+  });
 
   document.querySelectorAll("[data-work-view]").forEach((button) => {
     button.addEventListener("click", () => {
@@ -705,7 +718,6 @@ export function initWork({
   });
   $("#workDetailForm")?.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (!ctx.currentId) return;
     const title = $("#workDetailTitle").value.trim();
     if (!title) { $("#workDetailTitle").focus(); return; }
     const date = $("#workDetailDate").value || selectedDate();
@@ -714,6 +726,28 @@ export function initWork({
     const daily = Boolean($("#workDetailDaily").checked);
     const notes = $("#workDetailNotes").value;
     const today = todayKey();
+    if (!ctx.currentId) {
+      const now = Date.now();
+      const created = {
+        id: crypto.randomUUID(),
+        title,
+        notes,
+        date,
+        category,
+        status,
+        daily,
+        last_completed_date: status === "completed" ? today : "",
+        attachments: [...ctx.draftAttachments],
+        created_at: now,
+        updated_at: now,
+        deleted_at: 0,
+      };
+      ctx.draftAttachments = [];
+      if (ctx.view === "done" && status !== "completed") ctx.view = "date";
+      mutateTask((tasks) => [...tasks, created], [date]);
+      closeModal($("#workDetailModal"));
+      return;
+    }
     mutateTask((tasks, now) => tasks.map((task) => (
       task.id === ctx.currentId
         ? {
