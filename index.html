@@ -156,6 +156,11 @@
     <p id="clearConfirmText" class="sub">This will clear the saved gallery index, thumbnails, and cached originals from this browser. Your Telegram backup will not be deleted.</p>
     <div class="clear-confirm-actions"><button id="cancelClear" class="secondary">Cancel</button><button id="confirmClear" class="danger"><img class="clear-index-icon" src="/general/clear-index-icon.png" alt="">Clear local index</button></div>
   </section></div>
+  <div id="deleteConfirmModal" class="veil hidden"><section class="modalbox delete-confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="deleteConfirmTitle" aria-describedby="deleteConfirmText">
+    <div class="modalbar delete-confirm-bar"><strong id="deleteConfirmTitle" class="delete-confirm-heading"><img class="work-inline-icon" src="/work/work-delete-icon.png" alt=""><span id="deleteConfirmTitleText">Are you sure you want to delete?</span></strong></div>
+    <p id="deleteConfirmText" class="sub delete-confirm-text"></p>
+    <div class="delete-confirm-actions"><button id="deleteConfirmCancel" class="secondary" type="button">Cancel</button><button id="deleteConfirmYes" class="danger" type="button"><img class="work-btn-icon" src="/work/work-delete-icon.png" alt=""><span id="deleteConfirmYesText">Yes, delete</span></button></div>
+  </section></div>
   <input id="replaceFileInput" class="hidden" type="file" aria-label="Choose replacement file">
   <div id="selectionContextMenu" class="selection-context-menu hidden" role="menu" aria-label="Selected media actions"></div>
   <div id="selectionMarquee" class="selection-marquee hidden" aria-hidden="true"></div>

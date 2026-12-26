@@ -26,6 +26,7 @@ import {
 import { initWork } from "./work.js";
 import { getBeanDatePicker } from "./custom-pickers.js";
 import { classifyTelegramConnectError } from "./telegram-boot-error.js";
+import { askDeleteConfirm } from "./delete-confirm.js";
 import "./style.css";
 import "./overrides.css";
 
@@ -1969,7 +1970,11 @@ async function deleteMedia(file, { confirmed = false } = {}) {
     showActionToast("This file has no JSON manifest records to remove.", "error");
     return;
   }
-  if (!confirmed && !window.confirm(`Move ${file.display_name}'s JSON manifest to the private Delete channel and remove it from the gallery? The original media will remain in Bin.`)) return;
+  if (!confirmed && !await askDeleteConfirm({
+    title: "Are you sure you want to delete?",
+    message: `Move “${file.display_name}”'s JSON manifest to the private Delete channel and remove it from the gallery? The original media will remain in Bin.`,
+    confirmLabel: "Yes, delete",
+  })) return;
   state.backupActionInProgress = true;
   state.files = state.files.filter((item) => item.file_id !== file.file_id);
   state.hiddenFiles = state.hiddenFiles.filter((item) => item.file_id !== file.file_id);
@@ -2540,7 +2545,11 @@ async function setFilesLiked(files) {
 async function runSelectionAction(action, files, destinationNumber = null) {
   if (!files.length) return;
   closeSelectionMenu();
-  if (action === "delete" && !window.confirm(`Move JSON manifests for ${files.length} selected file(s) to the private Delete channel and remove them from the gallery? Original media will remain in Bin.`)) return;
+  if (action === "delete" && !await askDeleteConfirm({
+    title: "Are you sure you want to delete?",
+    message: `Move JSON manifests for ${files.length} selected file(s) to the private Delete channel and remove them from the gallery? Original media will remain in Bin.`,
+    confirmLabel: "Yes, delete",
+  })) return;
   if (action === "hide") {
     showActionToast(`Hiding ${files.length} selected file(s)…`, "working");
     for (const file of files) await hideMedia(file);
@@ -4301,7 +4310,11 @@ function folderSubtreeIds(folderId) {
 async function deleteFilesFromFolder(folderIds) {
   const files = state.files.filter((file) => folderIds.has(state.folderAssignments[file.file_id]));
   if (!files.length) { showActionToast("There are no files in this folder."); return; }
-  if (!window.confirm(`Move JSON manifests for all ${files.length} file(s) in this folder and its subfolders to the private Delete channel? Original media will remain in Bin.`)) return;
+  if (!await askDeleteConfirm({
+    title: "Are you sure you want to delete?",
+    message: `Move JSON manifests for all ${files.length} file(s) in this folder and its subfolders to the private Delete channel? Original media will remain in Bin.`,
+    confirmLabel: "Yes, delete",
+  })) return;
   showActionToast(`Moving JSON manifests for ${files.length} file(s) to Delete…`, "working");
   for (const file of files) if (!await deleteMedia(file, { confirmed: true })) return;
   state.selectedFileIds.clear(); state.selectMode = false; updateSelectionUi();
@@ -4331,16 +4344,29 @@ $("#deleteFolder").addEventListener("click", async () => {
   const remove = folderSubtreeIds(folder.id);
   const movingBack = state.files.filter((file) => remove.has(state.folderAssignments[file.file_id]));
   const destinations = state.folders.filter((item) => !remove.has(item.id));
-  const choices = ["Move files to Home", "Move all file JSON to Delete (keep media)", ...destinations.map((item) => `Move files to ${folderPath(item.id)}`)];
-  const answer = window.prompt(`Delete “${folder.name}” and its subfolders? Choose what to do with its ${movingBack.length} file(s):\n${choices.map((choice, index) => `${index + 1}. ${choice}`).join("\n")}`, "1");
-  if (answer === null) return;
-  const choiceIndex = Number(answer) - 1;
-  if (!Number.isInteger(choiceIndex) || choiceIndex < 0 || choiceIndex >= choices.length) { showActionToast("Choose a valid option.", "error"); return; }
-  const deleteFiles = choiceIndex === 1;
-  const destination = choiceIndex >= 2 ? destinations[choiceIndex - 2].id : null;
+  let deleteFiles = false;
+  let destination = null;
+  if (movingBack.length) {
+    const choices = ["Move files to Home", "Move all file JSON to Delete (keep media)", ...destinations.map((item) => `Move files to ${folderPath(item.id)}`)];
+    const answer = window.prompt(`Delete “${folder.name}” and its subfolders? Choose what to do with its ${movingBack.length} file(s):\n${choices.map((choice, index) => `${index + 1}. ${choice}`).join("\n")}`, "1");
+    if (answer === null) return;
+    const choiceIndex = Number(answer) - 1;
+    if (!Number.isInteger(choiceIndex) || choiceIndex < 0 || choiceIndex >= choices.length) { showActionToast("Choose a valid option.", "error"); return; }
+    deleteFiles = choiceIndex === 1;
+    destination = choiceIndex >= 2 ? destinations[choiceIndex - 2].id : null;
+  }
+  const confirmMessage = deleteFiles && movingBack.length
+    ? `Delete folder “${folder.name}” and move JSON manifests for ${movingBack.length} file(s) to the private Delete channel? Original media will remain in Bin.`
+    : movingBack.length
+      ? `Delete folder “${folder.name}” and its subfolders? Its ${movingBack.length} file(s) will be moved to ${destination ? folderPath(destination) : "Home"}.`
+      : `Delete folder “${folder.name}” and its subfolders?`;
+  if (!await askDeleteConfirm({
+    title: "Are you sure you want to delete?",
+    message: confirmMessage,
+    confirmLabel: "Yes, delete",
+  })) return;
   try {
     if (deleteFiles && movingBack.length) {
-      if (!window.confirm(`Move JSON manifests for ${movingBack.length} file(s) to the private Delete channel along with this folder? Original media will remain in Bin.`)) return;
       showActionToast(`Moving JSON manifests for ${movingBack.length} file(s) to Delete…`, "working");
       for (const file of movingBack) if (!await deleteMedia(file, { confirmed: true })) return;
     } else if (movingBack.length) {

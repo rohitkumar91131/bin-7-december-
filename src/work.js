@@ -11,6 +11,7 @@ import {
 } from "./work-sync.js";
 import { openModal, closeModal, animateLikePop } from "./motion.js";
 import { createCustomSelect, getBeanDatePicker, closeAllCustomSelects, formatSlashDate } from "./custom-pickers.js";
+import { askDeleteConfirm } from "./delete-confirm.js";
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -535,11 +536,19 @@ export function initWork({
     if (buttonEl) animateLikePop(buttonEl, nowDone);
   }
 
-  function deleteTask(taskId) {
+  async function deleteTask(taskId) {
+    const target = ctx.state.tasks.find((item) => item.id === taskId && !item.deleted_at);
+    if (!target) return;
+    const confirmed = await askDeleteConfirm({
+      title: "Are you sure you want to delete?",
+      message: `Delete task “${target.title}”? It will be removed across all synced devices.`,
+      confirmLabel: "Yes, delete",
+    });
+    if (!confirmed) return;
     mutateTask((tasks, now) => tasks.map((task) => (
       task.id === taskId ? { ...task, deleted_at: now, updated_at: now } : task
     )));
-    if (ctx.currentId === taskId) closeModal($("#workDetailModal"));
+    if (ctx.currentId === taskId) closeDetailModalClean();
     toast?.("Task deleted and syncing across devices.");
   }
 
@@ -597,7 +606,14 @@ export function initWork({
       removeBtn.className = "secondary work-attachment-remove";
       removeBtn.setAttribute("aria-label", `Remove ${item.original_filename || item.name}`);
       removeBtn.append(makeIcon(WORK_ICONS.delete, "work-meta-icon"));
-      removeBtn.addEventListener("click", () => {
+      removeBtn.addEventListener("click", async () => {
+        const fileName = item.original_filename || item.name || "this attachment";
+        const confirmed = await askDeleteConfirm({
+          title: "Are you sure you want to delete?",
+          message: `Remove attachment “${fileName}” from this task?`,
+          confirmLabel: "Yes, delete",
+        });
+        if (!confirmed) return;
         if (!task) {
           ctx.draftAttachments = ctx.draftAttachments.filter((a) => a !== item && a.file_id !== item.file_id);
           renderAttachments(ctx.draftAttachments, null);
@@ -787,7 +803,14 @@ export function initWork({
       delBtn.setAttribute("aria-label", "Delete voice note");
       delBtn.title = "Delete voice note";
       delBtn.append(makeIcon(WORK_ICONS.delete, "work-meta-icon"));
-      delBtn.addEventListener("click", () => {
+      delBtn.addEventListener("click", async () => {
+        const durLabel = formatDuration(voice.duration);
+        const confirmed = await askDeleteConfirm({
+          title: "Are you sure you want to delete?",
+          message: `Delete this voice note (${durLabel}) from this task and Telegram?`,
+          confirmLabel: "Yes, delete",
+        });
+        if (!confirmed) return;
         if (playingVoiceId === voice.id) stopVoicePlayback();
         void deleteVoiceBlob?.(voice.id);
         if (voice.message_id && getClient?.()) {

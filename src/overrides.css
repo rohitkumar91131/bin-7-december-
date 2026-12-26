@@ -577,6 +577,67 @@ button, .view-tab, .folder-item, .settings-menu button, .media-menu button, .sel
 #modal { z-index: 14; }
 #fileInfoDialog { z-index: 15; }
 #beanDateModal { z-index: 16; }
+#deleteConfirmModal { z-index: 25; }
+
+.delete-confirm-box {
+  width: min(410px, 100%);
+  padding: 20px;
+  border-radius: 18px;
+}
+.delete-confirm-bar {
+  padding-bottom: 12px;
+}
+.delete-confirm-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 16px;
+  white-space: normal;
+  line-height: 1.3;
+}
+.delete-confirm-text {
+  margin: 14px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--muted);
+  word-break: break-word;
+}
+.delete-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 20px;
+}
+#deleteConfirmModal .delete-confirm-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 108px;
+  min-height: 42px;
+  padding: 9px 14px;
+  border-radius: 11px;
+  font-size: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+#deleteConfirmModal #deleteConfirmYes {
+  background: var(--danger);
+  color: #fff;
+}
+#deleteConfirmModal #deleteConfirmYes:hover {
+  filter: brightness(1.08);
+}
+@media (max-width: 440px) {
+  .delete-confirm-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #deleteConfirmModal .delete-confirm-actions button {
+    min-width: 0;
+    width: 100%;
+  }
+}
 
 /* Custom theme-aware Bean Calendar picker */
 .bean-cal-modal {
