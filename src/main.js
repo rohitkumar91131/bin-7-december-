@@ -25,6 +25,7 @@ import {
 } from "./motion.js";
 import { initWork } from "./work.js";
 import { getBeanDatePicker } from "./custom-pickers.js";
+import { classifyTelegramConnectError } from "./telegram-boot-error.js";
 import "./style.css";
 import "./overrides.css";
 
@@ -371,7 +372,7 @@ async function cacheWaitingGif() {
 
 function say(message) {
   $("#status").textContent = message;
-  const loading = /^(checking this browser|restoring your saved telegram login|connecting directly to telegram)/i.test(message);
+  const loading = /^connecting directly to telegram/i.test(message) && !$("#login").classList.contains("hidden");
   $("#waiting").classList.toggle("hidden", !loading);
   $(".activity").classList.toggle("is-loading", loading);
 }
@@ -1353,8 +1354,12 @@ async function restoreGalleryView(view) {
   if (file) await openOriginal(file, view);
 }
 
-async function activateTelegram(user) {
-  await startLikes(String(user.id));
+async function activateTelegram(user, { fromBackground = false } = {}) {
+  const userId = String(user.id);
+  await setMeta("telegramUserId", userId);
+  hideTelegramConnBanner();
+  lastTelegramConnectError = null;
+  await startLikes(userId);
   await protectLocalStorage();
   $("#login").classList.add("hidden");
   $("#toolbar").classList.remove("hidden");
@@ -1363,22 +1368,27 @@ async function activateTelegram(user) {
   await pruneExpiredCaches();
   $("#apiHash").value = ""; $("#phone").value = "";
   const savedTab = readSavedActiveTab();
-  const view = readGalleryView(String(user.id));
-  if (view) {
-    const targetTab = ["hidden", "recycleBin"].includes(view.tab) ? view.tab : savedTab;
-    setActiveTab(targetTab);
-    setCurrentFolder(view.folder);
-    if (targetTab !== "work") $("#query").value = view.query;
-  } else {
-    setActiveTab(savedTab);
+  const view = fromBackground ? null : readGalleryView(userId);
+  if (!fromBackground) {
+    if (view) {
+      const targetTab = ["hidden", "recycleBin"].includes(view.tab) ? view.tab : savedTab;
+      setActiveTab(targetTab);
+      setCurrentFolder(view.folder);
+      if (targetTab !== "work") $("#query").value = view.query;
+    } else {
+      setActiveTab(savedTab);
+    }
   }
   void syncLikes();
-  work.setAccount(user.id);
+  if (uploadAccount !== userId) {
+    uploadAccount = userId;
+    work.setAccount(userId);
+  }
   void work.sync(false);
   const historyComplete = Boolean(await getMeta("historyComplete"));
   state.historyComplete = historyComplete;
   if (!historyComplete) $("#storageSummaryText").textContent = "Storage · parsing JSON…";
-  uploadAccount = String(user.id);
+  uploadAccount = userId;
   await loadCardPreviews();
   await loadLocalFiles();
   syncCardPreviews();
@@ -1617,7 +1627,16 @@ function applyLikes(data) {
 }
 
 async function saveLikes(changes) {
+  if (!likesSession && backgroundConnectPromise) {
+    showActionToast("Connecting to Telegram…", "working");
+    await backgroundConnectPromise;
+  }
   const session = likesSession;
+  if (!session) {
+    if (lastTelegramConnectError) showTelegramConnError(lastTelegramConnectError);
+    showActionToast("Telegram is not connected — tap Retry or Reconnect above to sync Likes.", "error");
+    return;
+  }
   const data = await session.update(current => editLikes(current, changes));
   if (session !== likesSession) return;
   applyLikes(data);
@@ -2172,7 +2191,13 @@ async function showPdfViewer(blob) {
 }
 
 async function fetchTelegramMedia(chat, messageId, progressCallback) {
-  const result = await state.client.getMessages(chat, { ids: [Number(messageId)] });
+  if (!state.client && backgroundConnectPromise) await backgroundConnectPromise;
+  const targetChat = chat || state.binPeer;
+  if (!state.client || !targetChat) {
+    if (lastTelegramConnectError) showTelegramConnError(lastTelegramConnectError);
+    throw new Error("Telegram is not connected. Tap Retry or Reconnect Telegram above.");
+  }
+  const result = await state.client.getMessages(targetChat, { ids: [Number(messageId)] });
   const message = Array.from(result)[0];
   if (!message) throw new Error(`Telegram message ${messageId} was not found.`);
   const data = await state.client.downloadMedia(message, progressCallback ? { progressCallback } : undefined);
@@ -2232,6 +2257,7 @@ let cardPreviews = new Map();
 
 async function loadCardPreviews() {
   previewSync?.stop();
+  if (!uploadAccount) return;
   const prefix = `card-preview:${uploadAccount}:`;
   const keys = await dbRequest("meta", "readonly", "getAllKeys", IDBKeyRange.bound(prefix, prefix + "\uffff"));
   let ready = false;
@@ -2316,6 +2342,7 @@ async function previewBlob(file, asset) {
     await dbRequest("thumbs", "readwrite", "put", cached);
   } else if (cached) await dbRequest("thumbs", "readwrite", "delete", asset.asset_id);
   if (!blob) {
+    if (!state.client) return null;
     const item = await fetchTelegramMedia(file._peer || state.binPeer, asset.telegram_message_id);
     blob = item.blob;
     if (asset.sha256 && await digest(blob) !== asset.sha256.toLowerCase()) throw new Error("Preview checksum mismatch.");
@@ -2340,11 +2367,12 @@ async function loadPreview(media, file) {
     if (media.classList.contains("thumb")) media.replaceWith(fileCard(file));
     return;
   }
-  if (!state.client || media.dataset.previewLoading === "true") return;
+  if (media.dataset.previewLoading === "true") return;
   media.dataset.previewLoading = "true";
   let previewUrl = null;
   try {
     let blob = custom ? await previewSync.blob(key) : await previewBlob(file, asset);
+    if (!blob) return;
     if (!custom && mobile && isVideo && blob.type.startsWith("image/") && blob.type !== "image/svg+xml") {
       const bitmap = await createImageBitmap(blob);
       const scale = Math.min(1, 320 / Math.max(bitmap.width, bitmap.height));
@@ -3549,7 +3577,11 @@ $("#loginForm").addEventListener("submit", async (event) => {
   } catch (error) { $("#loginError").textContent = error.message; say("Telegram connection did not complete."); }
   finally { $("#connect").disabled = false; }
 });
-$("#sync").addEventListener("click", () => {
+$("#sync").addEventListener("click", async () => {
+  if (!state.client) {
+    const ok = await retryTelegramConnection({ showProgress: true });
+    if (!ok) return;
+  }
   if (state.activeTab === "work") void work.syncFromToolbar();
   else void syncHistory();
 });
@@ -3978,7 +4010,10 @@ $("#logout").addEventListener("click", async () => {
   likesSession = null;
   state.likedFileIds.clear();
   await state.client?.disconnect(); state.client = null; state.binPeer = null; state.jsonPeer = null; state.foldersPeer = null; state.deletePeer = null; state.rootFolderPeers = {}; state.likesPeer = null; state.hiddenPeer = null;
-  await Promise.all(["telegramSession", "telegramApi"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
+  await Promise.all(["telegramSession", "telegramApi", "telegramUserId"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
+  savedBootCredentials = null;
+  lastTelegramConnectError = null;
+  hideTelegramConnBanner();
   $("#login").classList.remove("hidden"); $("#toolbar").classList.add("hidden"); $("#accountActions").classList.add("hidden"); closeSettingsMenu();
   say("Telegram disconnected. The saved local gallery index remains in this browser.");
   await refreshPwaControls();
@@ -4451,22 +4486,166 @@ const work = initWork({
 cacheWaitingGif().catch((error) => console.warn("Waiting GIF could not be saved in IndexedDB", error));
 setupPwa();
 
+let backgroundConnectPromise = null;
+let lastTelegramConnectError = null;
+let savedBootCredentials = null;
+let localBootLoaded = false;
+
+function hideTelegramConnBanner() {
+  const banner = $("#telegramConnBanner");
+  if (!banner || banner.classList.contains("hidden")) return;
+  animateBannerOut(banner);
+}
+
+function showTelegramConnConnecting() {
+  const banner = $("#telegramConnBanner");
+  if (!banner) return;
+  banner.dataset.kind = "connecting";
+  $("#telegramConnTitle").textContent = "Connecting to Telegram in background…";
+  $("#telegramConnHelp").textContent = "Local gallery, Likes, and Work tasks are ready to use while Telegram reconnects.";
+  $("#telegramConnRetry").disabled = true;
+  $("#telegramConnRetry").textContent = "Connecting…";
+  $("#telegramConnFix").classList.add("hidden");
+  if (banner.classList.contains("hidden")) animateBannerIn(banner);
+}
+
+function showTelegramConnError(error) {
+  const banner = $("#telegramConnBanner");
+  if (!banner) return;
+  const info = classifyTelegramConnectError(error, { online: navigator.onLine });
+  banner.dataset.kind = info.kind;
+  $("#telegramConnTitle").textContent = info.title;
+  $("#telegramConnHelp").textContent = info.help;
+  $("#telegramConnRetry").disabled = false;
+  $("#telegramConnRetry").textContent = "Retry";
+  const fixBtn = $("#telegramConnFix");
+  fixBtn.textContent = info.fixLabel || "Reconnect Telegram";
+  fixBtn.classList.toggle("hidden", !info.showReconnect);
+  if (banner.classList.contains("hidden")) animateBannerIn(banner);
+}
+
+async function resolveCachedAccountId() {
+  const saved = await getMeta("telegramUserId");
+  if (saved) return String(saved);
+  try {
+    const keys = await dbRequest("meta", "readonly", "getAllKeys", IDBKeyRange.bound("likes:", "likes:\uffff"));
+    const first = Array.isArray(keys) ? keys.find((key) => typeof key === "string" && key.startsWith("likes:") && key.length > 6) : null;
+    if (first) return first.slice(6);
+  } catch {}
+  return "";
+}
+
+async function hydrateLocalLikes(accountId) {
+  if (!accountId) return;
+  try {
+    const data = await getMeta("likes:" + accountId);
+    if (data?.records) applyLikes(data);
+  } catch (error) {
+    console.warn("Could not read cached likes from IndexedDB", error);
+  }
+}
+
+async function retryTelegramConnection({ showProgress = false, silent = false } = {}) {
+  if (state.client) return true;
+  if (backgroundConnectPromise) return backgroundConnectPromise;
+  const credentials = savedBootCredentials || await getMeta("telegramApi");
+  if (!credentials?.apiId || !credentials?.apiHash) {
+    $("#login").classList.remove("hidden");
+    return false;
+  }
+  savedBootCredentials = credentials;
+  if (showProgress) showTelegramConnConnecting();
+  backgroundConnectPromise = (async () => {
+    try {
+      const user = await connectTelegram(credentials.apiId, credentials.apiHash, "", true);
+      await activateTelegram(user, { fromBackground: localBootLoaded });
+      return true;
+    } catch (error) {
+      lastTelegramConnectError = error;
+      console.warn("Background Telegram connect failed", error);
+      showTelegramConnError(error);
+      return false;
+    } finally {
+      backgroundConnectPromise = null;
+    }
+  })();
+  return backgroundConnectPromise;
+}
+
+$("#telegramConnRetry")?.addEventListener("click", () => {
+  void retryTelegramConnection({ showProgress: true });
+});
+$("#telegramConnFix")?.addEventListener("click", () => {
+  const info = classifyTelegramConnectError(lastTelegramConnectError, { online: navigator.onLine });
+  if (savedBootCredentials?.apiId) $("#apiId").value = String(savedBootCredentials.apiId);
+  if (savedBootCredentials?.apiHash) $("#apiHash").value = savedBootCredentials.apiHash;
+  $("#loginError").textContent = `${info.title}. ${info.help}`;
+  openModal($("#login"));
+});
+$("#telegramConnDismiss")?.addEventListener("click", () => hideTelegramConnBanner());
+$("#login")?.addEventListener("click", (event) => {
+  // Allow returning to locally cached data if user opened Reconnect from the banner.
+  if (event.target.id === "login" && localBootLoaded) closeModal($("#login"));
+});
+window.addEventListener("online", () => {
+  if (!state.client && savedBootCredentials) {
+    void retryTelegramConnection({ showProgress: !$("#telegramConnBanner").classList.contains("hidden"), silent: true });
+  }
+});
+
 (async function restoreSavedTelegramLogin() {
   try {
-    const [session, credentials] = await Promise.all([getMeta("telegramSession"), getMeta("telegramApi")]);
+    const [session, credentials, cachedAccountId, historyComplete] = await Promise.all([
+      getMeta("telegramSession"),
+      getMeta("telegramApi"),
+      resolveCachedAccountId(),
+      getMeta("historyComplete"),
+    ]);
     if (!session || !credentials?.apiId || !credentials?.apiHash) {
       $("#login").classList.remove("hidden");
       say("Connect your Telegram account to start.");
       return;
     }
+    savedBootCredentials = credentials;
     $("#apiId").value = String(credentials.apiId);
     $("#apiHash").value = credentials.apiHash;
-    say("Restoring your saved Telegram login…");
-    const user = await connectTelegram(credentials.apiId, credentials.apiHash, "", true);
-    await activateTelegram(user);
+
+    // Instant local-first boot from IndexedDB + localStorage (no blocking restore screen).
+    $("#login").classList.add("hidden");
+    $("#toolbar").classList.remove("hidden");
+    $("#accountActions").classList.remove("hidden");
+    state.historyComplete = Boolean(historyComplete);
+    if (cachedAccountId) {
+      uploadAccount = cachedAccountId;
+      await hydrateLocalLikes(cachedAccountId);
+      work.setAccount(cachedAccountId);
+    }
+    const savedTab = readSavedActiveTab();
+    const view = cachedAccountId ? readGalleryView(cachedAccountId) : null;
+    if (view) {
+      const targetTab = ["hidden", "recycleBin"].includes(view.tab) ? view.tab : savedTab;
+      setActiveTab(targetTab);
+      setCurrentFolder(view.folder);
+      if (targetTab !== "work") $("#query").value = view.query;
+    } else {
+      setActiveTab(savedTab);
+    }
+
+    await loadCardPreviews();
+    await loadLocalFiles();
+    localBootLoaded = true;
+    if (view) restoreGalleryView(view).catch((error) => console.warn("Could not restore gallery view", error));
+
+    // Verify & connect Telegram silently in the background; show actionable banner only if it fails.
+    void retryTelegramConnection({ showProgress: false, silent: true });
   } catch (error) {
-    $("#login").classList.remove("hidden");
-    $("#loginError").textContent = `Couldn't restore the saved login: ${error.message}. Connect again to continue.`;
-    say("Telegram reconnect needed.");
+    lastTelegramConnectError = error;
+    if (localBootLoaded) {
+      showTelegramConnError(error);
+    } else {
+      $("#login").classList.remove("hidden");
+      $("#loginError").textContent = `Couldn't restore the saved login: ${error.message}. Connect again to continue.`;
+      say("Telegram reconnect needed.");
+    }
   }
 })();
