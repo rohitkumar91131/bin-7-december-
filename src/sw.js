@@ -9,6 +9,8 @@ const JSON_CHAT_ID = "-1005818508537";
 const SYNC_TAG = "bean-gallery-telegram-sync";
 const PARSER_VERSION = 7;
 const HISTORY_PAGE = 24;
+const SYNC_TIME_BUDGET_MS = 22_000;
+const CONNECT_TIMEOUT_MS = 12_000;
 
 const dbReady = new Promise((resolve, reject) => {
   const request = indexedDB.open(DB_NAME, 2);
@@ -84,7 +86,7 @@ async function saveChange(change) {
   await setMeta("changeLog", [...changes.filter((item) => item.change_id !== change.change_id), change].slice(-500));
 }
 
-async function parseMessage(client, message, source = "json", sourcePeer = null) {
+async function parseMessage(client, message, source = "json", sourcePeer = null, pathIndex = null) {
   if (!message?.media || !messageName(message).toLowerCase().endsWith(".json")) return false;
   const messageId = Number(message.id);
   const sourcePeerId = String(sourcePeer?.id ?? sourcePeer?.channelId ?? "");
@@ -147,10 +149,19 @@ async function parseMessage(client, message, source = "json", sourcePeer = null)
     });
   }
 
-  const existingFiles = await dbRequest("files", "getAll");
+  let byPath = pathIndex;
+  if (!byPath) {
+    byPath = new Map();
+    for (const file of await dbRequest("files", "getAll")) {
+      const list = byPath.get(file.path) || [];
+      list.push(file);
+      byPath.set(file.path, list);
+    }
+  }
   for (const record of records.values()) {
     const previous = await dbRequest("files", "get", record.file_id);
-    const previousVersion = existingFiles.filter((file) => file.path === record.path)
+    const samePath = byPath.get(record.path) || [];
+    const previousVersion = samePath.slice()
       .sort((a, b) => Number(b.uploaded_at || 0) - Number(a.uploaded_at || 0)
         || Math.max(0, ...(b.parts || []).map((part) => Number(part.manifest_message_id || 0)))
         - Math.max(0, ...(a.parts || []).map((part) => Number(part.manifest_message_id || 0))))[0];
@@ -173,6 +184,9 @@ async function parseMessage(client, message, source = "json", sourcePeer = null)
     record.assets = merge(previous?.assets, record.assets, "asset_id");
     mergeUploadDate(record, previous, uploadedAt);
     await dbRequest("files", "put", record);
+    const nextList = samePath.filter((file) => file.file_id !== record.file_id);
+    nextList.push(record);
+    byPath.set(record.path, nextList);
   }
   const operations = (manifest.gallery_operations || []).filter((operation) =>
     ["rename", "replace", "delete", "hide", "restore"].includes(operation.type)
@@ -220,12 +234,46 @@ async function updateStorageSummary() {
   return summary;
 }
 
+async function buildPathIndex() {
+  const index = new Map();
+  for (const file of await dbRequest("files", "getAll")) {
+    const list = index.get(file.path) || [];
+    list.push(file);
+    index.set(file.path, list);
+  }
+  return index;
+}
+
+function withTimeout(promise, ms, message) {
+  let timer;
+  return Promise.race([
+    promise.finally(() => clearTimeout(timer)),
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); }),
+  ]);
+}
+
 async function syncTelegram() {
   const [session, credentials] = await Promise.all([getMeta("telegramSession"), getMeta("telegramApi")]);
   if (!session || !credentials?.apiId || !credentials?.apiHash) return;
+
+  const initialWindows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  const visibleWindow = initialWindows.find((windowClient) => windowClient.visibilityState === "visible");
+  if (visibleWindow) {
+    visibleWindow.postMessage({ type: "gallery-background-sync-request" });
+    return;
+  }
+
+  const startedAt = Date.now();
+  const withinBudget = () => Date.now() - startedAt < SYNC_TIME_BUDGET_MS;
   const client = new TelegramClient(new StringSession(session), Number(credentials.apiId), credentials.apiHash, { connectionRetries: 2 });
+  let pathIndex = null;
+  const parse = async (message, source, peer) => {
+    if (!pathIndex) pathIndex = await buildPathIndex();
+    return parseMessage(client, message, source, peer, pathIndex);
+  };
+
   try {
-    await client.connect();
+    await withTimeout(client.connect(), CONNECT_TIMEOUT_MS, "Telegram connection timed out in background.");
     if (!await client.checkAuthorization()) throw new Error("Saved Telegram session expired.");
     const dialogs = Array.from(await client.getDialogs({ limit: 1000 }));
     const folderIds = await getMeta("backupFolderIds") || { bin: BIN_CHAT_ID, json: JSON_CHAT_ID };
@@ -233,92 +281,125 @@ async function syncTelegram() {
     const json = dialogs.find((dialog) => dialogMatches(dialog, folderIds.json));
     if (!bin || !json) throw new Error("Required Telegram backup chats are unavailable.");
 
-    const foldersId = await getMeta("foldersChatId");
-    let folders = foldersId ? dialogs.find((dialog) => dialogMatches(dialog, foldersId)) : null;
-    if (!folders) folders = dialogs.find((dialog) => String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === "folders");
     let imported = false;
-    if (folders) {
-      const folderMessages = Array.from(await client.getMessages(folders.entity, { limit: 100 }));
-      for (const message of folderMessages.reverse()) if (messageName(message).toLowerCase() === "folders.json" && await parseMessage(client, message, "metadata", folders.entity)) imported = true;
-      const folderState = await getMeta("folderState");
-      const rootHistoryCursors = await getMeta("rootHistoryCursors") || {};
-      const rootLiveCursors = await getMeta("rootLiveCursors") || {};
-      for (const [rootFolderId, channelId] of Object.entries(folderState?.root_channel_ids || {})) {
-        const rootDialog = dialogs.find((dialog) => dialogMatches(dialog, channelId));
-        if (!rootDialog) continue;
-        const rootMessages = Array.from(await client.getMessages(rootDialog.entity, { limit: 100 }));
-        for (const message of rootMessages.reverse()) if (messageName(message).toLowerCase().endsWith(".json") && await parseMessage(client, message, "folder", rootDialog.entity)) imported = true;
-        let live = Number(rootLiveCursors[rootFolderId] || 0);
-        if (!live) live = Math.max(0, ...rootMessages.map((message) => Number(message.id)));
-        else {
-          const newMessages = Array.from(await client.getMessages(rootDialog.entity, { minId: live, limit: 100, reverse: true }));
-          for (const message of newMessages) if (messageName(message).toLowerCase().endsWith(".json") && await parseMessage(client, message, "folder", rootDialog.entity)) imported = true;
-          if (newMessages.length) live = Math.max(live, ...newMessages.map((message) => Number(message.id)));
-        }
-        rootLiveCursors[rootFolderId] = live;
-        let historyCursor = Number(rootHistoryCursors[rootFolderId] || 0);
-        while (true) {
-          const batch = Array.from(await client.getMessages(rootDialog.entity, { limit: HISTORY_PAGE, offsetId: historyCursor }));
-          if (!batch.length) break;
-          for (const message of batch) if (messageName(message).toLowerCase().endsWith(".json") && await parseMessage(client, message, "folder", rootDialog.entity)) imported = true;
-          historyCursor = Math.min(...batch.map((message) => Number(message.id)));
-          rootHistoryCursors[rootFolderId] = historyCursor;
-          await setMeta("rootHistoryCursors", rootHistoryCursors);
-          if (batch.length < HISTORY_PAGE) break;
-          await new Promise((resolve) => setTimeout(resolve, 180));
-        }
-      }
-      await setMeta("rootLiveCursors", rootLiveCursors);
-    }
 
-    const hiddenId = await getMeta("hiddenChatId");
-    const hidden = (hiddenId && dialogs.find((dialog) => dialogMatches(dialog, hiddenId)))
-      || dialogs.find((dialog) => String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === "hidden" && dialog.isChannel && !dialog.entity?.username);
-    if (hidden) {
-      const hiddenCursors = { ...(await getMeta("hiddenCursors") || {}) };
-      for (const [peer, source, caption] of [[hidden.entity, "hidden", "BeanHidden"], [json.entity, "json", "BeanUnhidden"]]) {
-        const peerKey = String(peer?.id ?? peer?.channelId ?? "");
-        const key = `${source}:${peerKey}:${caption}`;
-        const minId = Number(hiddenCursors[key] || 0);
-        let newest = minId;
-        let offsetId = 0;
-        while (true) {
-          const batch = Array.from(await client.getMessages(peer, { search: caption, limit: 100, minId, offsetId }));
-          for (const message of batch) {
-            if (message.message !== caption || Number(message.id) <= minId) continue;
-            if (await parseMessage(client, message, source, peer)) imported = true;
-            newest = Math.max(newest, Number(message.id));
-          }
-          if (batch.length < 100) break;
-          const next = Math.min(...batch.map((message) => Number(message.id)));
-          if (!next || next <= minId || next === offsetId) break;
-          offsetId = next;
-        }
-        if (newest > Number(hiddenCursors[key] || 0)) {
-          hiddenCursors[key] = newest;
-          await setMeta("hiddenCursors", hiddenCursors);
-        }
-      }
-    }
-
-    const recent = Array.from(await client.getMessages(json.entity, { limit: 60 }));
-    for (const message of recent.reverse()) if (await parseMessage(client, message, "json", json.entity)) imported = true;
+    // 1. Prioritize newest JSON manifests first so quick wakeups always catch fresh backups.
     let cursor = Number(await getMeta("liveCursor") || 0);
     if (cursor) {
       const messages = Array.from(await client.getMessages(json.entity, { minId: cursor, limit: 60, reverse: true }));
-      for (const message of messages) if (await parseMessage(client, message, "json", json.entity)) imported = true;
-      if (messages.length) cursor = Math.max(cursor, ...messages.map((message) => Number(message.id)));
+      for (const message of messages) {
+        if (!withinBudget()) break;
+        if (await parse(message, "json", json.entity)) imported = true;
+        cursor = Math.max(cursor, Number(message.id));
+      }
+      if (messages.length) await setMeta("liveCursor", cursor);
     } else {
+      const recent = Array.from(await client.getMessages(json.entity, { limit: 60 }));
+      for (const message of recent.reverse()) {
+        if (!withinBudget()) break;
+        if (await parse(message, "json", json.entity)) imported = true;
+      }
       cursor = Math.max(0, ...recent.map((message) => Number(message.id)));
+      if (cursor) await setMeta("liveCursor", cursor);
     }
-    if (cursor) await setMeta("liveCursor", cursor);
+
+    // 2. Sync Hidden / Unhidden incremental cursors while within budget.
+    if (withinBudget()) {
+      const hiddenId = await getMeta("hiddenChatId");
+      const hidden = (hiddenId && dialogs.find((dialog) => dialogMatches(dialog, hiddenId)))
+        || dialogs.find((dialog) => String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === "hidden" && dialog.isChannel && !dialog.entity?.username);
+      if (hidden) {
+        const hiddenCursors = { ...(await getMeta("hiddenCursors") || {}) };
+        for (const [peer, source, caption] of [[hidden.entity, "hidden", "BeanHidden"], [json.entity, "json", "BeanUnhidden"]]) {
+          if (!withinBudget()) break;
+          const peerKey = String(peer?.id ?? peer?.channelId ?? "");
+          const key = `${source}:${peerKey}:${caption}`;
+          const minId = Number(hiddenCursors[key] || 0);
+          let newest = minId;
+          let offsetId = 0;
+          while (withinBudget()) {
+            const batch = Array.from(await client.getMessages(peer, { search: caption, limit: 100, minId, offsetId }));
+            for (const message of batch) {
+              if (!withinBudget()) break;
+              if (message.message !== caption || Number(message.id) <= minId) continue;
+              if (await parse(message, source, peer)) imported = true;
+              newest = Math.max(newest, Number(message.id));
+            }
+            if (batch.length < 100) break;
+            const next = Math.min(...batch.map((message) => Number(message.id)));
+            if (!next || next <= minId || next === offsetId) break;
+            offsetId = next;
+          }
+          if (newest > Number(hiddenCursors[key] || 0)) {
+            hiddenCursors[key] = newest;
+            await setMeta("hiddenCursors", hiddenCursors);
+          }
+        }
+      }
+    }
+
+    // 3. Sync Folders metadata and incremental root folder channels while within budget.
+    if (withinBudget()) {
+      const foldersId = await getMeta("foldersChatId");
+      let folders = foldersId ? dialogs.find((dialog) => dialogMatches(dialog, foldersId)) : null;
+      if (!folders) folders = dialogs.find((dialog) => String(dialog.title || dialog.entity?.title || "").trim().toLowerCase() === "folders");
+      if (folders) {
+        const folderMessages = Array.from(await client.getMessages(folders.entity, { limit: 30 }));
+        for (const message of folderMessages.reverse()) {
+          if (!withinBudget()) break;
+          if (messageName(message).toLowerCase() === "folders.json" && await parse(message, "metadata", folders.entity)) imported = true;
+        }
+        const folderState = await getMeta("folderState");
+        const rootHistoryCursors = await getMeta("rootHistoryCursors") || {};
+        const rootLiveCursors = await getMeta("rootLiveCursors") || {};
+        for (const [rootFolderId, channelId] of Object.entries(folderState?.root_channel_ids || {})) {
+          if (!withinBudget()) break;
+          const rootDialog = dialogs.find((dialog) => dialogMatches(dialog, channelId));
+          if (!rootDialog) continue;
+          let live = Number(rootLiveCursors[rootFolderId] || 0);
+          if (!live) {
+            const rootMessages = Array.from(await client.getMessages(rootDialog.entity, { limit: 40 }));
+            for (const message of rootMessages.reverse()) {
+              if (!withinBudget()) break;
+              if (messageName(message).toLowerCase().endsWith(".json") && await parse(message, "folder", rootDialog.entity)) imported = true;
+            }
+            live = Math.max(0, ...rootMessages.map((message) => Number(message.id)));
+          } else {
+            const newMessages = Array.from(await client.getMessages(rootDialog.entity, { minId: live, limit: 100, reverse: true }));
+            for (const message of newMessages) {
+              if (!withinBudget()) break;
+              if (messageName(message).toLowerCase().endsWith(".json") && await parse(message, "folder", rootDialog.entity)) imported = true;
+              live = Math.max(live, Number(message.id));
+            }
+          }
+          if (live) rootLiveCursors[rootFolderId] = live;
+          let historyCursor = Number(rootHistoryCursors[rootFolderId] || 0);
+          if (historyCursor !== -1 && withinBudget()) {
+            const batch = Array.from(await client.getMessages(rootDialog.entity, { limit: HISTORY_PAGE, offsetId: historyCursor || 0 }));
+            if (!batch.length) {
+              rootHistoryCursors[rootFolderId] = -1;
+            } else {
+              for (const message of batch) {
+                if (!withinBudget()) break;
+                if (messageName(message).toLowerCase().endsWith(".json") && await parse(message, "folder", rootDialog.entity)) imported = true;
+              }
+              rootHistoryCursors[rootFolderId] = batch.length < HISTORY_PAGE ? -1 : Math.min(...batch.map((message) => Number(message.id)));
+            }
+            await setMeta("rootHistoryCursors", rootHistoryCursors);
+          }
+        }
+        await setMeta("rootLiveCursors", rootLiveCursors);
+      }
+    }
+
+    // 4. Advance older JSON history in bounded chunks only while budget remains.
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     let historyComplete = Boolean(await getMeta("historyComplete"));
     let historyScanned = Number(await getMeta("historyScanned") || 0);
     let historyImported = Number(await getMeta("historyImported") || 0);
-    if (!historyComplete && windows.length === 0) {
+    if (!historyComplete && windows.length === 0 && withinBudget()) {
       let historyCursor = Number(await getMeta("historyCursor") || 0);
-      while (!historyComplete) {
+      while (!historyComplete && withinBudget()) {
         const messages = Array.from(await client.getMessages(json.entity, { limit: HISTORY_PAGE, offsetId: historyCursor }));
         if (!messages.length) {
           historyComplete = true;
@@ -328,7 +409,7 @@ async function syncTelegram() {
         const nextCursor = Math.min(...messages.map((message) => Number(message.id)));
         for (const message of messages) {
           historyScanned++;
-          if (messageName(message).toLowerCase().endsWith(".json") && await parseMessage(client, message, "json", json.entity)) historyImported++;
+          if (messageName(message).toLowerCase().endsWith(".json") && await parse(message, "json", json.entity)) historyImported++;
         }
         historyCursor = nextCursor;
         await Promise.all([
@@ -340,17 +421,23 @@ async function syncTelegram() {
         if (messages.length < HISTORY_PAGE) {
           historyComplete = true;
           await setMeta("historyComplete", true);
-        } else await new Promise((resolve) => setTimeout(resolve, 180));
+        } else if (withinBudget()) {
+          await new Promise((resolve) => setTimeout(resolve, 120));
+        }
       }
     }
-    if (imported) {
+
+    // 5. Resolve upload dates for newly imported items only if budget remains.
+    if (imported && withinBudget()) {
       const files = await dbRequest("files", "getAll");
       const db = await dbReady;
-      await resolveUploadDates(files, async ids => {
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        return client.getMessages(bin.entity, { ids });
-      }, updates => saveUploadDates(db, updates));
+      await resolveUploadDates(files, async (ids) => {
+        if (!withinBudget()) return [];
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        return withinBudget() ? client.getMessages(bin.entity, { ids }) : [];
+      }, (updates) => saveUploadDates(db, updates));
     }
+
     const storageSummary = historyComplete ? await updateStorageSummary() : null;
     await setMeta("backgroundSyncAt", Date.now());
     await setMeta("backgroundSyncError", "");
@@ -382,5 +469,8 @@ self.addEventListener("notificationclick", (event) => {
 });
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener("periodicsync", (event) => {
+  if (event.tag === SYNC_TAG) event.waitUntil(syncTelegram());
+});
+self.addEventListener("sync", (event) => {
   if (event.tag === SYNC_TAG) event.waitUntil(syncTelegram());
 });

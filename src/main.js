@@ -38,7 +38,7 @@ const THUMB_CACHE_MS = 30 * 24 * 60 * 60 * 1000;
 const ORIGINAL_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
 const DB_NAME = "bin-gallery-local";
 const BACKGROUND_SYNC_TAG = "bean-gallery-telegram-sync";
-const BACKGROUND_SYNC_MIN_INTERVAL = 2.5 * 60 * 60 * 1000;
+const BACKGROUND_SYNC_MIN_INTERVAL = 6 * 60 * 60 * 1000;
 const PARSER_VERSION = 7;
 const $ = (selector) => document.querySelector(selector);
 const SEARCH_STORAGE_KEY = "bean-gallery-last-search";
@@ -492,7 +492,7 @@ async function refreshPwaControls() {
     button.disabled = false;
   } else {
     const tags = await pwaRegistration.periodicSync.getTags();
-    label.textContent = tags.includes(BACKGROUND_SYNC_TAG) ? "Disable background sync" : "Enable 2–3h sync";
+    label.textContent = tags.includes(BACKGROUND_SYNC_TAG) ? "Disable background sync" : "Enable 6h sync";
     button.disabled = false;
   }
   const [lastSync, error] = await Promise.all([getMeta("backgroundSyncAt"), getMeta("backgroundSyncError")]);
@@ -506,7 +506,27 @@ async function setupPwa() {
     const workerUrl = import.meta.env.DEV ? "/src/sw.js" : "/sw.js";
     pwaRegistration = await navigator.serviceWorker.register(workerUrl, { type: "module" });
     await navigator.serviceWorker.ready;
+    if (pwaRegistration.periodicSync) {
+      const tags = await pwaRegistration.periodicSync.getTags().catch(() => []);
+      if (tags.includes(BACKGROUND_SYNC_TAG) && Number(await getMeta("backgroundSyncInterval")) !== BACKGROUND_SYNC_MIN_INTERVAL) {
+        await pwaRegistration.periodicSync.register(BACKGROUND_SYNC_TAG, { minInterval: BACKGROUND_SYNC_MIN_INTERVAL }).catch(() => {});
+        await setMeta("backgroundSyncInterval", BACKGROUND_SYNC_MIN_INTERVAL);
+      }
+    }
     navigator.serviceWorker.addEventListener("message", async (event) => {
+      if (event.data?.type === "gallery-background-sync-request") {
+        if (!state.client || !state.jsonPeer || state.working) return;
+        try {
+          await pollNewJson();
+          await setMeta("backgroundSyncAt", Date.now());
+          await setMeta("backgroundSyncError", "");
+        } catch (error) {
+          await setMeta("backgroundSyncAt", Date.now());
+          await setMeta("backgroundSyncError", error.message || String(error));
+        }
+        await refreshPwaControls();
+        return;
+      }
       if (event.data?.type !== "gallery-background-sync") return;
       const previousIds = new Set(state.files.map((file) => file.file_id));
       state.historyComplete = Boolean(await getMeta("historyComplete"));
@@ -3549,15 +3569,17 @@ $("#backgroundSync").addEventListener("click", async () => {
     const tags = await pwaRegistration.periodicSync.getTags();
     if (tags.includes(BACKGROUND_SYNC_TAG)) {
       await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG);
+      await setMeta("backgroundSyncInterval", 0);
       say("Background sync disabled.");
     } else {
       await pwaRegistration.periodicSync.register(BACKGROUND_SYNC_TAG, { minInterval: BACKGROUND_SYNC_MIN_INTERVAL });
+      await setMeta("backgroundSyncInterval", BACKGROUND_SYNC_MIN_INTERVAL);
       let notification = "Notifications unavailable";
       if ("Notification" in window) {
         const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
         notification = permission === "granted" ? "new-file notifications enabled" : "notifications not allowed";
       }
-      say(`Background sync requested for about every 2–3 hours; ${notification}. The browser controls the actual timing.`);
+      say(`Background sync requested for about every 6 hours; ${notification}. The browser controls the actual timing.`);
     }
     await refreshPwaControls();
   } catch (error) {
@@ -3581,9 +3603,26 @@ $("#syncLikes").addEventListener("click", async () => {
   const ok = await syncLikes(true);
   showActionToast(ok ? "Likes synced with Telegram." : "Likes sync incomplete. Retry when connected.", ok ? "success" : "error");
 });
-window.addEventListener("online", () => void syncLikes());
+async function catchUpIfSyncDue() {
+  if (!state.client || !state.jsonPeer || state.working || !pwaRegistration?.periodicSync) return;
+  const tags = await pwaRegistration.periodicSync.getTags().catch(() => []);
+  if (!tags.includes(BACKGROUND_SYNC_TAG)) return;
+  const lastSync = Number(await getMeta("backgroundSyncAt") || 0);
+  if (Date.now() - lastSync < BACKGROUND_SYNC_MIN_INTERVAL) return;
+  try {
+    await pollNewJson();
+    await setMeta("backgroundSyncAt", Date.now());
+    await setMeta("backgroundSyncError", "");
+    await refreshPwaControls();
+  } catch (error) {
+    console.warn("Catch-up sync failed", error);
+  }
+}
+window.addEventListener("online", () => { void syncLikes(); void catchUpIfSyncDue(); });
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && state.activeTab === "likes") void syncLikes();
+  if (document.visibilityState !== "visible") return;
+  if (state.activeTab === "likes") void syncLikes();
+  void catchUpIfSyncDue();
 });
 $("#openHidden").addEventListener("click", () => {
   closeSettingsMenu();
