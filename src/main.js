@@ -4542,6 +4542,20 @@ const work = initWork({
     const id = await fileId(path, rawFile.size, mtimeNs);
     return state.previewFilesById.get(id) || { file_id: id, original_size: rawFile.size, mime_type: rawFile.type };
   },
+  saveVoiceBlob: async (voiceId, blob) => {
+    await dbRequest("originals", "readwrite", "put", {
+      file_id: `work-voice:${voiceId}`,
+      blob,
+      expires_at: Date.now() + 365 * 24 * 60 * 60 * 1000,
+    });
+  },
+  readVoiceBlob: async (voiceId) => {
+    const cached = await dbRequest("originals", "readonly", "get", `work-voice:${voiceId}`);
+    return cached?.blob || null;
+  },
+  deleteVoiceBlob: async (voiceId) => {
+    await dbRequest("originals", "readwrite", "delete", `work-voice:${voiceId}`).catch(() => {});
+  },
   toast: showActionToast,
   onStatus: (text) => { if (state.activeTab === "work") say(text); },
   onSyncStateChange: (busy) => setTabSyncing("work", busy),

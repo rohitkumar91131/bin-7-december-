@@ -1,6 +1,8 @@
 import gsap from "gsap";
 import {
   WORK_DAY_SCHEMA,
+  deleteWorkVoiceMessage,
+  downloadWorkVoice,
   mergeWorkStates,
   normalizeWorkState,
   rolloverDailyTasks,
@@ -22,6 +24,7 @@ const WORK_ICONS = {
   daily: "/work/work-daily-icon.png",
   tag: "/work/work-tag-icon.png",
   notes: "/work/work-notes-icon.png",
+  voice: "/work/work-voice-icon.png",
   attach: "/work/work-attach-icon.png",
   delete: "/work/work-delete-icon.png",
 };
@@ -55,6 +58,29 @@ function formatShortDate(iso) {
   return new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
 }
 
+function formatDuration(seconds) {
+  const total = Math.max(0, Math.round(Number(seconds || 0)));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function pickVoiceMime() {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") return "";
+  for (const candidate of ["audio/ogg;codecs=opus", "audio/webm;codecs=opus", "audio/webm", "audio/mp4"]) {
+    if (MediaRecorder.isTypeSupported(candidate)) return candidate;
+  }
+  return "";
+}
+
+function extForAudioMime(mime) {
+  const lower = String(mime || "").toLowerCase();
+  if (lower.includes("ogg")) return "ogg";
+  if (lower.includes("mp4") || lower.includes("m4a")) return "m4a";
+  if (lower.includes("mpeg") || lower.includes("mp3")) return "mp3";
+  return "webm";
+}
+
 export function initWork({
   getClient,
   getAccountId,
@@ -62,6 +88,9 @@ export function initWork({
   getFile,
   openFile,
   uploadToBin,
+  saveVoiceBlob,
+  readVoiceBlob,
+  deleteVoiceBlob,
   toast,
   onStatus,
   onSyncStateChange,
@@ -80,6 +109,7 @@ export function initWork({
     pushTimer: null,
     currentId: null,
     draftAttachments: [],
+    draftVoiceNotes: [],
     resumeAfterPreview: false,
     lastListKey: "",
   };
@@ -429,6 +459,9 @@ export function initWork({
       if (task.category) meta.append(createMetaChip(WORK_ICONS.tag, task.category));
       if (task.daily) meta.append(createMetaChip(WORK_ICONS.daily, "Daily"));
       if (task.notes?.trim()) meta.append(createMetaChip(WORK_ICONS.notes, "Notes"));
+      if (task.voice_notes?.length) {
+        meta.append(createMetaChip(WORK_ICONS.voice, `${task.voice_notes.length} voice${task.voice_notes.length === 1 ? "" : "s"}`));
+      }
       if (task.attachments?.length) {
         meta.append(createMetaChip(WORK_ICONS.attach, `${task.attachments.length} file${task.attachments.length === 1 ? "" : "s"}`));
       }
@@ -584,10 +617,301 @@ export function initWork({
     }
   }
 
+  let activeRecorder = null;
+  let activeStream = null;
+  let recTimer = null;
+  let recStartedAt = 0;
+  let recChunks = [];
+  let recDiscarded = false;
+
+  let playingAudio = null;
+  let playingUrl = "";
+  let playingVoiceId = "";
+
+  function stopVoicePlayback() {
+    if (playingAudio) {
+      playingAudio.pause();
+      playingAudio.src = "";
+      playingAudio = null;
+    }
+    if (playingUrl) {
+      URL.revokeObjectURL(playingUrl);
+      playingUrl = "";
+    }
+    playingVoiceId = "";
+    document.querySelectorAll(".work-voice-row").forEach((row) => {
+      const btn = row.querySelector(".work-voice-play");
+      const fill = row.querySelector(".work-voice-fill");
+      if (btn) { btn.textContent = "▶"; btn.setAttribute("aria-label", "Play voice note"); }
+      if (fill) fill.style.width = "0%";
+    });
+  }
+
+  function releaseRecorderUi() {
+    clearInterval(recTimer);
+    recTimer = null;
+    if (activeStream) {
+      for (const track of activeStream.getTracks()) track.stop();
+      activeStream = null;
+    }
+    activeRecorder = null;
+    $("#workVoiceRecBar")?.classList.add("hidden");
+    const recBtn = $("#workVoiceRecordBtn");
+    if (recBtn) recBtn.classList.remove("hidden");
+  }
+
+  function cancelVoiceRecording() {
+    recDiscarded = true;
+    if (activeRecorder && activeRecorder.state !== "inactive") {
+      try { activeRecorder.stop(); } catch {}
+    }
+    releaseRecorderUi();
+  }
+
+  function stopVoiceRecording() {
+    recDiscarded = false;
+    if (activeRecorder && activeRecorder.state !== "inactive") {
+      try { activeRecorder.stop(); } catch { releaseRecorderUi(); }
+    } else {
+      releaseRecorderUi();
+    }
+  }
+
+  function renderVoiceNotes(voiceNotes, task = null) {
+    const area = $("#workVoiceList");
+    if (!area) return;
+    area.replaceChildren();
+    const list = voiceNotes || [];
+    if (!list.length) {
+      const hint = document.createElement("p");
+      hint.className = "sub work-attach-empty";
+      hint.textContent = "No voice notes yet.";
+      area.append(hint);
+      return;
+    }
+    for (const voice of list) {
+      const row = document.createElement("div");
+      row.className = "work-voice-row";
+      row.dataset.voiceId = voice.id;
+
+      const playBtn = document.createElement("button");
+      playBtn.type = "button";
+      playBtn.className = "work-voice-play";
+      playBtn.textContent = playingVoiceId === voice.id ? "❚❚" : "▶";
+      playBtn.setAttribute("aria-label", playingVoiceId === voice.id ? "Pause voice note" : "Play voice note");
+
+      const body = document.createElement("div");
+      body.className = "work-voice-body";
+
+      const track = document.createElement("div");
+      track.className = "work-voice-track";
+      const fill = document.createElement("div");
+      fill.className = "work-voice-fill";
+      track.append(fill);
+
+      const meta = document.createElement("div");
+      meta.className = "work-voice-meta";
+      const timeSpan = document.createElement("span");
+      timeSpan.textContent = formatDuration(voice.duration);
+      const badge = document.createElement("span");
+      badge.className = `work-voice-badge${voice.message_id ? " is-synced" : ""}`;
+      badge.textContent = voice.message_id ? "Telegram ✓" : (getClient?.() ? "Syncing…" : "Saved locally");
+      meta.append(timeSpan, badge);
+      body.append(track, meta);
+
+      track.addEventListener("click", (event) => {
+        if (!playingAudio || playingVoiceId !== voice.id || !Number.isFinite(playingAudio.duration) || playingAudio.duration <= 0) return;
+        const rect = track.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)));
+        playingAudio.currentTime = ratio * playingAudio.duration;
+      });
+
+      playBtn.addEventListener("click", async () => {
+        if (playingVoiceId === voice.id && playingAudio) {
+          stopVoicePlayback();
+          return;
+        }
+        stopVoicePlayback();
+        playBtn.disabled = true;
+        playBtn.textContent = "…";
+        try {
+          let blob = readVoiceBlob ? await readVoiceBlob(voice.id) : null;
+          if (!blob) {
+            const client = getClient?.();
+            if (!client || !voice.message_id) {
+              throw new Error(voice.message_id ? "Connect Telegram to play this voice note." : "Voice audio is missing from this device.");
+            }
+            blob = await downloadWorkVoice(client, voice.message_id, {
+              savedChatId: savedChatId(),
+              saveChatId,
+              mimeType: voice.mime_type || "audio/webm",
+            });
+            if (saveVoiceBlob) await saveVoiceBlob(voice.id, blob);
+          }
+          const url = URL.createObjectURL(blob);
+          const audio = new Audio(url);
+          playingAudio = audio;
+          playingUrl = url;
+          playingVoiceId = voice.id;
+          playBtn.disabled = false;
+          playBtn.textContent = "❚❚";
+          playBtn.setAttribute("aria-label", "Pause voice note");
+
+          audio.addEventListener("timeupdate", () => {
+            if (playingAudio !== audio) return;
+            const total = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (voice.duration || 1);
+            fill.style.width = `${Math.min(100, (audio.currentTime / total) * 100)}%`;
+            timeSpan.textContent = `${formatDuration(audio.currentTime)} / ${formatDuration(total)}`;
+          });
+          audio.addEventListener("ended", () => {
+            if (playingAudio !== audio) return;
+            timeSpan.textContent = formatDuration(voice.duration);
+            stopVoicePlayback();
+          });
+          audio.addEventListener("error", () => {
+            if (playingAudio !== audio) return;
+            stopVoicePlayback();
+            toast?.("Could not play this voice note.", "error");
+          });
+          await audio.play();
+        } catch (error) {
+          playBtn.disabled = false;
+          playBtn.textContent = "▶";
+          toast?.(error.message || "Could not play voice note.", "error");
+        }
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "secondary work-voice-delete";
+      delBtn.setAttribute("aria-label", "Delete voice note");
+      delBtn.title = "Delete voice note";
+      delBtn.append(makeIcon(WORK_ICONS.delete, "work-meta-icon"));
+      delBtn.addEventListener("click", () => {
+        if (playingVoiceId === voice.id) stopVoicePlayback();
+        void deleteVoiceBlob?.(voice.id);
+        if (voice.message_id && getClient?.()) {
+          void deleteWorkVoiceMessage(getClient(), voice.message_id, { savedChatId: savedChatId(), saveChatId }).catch(() => {});
+        }
+        if (!task) {
+          ctx.draftVoiceNotes = ctx.draftVoiceNotes.filter((v) => v.id !== voice.id);
+          renderVoiceNotes(ctx.draftVoiceNotes, null);
+          return;
+        }
+        mutateTask((tasks, now) => tasks.map((t) => (
+          t.id === task.id
+            ? { ...t, voice_notes: (t.voice_notes || []).filter((v) => v.id !== voice.id), updated_at: now }
+            : t
+        )), [task.date]);
+        const fresh = ctx.state.tasks.find((t) => t.id === task.id);
+        if (fresh) renderVoiceNotes(fresh.voice_notes, fresh);
+      });
+
+      row.append(playBtn, body, delBtn);
+      area.append(row);
+    }
+  }
+
+  async function startVoiceRecording() {
+    if (activeRecorder) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      toast?.("Voice recording is not supported in this browser.", "error");
+      return;
+    }
+    stopVoicePlayback();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      activeStream = stream;
+      const mimeType = pickVoiceMime();
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      activeRecorder = recorder;
+      recChunks = [];
+      recDiscarded = false;
+      recStartedAt = Date.now();
+
+      const recBar = $("#workVoiceRecBar");
+      const recBtn = $("#workVoiceRecordBtn");
+      const timerEl = $("#workVoiceRecTimer");
+      if (timerEl) timerEl.textContent = "0:00";
+      recBtn?.classList.add("hidden");
+      recBar?.classList.remove("hidden");
+
+      recTimer = setInterval(() => {
+        if (timerEl) timerEl.textContent = formatDuration((Date.now() - recStartedAt) / 1000);
+      }, 250);
+
+      recorder.addEventListener("dataavailable", (event) => {
+        if (event.data && event.data.size > 0) recChunks.push(event.data);
+      });
+
+      recorder.addEventListener("stop", async () => {
+        const duration = Math.max(1, Math.round((Date.now() - recStartedAt) / 1000));
+        const finalMime = recorder.mimeType || mimeType || "audio/webm";
+        const chunks = recChunks.slice();
+        const discarded = recDiscarded;
+        releaseRecorderUi();
+        if (discarded || !chunks.length) return;
+
+        const blob = new Blob(chunks, { type: finalMime });
+        if (!blob.size) return;
+        const voiceId = crypto.randomUUID();
+        const ext = extForAudioMime(finalMime);
+        const now = Date.now();
+        const date = $("#workDetailDate")?.value || selectedDate();
+        const voiceMeta = {
+          id: voiceId,
+          name: `work-voice-${date}-${voiceId.slice(0, 6)}.${ext}`,
+          mime_type: finalMime,
+          duration,
+          size: blob.size,
+          message_id: 0,
+          created_at: now,
+        };
+        if (saveVoiceBlob) {
+          try { await saveVoiceBlob(voiceId, blob); } catch (error) {
+            toast?.(`Could not cache voice note: ${error.message}`, "error");
+            return;
+          }
+        }
+        const task = ctx.currentId ? ctx.state.tasks.find((item) => item.id === ctx.currentId) : null;
+        if (task) {
+          mutateTask((tasks, ts) => tasks.map((t) => (
+            t.id === task.id
+              ? { ...t, voice_notes: [...(t.voice_notes || []), voiceMeta], updated_at: ts }
+              : t
+          )), [task.date]);
+          const fresh = ctx.state.tasks.find((t) => t.id === task.id);
+          if (fresh) renderVoiceNotes(fresh.voice_notes, fresh);
+          toast?.("Voice note saved — syncing to Telegram.");
+        } else {
+          ctx.draftVoiceNotes = [...ctx.draftVoiceNotes, voiceMeta];
+          renderVoiceNotes(ctx.draftVoiceNotes, null);
+          toast?.("Voice note recorded — save task to sync to Telegram.");
+        }
+      });
+
+      recorder.start(250);
+    } catch (error) {
+      releaseRecorderUi();
+      const denied = error?.name === "NotAllowedError" || /permission/i.test(String(error?.message || ""));
+      toast?.(denied ? "Microphone permission denied — allow mic access to record voice notes." : `Could not start recording: ${error.message}`, "error");
+    }
+  }
+
+  function closeDetailModalClean() {
+    cancelVoiceRecording();
+    stopVoicePlayback();
+    closeAllCustomSelects(null);
+    closeModal($("#workDetailModal"));
+  }
+
   function openCreate() {
+    cancelVoiceRecording();
+    stopVoicePlayback();
     closeAllCustomSelects();
     ctx.currentId = null;
     ctx.draftAttachments = [];
+    ctx.draftVoiceNotes = [];
     setModalMode("create");
     const titleInput = $("#workDetailTitle");
     titleInput.value = "";
@@ -596,17 +920,21 @@ export function initWork({
     $("#workDetailDaily").checked = false;
     $("#workDetailNotes").value = "";
     fillCategorySelects(ctx.categoryFilter || "");
+    renderVoiceNotes(ctx.draftVoiceNotes, null);
     renderAttachments(ctx.draftAttachments, null);
     openModal($("#workDetailModal"));
     setTimeout(() => titleInput.focus(), 60);
   }
 
   function openDetail(taskId) {
+    cancelVoiceRecording();
+    stopVoicePlayback();
     closeAllCustomSelects();
     const task = ctx.state.tasks.find((item) => item.id === taskId && !item.deleted_at);
     if (!task) return;
     ctx.currentId = task.id;
     ctx.draftAttachments = [];
+    ctx.draftVoiceNotes = [];
     setModalMode("edit");
     $("#workDetailTitle").value = task.title;
     setDetailDate(task.date || selectedDate());
@@ -614,6 +942,7 @@ export function initWork({
     $("#workDetailDaily").checked = Boolean(task.daily);
     $("#workDetailNotes").value = task.notes || "";
     fillCategorySelects(task.category || "");
+    renderVoiceNotes(task.voice_notes, task);
     renderAttachments(task.attachments, task);
     openModal($("#workDetailModal"));
   }
@@ -681,6 +1010,7 @@ export function initWork({
           dirtyCategories: dirtyCatsSnapshot,
           syncedDayIds: ctx.syncedDayIds,
           syncedCategoriesId: ctx.syncedCategoriesId,
+          readVoiceBlob,
           forcePush: force,
         });
         ctx.state = mergeWorkStates(ctx.state, result.state);
@@ -691,6 +1021,10 @@ export function initWork({
         writeLocal();
         fillCategorySelects();
         render();
+        if (ctx.currentId && !$("#workDetailModal")?.classList.contains("hidden")) {
+          const fresh = ctx.state.tasks.find((t) => t.id === ctx.currentId);
+          if (fresh) renderVoiceNotes(fresh.voice_notes, fresh);
+        }
         const openCount = activeTasks().filter((task) => task.status !== "completed").length;
         setSyncBanner(`Synced ✓ · ${openCount} pending`, "synced");
         return true;
@@ -733,6 +1067,9 @@ export function initWork({
   }
 
   $("#workFab")?.addEventListener("click", openCreate);
+  $("#workVoiceRecordBtn")?.addEventListener("click", () => { void startVoiceRecording(); });
+  $("#workVoiceStopBtn")?.addEventListener("click", stopVoiceRecording);
+  $("#workVoiceCancelBtn")?.addEventListener("click", cancelVoiceRecording);
   $("#workDetailDateBtn")?.addEventListener("click", () => {
     datePicker?.open({
       value: $("#workDetailDate").value || selectedDate(),
@@ -761,15 +1098,9 @@ export function initWork({
     if (open) openDetail(open.dataset.workOpen);
   });
 
-  $("#closeWorkDetail")?.addEventListener("click", () => {
-    closeAllCustomSelects(null);
-    closeModal($("#workDetailModal"));
-  });
+  $("#closeWorkDetail")?.addEventListener("click", closeDetailModalClean);
   $("#workDetailModal")?.addEventListener("click", (event) => {
-    if (event.target.id === "workDetailModal") {
-      closeAllCustomSelects(null);
-      closeModal($("#workDetailModal"));
-    }
+    if (event.target.id === "workDetailModal") closeDetailModalClean();
   });
   $("#workDetailDelete")?.addEventListener("click", () => {
     if (ctx.currentId) deleteTask(ctx.currentId);
@@ -796,14 +1127,16 @@ export function initWork({
         daily,
         last_completed_date: status === "completed" ? today : "",
         attachments: [...ctx.draftAttachments],
+        voice_notes: [...ctx.draftVoiceNotes],
         created_at: now,
         updated_at: now,
         deleted_at: 0,
       };
       ctx.draftAttachments = [];
+      ctx.draftVoiceNotes = [];
       if (ctx.view === "done" && status !== "completed") ctx.view = "date";
       mutateTask((tasks) => [...tasks, created], [date]);
-      closeModal($("#workDetailModal"));
+      closeDetailModalClean();
       return;
     }
     mutateTask((tasks, now) => tasks.map((task) => (
@@ -821,7 +1154,7 @@ export function initWork({
         }
         : task
     )));
-    closeModal($("#workDetailModal"));
+    closeDetailModalClean();
   });
 
   $("#workDetailNotes")?.addEventListener("keydown", (event) => {

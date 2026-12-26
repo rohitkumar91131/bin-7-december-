@@ -291,3 +291,66 @@ test("daily repeating tasks roll over cleanly to today and report affected days"
   assert.equal(rolled.tasks[0].status, "pending");
   assert.deepEqual(rolled.affectedDays, ["2026-12-25", "2026-12-27"]);
 });
+
+test("pending voice notes upload to Telegram Work channel and persist message_id in day JSON", async () => {
+  const now = Date.now();
+  const day = "2026-12-27";
+  const audioBytes = new Uint8Array([1, 2, 3, 4, 5, 6]);
+  const voiceBlobs = new Map([["vn-1", new Blob([audioBytes], { type: "audio/webm" })]]);
+  let nextId = 700;
+  const peer = { id: 999111, title: "Work", broadcast: true, className: "Channel" };
+  const messages = [];
+  const uploads = [];
+  const client = {
+    async getDialogs() { return [{ id: "-100999111", title: "Work", isChannel: true, entity: peer, message: { id: 200 } }]; },
+    async getMessages(_peer, opts = {}) {
+      if (opts.ids) return messages.filter((m) => opts.ids.includes(m.id));
+      return [...messages];
+    },
+    async downloadMedia(message) { return message._raw; },
+    async sendFile(_peer, { file, caption }) {
+      const id = ++nextId;
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const msg = { id, message: caption, media: true, file: { name: file.name }, _raw: buf };
+      messages.unshift(msg);
+      uploads.push({ id, caption, filename: file.name, raw: buf });
+      return msg;
+    },
+    async deleteMessages() {},
+    async createChannel() { throw new Error("unexpected"); },
+  };
+
+  const local = {
+    schema: WORK_DAY_SCHEMA,
+    updated_at: now,
+    tasks: [{
+      id: "t-voice",
+      title: "Eat before 11 AM",
+      date: day,
+      status: "pending",
+      voice_notes: [{ id: "vn-1", name: "voice-note.webm", mime_type: "audio/webm", duration: 7, size: 6, message_id: 0, created_at: now }],
+      updated_at: now,
+    }],
+    categories: [],
+  };
+
+  const result = await syncWorkWithTelegram(client, local, {
+    dirtyDays: [day],
+    readVoiceBlob: async (id) => voiceBlobs.get(id) || null,
+    today: day,
+  });
+
+  const voiceUpload = uploads.find((u) => u.filename === "voice-note.webm");
+  assert.ok(voiceUpload);
+  assert.match(voiceUpload.caption, /^Work voice 2026-12-27/);
+  assert.equal(result.state.tasks[0].voice_notes[0].message_id, voiceUpload.id);
+
+  const dayUpload = uploads.find((u) => u.filename === dayFilename(day));
+  assert.ok(dayUpload);
+  const parsedDay = JSON.parse(new TextDecoder().decode(dayUpload.raw));
+  assert.equal(parsedDay.tasks[0].voice_notes[0].message_id, voiceUpload.id);
+
+  const { downloadWorkVoice } = await import("../src/work-sync.js");
+  const downloaded = await downloadWorkVoice(client, voiceUpload.id, { mimeType: "audio/webm" });
+  assert.deepEqual(new Uint8Array(await downloaded.arrayBuffer()), audioBytes);
+});

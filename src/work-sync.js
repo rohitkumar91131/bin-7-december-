@@ -48,6 +48,17 @@ export function normalizeTask(raw, fallbackDate = todayKey()) {
       source: String(item.source || "Bin"),
     }))
     : [];
+  const voice_notes = Array.isArray(raw.voice_notes)
+    ? raw.voice_notes.filter((item) => item && (item.id || item.message_id || item.name)).map((item) => ({
+      id: String(item.id || `voice-${item.message_id || Date.now()}`),
+      name: String(item.name || "voice-note.webm"),
+      mime_type: String(item.mime_type || "audio/webm"),
+      duration: Math.max(0, Math.round(Number(item.duration || 0))),
+      size: Math.max(0, Number(item.size || 0)),
+      message_id: Number(item.message_id || 0),
+      created_at: toEpochMs(item.created_at) || updatedAt,
+    }))
+    : [];
   return {
     id,
     title: String(raw.title || "").trim(),
@@ -58,6 +69,7 @@ export function normalizeTask(raw, fallbackDate = todayKey()) {
     daily: Boolean(raw.daily),
     last_completed_date: /^\d{4}-\d{2}-\d{2}$/.test(String(raw.last_completed_date || "")) ? String(raw.last_completed_date) : "",
     attachments,
+    voice_notes,
     created_at: toEpochMs(raw.created_at) || updatedAt,
     updated_at: updatedAt,
     deleted_at: deletedAt,
@@ -153,6 +165,7 @@ export function tasksEqual(listA, listB) {
       || taskA.updated_at !== taskB.updated_at
       || taskA.deleted_at !== taskB.deleted_at
       || JSON.stringify(taskA.attachments) !== JSON.stringify(taskB.attachments)
+      || JSON.stringify(taskA.voice_notes) !== JSON.stringify(taskB.voice_notes)
     ) return false;
   }
   return true;
@@ -268,6 +281,43 @@ export async function resolveWorkChannel(client, { savedChatId = "", saveChatId 
   return { peer, chatId };
 }
 
+export async function uploadWorkVoice(client, peer, voiceMeta, blob, { date = todayKey(), title = "" } = {}) {
+  const mime = voiceMeta?.mime_type || blob?.type || "audio/webm";
+  const filename = voiceMeta?.name || `voice-${date}.webm`;
+  const captionTitle = String(title || "").trim().slice(0, 60);
+  const caption = captionTitle ? `Work voice ${date} · ${captionTitle}` : `Work voice ${date}`;
+  const file = new File([blob], filename, { type: mime });
+  const sent = await client.sendFile(peer, {
+    file,
+    caption,
+    voiceNote: mime.includes("ogg") || mime.includes("opus"),
+  });
+  if (!sent?.id) throw new Error("Telegram did not confirm voice note upload.");
+  return Number(sent.id);
+}
+
+export async function downloadWorkVoice(client, messageId, { savedChatId = "", saveChatId, mimeType = "audio/webm" } = {}) {
+  const id = Number(messageId || 0);
+  if (!id) throw new Error("Voice note is not uploaded to Telegram yet.");
+  const { peer } = await resolveWorkChannel(client, { savedChatId, saveChatId });
+  const list = Array.from(await client.getMessages(peer, { ids: [id] }));
+  const message = list[0];
+  if (!message) throw new Error("Voice note message was not found in Telegram Work channel.");
+  const raw = await client.downloadMedia(message, {});
+  if (!raw) throw new Error("Voice note has no downloadable audio.");
+  if (raw instanceof Blob) return raw.type ? raw : new Blob([raw], { type: mimeType });
+  if (raw instanceof Uint8Array || raw instanceof ArrayBuffer) return new Blob([raw], { type: mimeType });
+  if (typeof raw.arrayBuffer === "function") return new Blob([await raw.arrayBuffer()], { type: mimeType });
+  throw new Error("Unsupported voice note media payload.");
+}
+
+export async function deleteWorkVoiceMessage(client, messageId, { savedChatId = "", saveChatId } = {}) {
+  const id = Number(messageId || 0);
+  if (!id || !client) return;
+  const { peer } = await resolveWorkChannel(client, { savedChatId, saveChatId });
+  await client.deleteMessages(peer, [id], { revoke: true });
+}
+
 // Per-day append-only sync: stores one JSON file per day (work-YYYY-MM-DD.json) + categories.json.
 // Reads all duplicate messages for any changed/dirty day, CRDT-merges with local tasks, uploads ONE
 // confirmed JSON per changed day via sendFile, and ONLY AFTER confirmation deletes older duplicates for that day.
@@ -278,6 +328,7 @@ export async function syncWorkWithTelegram(client, localState, {
   dirtyCategories = false,
   syncedDayIds = {},
   syncedCategoriesId = 0,
+  readVoiceBlob,
   today = todayKey(),
   forcePush = false,
 } = {}) {
@@ -377,6 +428,44 @@ export async function syncWorkWithTelegram(client, localState, {
   if (rolled.changed) {
     merged = normalizeWorkState({ ...merged, tasks: rolled.tasks, updated_at: Date.now() });
     for (const day of rolled.affectedDays) dirtySet.add(day);
+  }
+
+  // Upload any locally recorded voice notes that do not have a Telegram message_id yet.
+  if (typeof readVoiceBlob === "function") {
+    let voiceUpdated = false;
+    const nextTasks = [];
+    for (const task of merged.tasks) {
+      if (task.deleted_at || !task.voice_notes?.some((v) => !v.message_id)) {
+        nextTasks.push(task);
+        continue;
+      }
+      let taskChanged = false;
+      const nextVoices = [];
+      for (const voice of task.voice_notes) {
+        if (voice.message_id) {
+          nextVoices.push(voice);
+          continue;
+        }
+        const blob = await readVoiceBlob(voice.id).catch(() => null);
+        if (!blob) {
+          nextVoices.push(voice);
+          continue;
+        }
+        const messageId = await uploadWorkVoice(client, peer, voice, blob, { date: task.date, title: task.title });
+        nextVoices.push({ ...voice, message_id: messageId, size: voice.size || blob.size || 0 });
+        taskChanged = true;
+        voiceUpdated = true;
+      }
+      if (taskChanged) {
+        dirtySet.add(task.date);
+        nextTasks.push({ ...task, voice_notes: nextVoices, updated_at: Math.max(task.updated_at + 1, Date.now()) });
+      } else {
+        nextTasks.push(task);
+      }
+    }
+    if (voiceUpdated) {
+      merged = normalizeWorkState({ ...merged, tasks: nextTasks, updated_at: Date.now() });
+    }
   }
 
   // Prune tombstones older than 30 days so per-day JSONs stay lean forever.

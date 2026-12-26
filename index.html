@@ -205,6 +205,20 @@
         </div>
         <label class="work-daily-toggle"><input id="workDetailDaily" type="checkbox"><img class="work-inline-icon" src="/work/work-daily-icon.png" alt=""><span>Repeat daily (auto-resets each morning)</span></label>
         <label>Notes<textarea id="workDetailNotes" rows="5" placeholder="Add notes or numbered steps (1. …)"></textarea></label>
+        <div class="work-voice-section">
+          <div class="work-attach-bar">
+            <span class="sub">Voice notes (saved in Telegram)</span>
+            <button id="workVoiceRecordBtn" class="secondary" type="button"><img class="work-btn-icon" src="/work/work-voice-icon.png" alt=""><span>Add voice note</span></button>
+          </div>
+          <div id="workVoiceRecBar" class="work-voice-rec-bar hidden" role="status" aria-live="polite">
+            <span class="work-voice-rec-dot" aria-hidden="true"></span>
+            <span id="workVoiceRecTimer" class="work-voice-rec-timer">0:00</span>
+            <span class="work-voice-rec-waves" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+            <button id="workVoiceCancelBtn" class="secondary" type="button">Cancel</button>
+            <button id="workVoiceStopBtn" type="button"><img class="work-meta-icon" src="/work/work-done-icon.png" alt=""><span>Save</span></button>
+          </div>
+          <div id="workVoiceList" class="work-voice-list"></div>
+        </div>
         <div class="work-attach-section">
           <div class="work-attach-bar">
             <span class="sub">Attachments (saved in Bin)</span>
