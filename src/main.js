@@ -23,6 +23,7 @@ import {
   animateLikePop, animateToggleIcon, animateCompactSlot, animateBannerIn, animateBannerOut,
   installPressMotion,
 } from "./motion.js";
+import { initWork } from "./work.js";
 import "./style.css";
 import "./overrides.css";
 
@@ -1349,6 +1350,8 @@ async function activateTelegram(user) {
     $("#query").value = view.query;
   }
   void syncLikes();
+  work.setAccount(user.id);
+  void work.sync(false);
   const historyComplete = Boolean(await getMeta("historyComplete"));
   state.historyComplete = historyComplete;
   if (!historyComplete) $("#storageSummaryText").textContent = "Storage · parsing JSON…";
@@ -1370,7 +1373,7 @@ async function activateTelegram(user) {
   state.liveTimer = setInterval(() => { pollNewJson(); pollTaskStatus(); }, 5 * 60 * 1000);
   if (state.likesTimer) clearInterval(state.likesTimer);
   state.likesTimer = setInterval(() => {
-    void Promise.allSettled([syncLikes(), syncCardPreviews()]);
+    void Promise.allSettled([syncLikes(), syncCardPreviews(), work.sync(false)]);
   }, 5 * 60 * 1000);
   if (!historyComplete) setTimeout(syncHistory, 1000);
 }
@@ -4263,6 +4266,48 @@ $("#closeModal").addEventListener("click", () => {
 $("#closeFileInfo").addEventListener("click", () => closeModal($("#fileInfoDialog")));
 $("#fileInfoDialog").addEventListener("click", (event) => { if (event.target.id === "fileInfoDialog") closeModal($("#fileInfoDialog")); });
 $("#modal").addEventListener("click", (event) => { if (event.target.id === "modal") $("#closeModal").click(); });
+
+const work = initWork({
+  getClient: () => state.client,
+  getAccountId: () => uploadAccount || "default",
+  getFile: (id) => state.previewFilesById.get(id) || state.files.find((item) => item.file_id === id) || null,
+  openFile: (file) => openOriginal(file),
+  uploadToBin: async (rawFile) => {
+    if (!state.client || !state.binPeer || !state.jsonPeer) throw new Error("Connect Telegram before attaching files.");
+    const sent = await state.client.sendFile(state.binPeer, { file: rawFile, forceDocument: true, caption: rawFile.name.replace(/\.[^.]+$/, "") });
+    if (!sent?.id) throw new Error("Telegram did not confirm the attachment.");
+    const mtimeNs = String((rawFile.lastModified || Date.now()) * 1_000_000);
+    const path = `work/${rawFile.name}`;
+    const sha256 = await digest(rawFile);
+    const manifest = {
+      schema: "ubuntu-linked-backup-v1",
+      batch_id: crypto.randomUUID(),
+      generated_at: new Date().toISOString(),
+      parts: [{
+        part_id: crypto.randomUUID(),
+        path,
+        original_size: rawFile.size,
+        mtime_ns: mtimeNs,
+        part_number: 1,
+        total_parts: 1,
+        size_bytes: rawFile.size,
+        sha256,
+        telegram_message_id: Number(sent.id),
+      }],
+      assets: [],
+    };
+    const manifestFile = new File([JSON.stringify(manifest)], "work-media-manifest.json", { type: "application/json" });
+    const manifestMsg = await state.client.sendFile(state.jsonPeer, { file: manifestFile, caption: "Mr. bean Work attachment" });
+    if (!manifestMsg?.id) throw new Error("Telegram did not confirm the attachment manifest.");
+    await saveManifest(manifest, { id: Number(manifestMsg.id), date: manifestTimestamp(manifestMsg), chat: peerId(state.jsonPeer) }, state.jsonPeer);
+    await dbRequest("processed", "readwrite", "put", { message_id: Number(manifestMsg.id), parser_version: PARSER_VERSION });
+    await loadLocalFiles();
+    const id = await fileId(path, rawFile.size, mtimeNs);
+    return state.previewFilesById.get(id) || { file_id: id, original_size: rawFile.size, mime_type: rawFile.type };
+  },
+  toast: showActionToast,
+  onOpen: () => { closeSettingsMenu(); closeMediaMenu(); },
+});
 
 cacheWaitingGif().catch((error) => console.warn("Waiting GIF could not be saved in IndexedDB", error));
 setupPwa();
