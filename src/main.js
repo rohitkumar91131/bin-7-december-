@@ -46,9 +46,23 @@ const $ = (selector) => document.querySelector(selector);
 const SEARCH_STORAGE_KEY = "bean-gallery-last-search";
 const STORAGE_SUMMARY_KEY = "bean-gallery-json-storage-summary";
 const CURRENT_FOLDER_STORAGE_KEY = "bean-gallery-current-folder";
+const ACTIVE_TAB_STORAGE_KEY = "bean-gallery-active-tab";
+const PERSISTED_TABS = new Set(["gallery", "likes", "work"]);
 const PREVIEWS_VISIBLE_STORAGE_KEY = "bean-gallery-previews-visible";
 const STORAGE_REFRESH_INTERVAL = 5 * 60 * 1000;
 const APP_UI_ASSET_NAMES = new Set(["favicon.png", "gallery-icon.png", "likes-icon.png", "sync-icon.png", "settings-open.png", "settings-closed.png", "hidden-icon.png", "recycle-bin-icon.png", "show-preview-icon.png", "hide-preview-icon.png", "storage-icon.png", "changes-icon.png", "clear-index-icon.png", "choose-folders-icon.png", "download-uploader-icon.png", "download-uploader-icon.svg", "copy-run-command-icon.png", "upload-status-icon.png", "sort-new-files-icon.png", "resume-gallery-icon.png", "background-sync-icon.png", "folder-icon.png", "folder-icons-icon.png", "delete-all-files-icon.png", "folder-add-icon.png", "folder-delete-icon.png", "folder-back-icon.png", "folder-move-icon.png", "folder-rename-icon.png", "logout-icon.png", "waiting.gif", "mr-bean-sync-v2.gif"]);
+function readSavedActiveTab() {
+  try {
+    const saved = localStorage.getItem(ACTIVE_TAB_STORAGE_KEY);
+    return PERSISTED_TABS.has(saved) ? saved : "gallery";
+  } catch {
+    return "gallery";
+  }
+}
+function persistActiveTab(tab) {
+  if (!PERSISTED_TABS.has(tab)) return;
+  try { localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, tab); } catch {}
+}
 try { $("#query").value = localStorage.getItem(SEARCH_STORAGE_KEY) || ""; } catch {}
 $("#galleryDate").value = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 function updateGalleryDateLabel() {
@@ -56,7 +70,7 @@ function updateGalleryDateLabel() {
   $("#galleryDateValue").textContent = new Date(year, month - 1, day).toLocaleDateString("en-GB", { timeZone: "Asia/Kolkata" });
 }
 updateGalleryDateLabel();
-const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], previewFilesById: new Map(), newlyImportedFiles: [], selectedNewItemIds: new Set(), sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: "gallery", likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
+const state = { client: null, binPeer: null, jsonPeer: null, foldersPeer: null, deletePeer: null, rootFolderPeers: {}, rootChannelIds: {}, likesPeer: null, hiddenPeer: null, files: [], hiddenFiles: [], recycleFiles: [], previewFilesById: new Map(), newlyImportedFiles: [], selectedNewItemIds: new Set(), sortingNewItems: false, backedUpFiles: [], historyComplete: false, rendered: 0, activeTab: readSavedActiveTab(), likedFileIds: new Set(), selectedFileIds: new Set(), selectMode: false, urls: new Set(), cards: new Map(), modalUrl: null, pdfDocument: null, pdfObserver: null, pdfRenderTasks: new Map(), pdfGeneration: 0, liveTimer: null, likesTimer: null, working: false, backupActionInProgress: false, folders: [], folderAssignments: {}, hiddenFromHome: new Set(), currentFolderId: null, currentFolderName: "", previewsVisible: true };
 function rebuildPreviewFileIndex() {
   state.previewFilesById = new Map();
   for (const file of state.files) state.previewFilesById.set(file.file_id, file);
@@ -1309,11 +1323,15 @@ function readGalleryView(account) {
     const snapshot = reload ? sessionStorage.getItem(RELOAD_VIEW_KEY)
       : resumeEnabled() ? localStorage.getItem(LAST_VIEW_KEY) : null;
     const view = JSON.parse(snapshot);
-    if (view?.account === account && ["gallery", "likes", "hidden", "recycleBin"].includes(view.tab)) return view;
+    if (view?.account === account && ["gallery", "likes", "work", "hidden", "recycleBin"].includes(view.tab)) return view;
   } catch (error) { console.warn("Could not read gallery position", error); }
 }
 
 async function restoreGalleryView(view) {
+  if (view.tab === "work") {
+    if (state.activeTab === "work") work.render();
+    return;
+  }
   if (view.tab === "recycleBin") await loadRecycleBin();
   if (state.activeTab !== view.tab || state.currentFolderId !== view.folder || $("#query").value !== view.query) return;
   // Recalculate virtual spacers using the actual card height before scrolling.
@@ -1344,11 +1362,15 @@ async function activateTelegram(user) {
   await initializeJsonProgress();
   await pruneExpiredCaches();
   $("#apiHash").value = ""; $("#phone").value = "";
+  const savedTab = readSavedActiveTab();
   const view = readGalleryView(String(user.id));
   if (view) {
-    state.activeTab = view.tab;
+    const targetTab = ["hidden", "recycleBin"].includes(view.tab) ? view.tab : savedTab;
+    setActiveTab(targetTab);
     setCurrentFolder(view.folder);
-    $("#query").value = view.query;
+    if (targetTab !== "work") $("#query").value = view.query;
+  } else {
+    setActiveTab(savedTab);
   }
   void syncLikes();
   work.setAccount(user.id);
@@ -1368,7 +1390,9 @@ async function activateTelegram(user) {
     refreshUploadDates().then(repairHomeIndex).catch(error => console.warn("Home index check deferred", error));
   }
   uploads.resume();
-  say(`Connected as ${user.firstName || user.username || "Telegram user"}. New JSON check runs every 5 minutes.`);
+  if (state.activeTab !== "work") {
+    say(`Connected as ${user.firstName || user.username || "Telegram user"}. New JSON check runs every 5 minutes.`);
+  }
   await Promise.allSettled([pollNewJson(), pollTaskStatus()]);
   if (state.liveTimer) clearInterval(state.liveTimer);
   state.liveTimer = setInterval(() => { pollNewJson(); pollTaskStatus(); }, 5 * 60 * 1000);
@@ -2604,6 +2628,10 @@ const GALLERY_SEARCH_PLACEHOLDER = "File name or folder path · photo / video / 
 const WORK_SEARCH_PLACEHOLDER = "Search Work tasks, tags or notes…";
 let savedGalleryQuery = $("#query").value;
 let savedWorkQuery = "";
+if (state.activeTab === "work") {
+  $("#query").value = "";
+  $("#query").placeholder = WORK_SEARCH_PLACEHOLDER;
+}
 
 function setActiveTab(nextTab) {
   const prevTab = state.activeTab;
@@ -2617,6 +2645,7 @@ function setActiveTab(nextTab) {
     $("#query").placeholder = WORK_SEARCH_PLACEHOLDER;
   }
   state.activeTab = nextTab;
+  persistActiveTab(nextTab);
 }
 
 function render(reset = false, preserveCount = false, quiet = false) {
