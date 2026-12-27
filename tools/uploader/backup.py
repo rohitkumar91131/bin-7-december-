@@ -498,17 +498,27 @@ YTDLP_MERGER_RE = re.compile(r"\[Merger\]\s+Merging formats into\s+\"(.+)\"")
 
 
 def enriched_env():
-    """Ensure systemd user services can find ~/.local/bin tools and the Ubuntu desktop D-Bus session."""
+    """Ensure systemd user services can find ~/.local/bin tools, JS runtimes, and the Ubuntu desktop D-Bus session."""
     env = os.environ.copy()
     home = Path.home()
     extra_bins = [
         str(home / ".local/bin"),
         str(home / ".deno/bin"),
+        str(home / ".bun/bin"),
+    ]
+    nvm_versions = home / ".nvm/versions/node"
+    if nvm_versions.is_dir():
+        for node_dir in sorted(nvm_versions.iterdir(), reverse=True):
+            bin_dir = node_dir / "bin"
+            if bin_dir.is_dir():
+                extra_bins.append(str(bin_dir))
+                break
+    extra_bins.extend([
         "/usr/local/bin",
         "/usr/bin",
         "/bin",
         "/snap/bin",
-    ]
+    ])
     current = [p for p in env.get("PATH", "").split(os.pathsep) if p]
     merged = []
     for entry in extra_bins + current:
@@ -633,24 +643,29 @@ def clear_directory_contents(target):
             pass
 
 
-def build_download_attempts(platform, url, target, *, yt_dlp=None, gallery_dl=None, browsers=None):
+def build_download_attempts(platform, url, target, *, yt_dlp=None, gallery_dl=None, browsers=None, cookies_file=None):
     """Build ordered primary + fallback commands for YouTube and Instagram."""
     browsers = list(browsers if browsers is not None else detect_cookie_browsers())
+    cookie_path = str(cookies_file) if cookies_file and Path(cookies_file).is_file() else None
     attempts = []
     output_tpl = "%(title).120B [%(id)s].%(ext)s"
 
-    def ytdlp_cmd(fmt, browser=None):
+    def ytdlp_cmd(fmt, browser=None, cookies=None):
         cmd = [yt_dlp, "--no-playlist", "--newline", "--progress", "--no-color"]
-        if browser:
+        if cookies:
+            cmd.extend(["--cookies", cookies])
+        elif browser:
             cmd.extend(["--cookies-from-browser", browser])
         if "+" in fmt:
             cmd.extend(["--merge-output-format", "mp4"])
         cmd.extend(["-f", fmt, "-P", str(target), "-o", output_tpl, url])
         return cmd
 
-    def gallery_cmd(browser=None):
+    def gallery_cmd(browser=None, cookies=None):
         cmd = [gallery_dl]
-        if browser:
+        if cookies:
+            cmd.extend(["--cookies", cookies])
+        elif browser:
             cmd.extend(["--cookies-from-browser", browser])
         cmd.extend(["-D", str(target), url])
         return cmd
@@ -658,36 +673,56 @@ def build_download_attempts(platform, url, target, *, yt_dlp=None, gallery_dl=No
     if platform == "youtube":
         if yt_dlp:
             attempts.append(("yt-dlp", ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"), "yt-dlp"))
-            attempts.append(("yt-dlp", ytdlp_cmd("b[ext=mp4]/b"), "yt-dlp single-stream"))
+            if cookie_path:
+                attempts.append((
+                    "yt-dlp",
+                    ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b", cookies=cookie_path),
+                    "yt-dlp (cookies.txt)",
+                ))
             for browser in browsers[:2]:
                 attempts.append((
                     "yt-dlp",
                     ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b", browser=browser),
                     f"yt-dlp ({browser} cookies)",
                 ))
+            attempts.append(("yt-dlp", ytdlp_cmd("b[ext=mp4]/b"), "yt-dlp single-stream"))
+            if browsers:
+                attempts.append((
+                    "yt-dlp",
+                    ytdlp_cmd("b[ext=mp4]/b", browser=browsers[0]),
+                    f"yt-dlp single-stream ({browsers[0]} cookies)",
+                ))
         return attempts
 
-    # Instagram: Reels/videos work reliably with yt-dlp (even without cookies), while posts/carousels prefer gallery-dl.
+    # Instagram: Chrome/browser cookies first (Instagram blocks most anonymous requests), with yt-dlp <-> gallery-dl fallback.
     lowered = url.lower()
     is_reel = any(seg in lowered for seg in ("/reel/", "/reels/", "/tv/"))
     if is_reel:
         if yt_dlp:
-            attempts.append(("yt-dlp", ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b"), "yt-dlp"))
+            if cookie_path:
+                attempts.append(("yt-dlp", ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b", cookies=cookie_path), "yt-dlp (cookies.txt)"))
             for browser in browsers[:2]:
                 attempts.append(("yt-dlp", ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b", browser=browser), f"yt-dlp ({browser} cookies)"))
+            attempts.append(("yt-dlp", ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b"), "yt-dlp"))
         if gallery_dl:
+            if cookie_path:
+                attempts.append(("gallery-dl", gallery_cmd(cookies=cookie_path), "gallery-dl (cookies.txt)"))
             for browser in browsers[:2]:
                 attempts.append(("gallery-dl", gallery_cmd(browser=browser), f"gallery-dl ({browser} cookies)"))
             attempts.append(("gallery-dl", gallery_cmd(), "gallery-dl"))
     else:
         if gallery_dl:
+            if cookie_path:
+                attempts.append(("gallery-dl", gallery_cmd(cookies=cookie_path), "gallery-dl (cookies.txt)"))
             for browser in browsers[:2]:
                 attempts.append(("gallery-dl", gallery_cmd(browser=browser), f"gallery-dl ({browser} cookies)"))
             attempts.append(("gallery-dl", gallery_cmd(), "gallery-dl"))
         if yt_dlp:
-            attempts.append(("yt-dlp", ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b"), "yt-dlp"))
+            if cookie_path:
+                attempts.append(("yt-dlp", ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b", cookies=cookie_path), "yt-dlp (cookies.txt)"))
             for browser in browsers[:2]:
                 attempts.append(("yt-dlp", ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b", browser=browser), f"yt-dlp ({browser} cookies)"))
+            attempts.append(("yt-dlp", ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b"), "yt-dlp"))
     return attempts
 
 
@@ -943,7 +978,10 @@ async def process_video_tasks(client, task_peer, media, manifests, db, root, upd
 
         yt_dlp = find_cli("yt-dlp", env)
         gallery_dl = find_cli("gallery-dl", env)
-        attempts = build_download_attempts(platform, item["url"], target, yt_dlp=yt_dlp, gallery_dl=gallery_dl)
+        attempts = build_download_attempts(
+            platform, item["url"], target,
+            yt_dlp=yt_dlp, gallery_dl=gallery_dl, cookies_file=root / "cookies.txt",
+        )
         if not attempts:
             hint = ("Install yt-dlp (and optional gallery-dl) on Ubuntu: "
                     "pipx install yt-dlp && sudo apt install ffmpeg")
