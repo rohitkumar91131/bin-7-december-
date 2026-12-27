@@ -1015,19 +1015,75 @@ class VideoDownloaderTests(unittest.IsolatedAsyncioTestCase):
             (nested / "empty.mp4").write_bytes(b"")
             self.assertEqual(backup.collect_downloaded_media(root), [clip])
 
-    def test_desktop_notifier_uses_notify_send_with_progress_bar_hint(self):
+    def test_desktop_notifier_uses_notify_send_replace_id_and_progress_bar(self):
         env = {"PATH": "/usr/bin", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus"}
+        fake_res = SimpleNamespace(returncode=0, stdout="42\n", stderr="")
         with patch.object(sys, "platform", "linux"), \
                 patch.object(backup, "find_cli", side_effect=lambda name, _e=None: "/usr/bin/notify-send" if name == "notify-send" else None), \
-                patch.object(backup.subprocess, "run") as run:
+                patch.object(backup.subprocess, "run", return_value=fake_res) as run:
             notifier = backup.DesktopNotifier(env=env, min_interval=0)
             self.assertTrue(notifier.enabled)
-            sent = notifier.notify("req-1", "Downloading YouTube video · 50%", "50% · 4MiB/s", progress=50, force=True)
-            self.assertTrue(sent)
-            cmd = run.call_args.args[0]
-            self.assertEqual(cmd[0], "/usr/bin/notify-send")
-            self.assertIn("string:x-canonical-private-synchronous:bean-video-req-1", cmd)
-            self.assertIn("int:value:50", cmd)
+            self.assertTrue(notifier.notify("req-1", "Downloading YouTube video · 50%", "50% · 4MiB/s", progress=50, force=True))
+            cmd1 = run.call_args.args[0]
+            self.assertEqual(cmd1[0], "/usr/bin/notify-send")
+            self.assertIn("-p", cmd1)
+            self.assertNotIn("-r", cmd1)
+            self.assertIn("int:value:50", cmd1)
+
+            self.assertTrue(notifier.notify("req-1", "Downloading YouTube video · 100%", "100%", progress=100, force=True))
+            cmd2 = run.call_args.args[0]
+            self.assertIn("-r", cmd2)
+            self.assertEqual(cmd2[cmd2.index("-r") + 1], "42")
+            self.assertIn("int:value:100", cmd2)
+
+    async def test_video_upload_progress_works_with_real_upload_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = sqlite3.connect(":memory:")
+            db.executescript("CREATE TABLE chunks(id TEXT PRIMARY KEY,message INTEGER);"
+                             "CREATE TABLE finished(id TEXT PRIMARY KEY,message INTEGER);")
+            clip = root / "reel.mp4"
+            clip.write_bytes(b"real-video-bytes-for-upload")
+            sent = []
+            remote = {}
+
+            class FakeClient:
+                async def send_file(self, peer, document, **kwargs):
+                    data = document.read() if hasattr(document, "read") else bytes(document)
+                    cb = kwargs.get("progress_callback")
+                    if cb:
+                        cb(0, len(data))
+                        cb(len(data), len(data))
+                    caption = kwargs.get("caption", "")
+                    mid = len(sent) + 1
+                    sent.append((peer, data, caption))
+                    remote[mid] = SimpleNamespace(
+                        id=mid, message=caption, raw_text=caption,
+                        document=SimpleNamespace(size=len(data)),
+                        file=SimpleNamespace(size=len(data)),
+                    )
+                    return remote[mid]
+
+                async def get_messages(self, _peer, ids):
+                    return [remote.get(mid) for mid in ids]
+
+            events = []
+
+            class FakeNotifier:
+                def notify(self, tag, title, body="", *, progress=None, icon="folder-download", urgency="normal", force=False):
+                    events.append((tag, title, progress))
+                    return True
+
+            progress = backup.VideoUploadProgress(FakeNotifier(), "vid-1", "Instagram", 1, 1)
+            with patch.object(backup.previews, "generate", return_value=[]):
+                ok = await backup.upload_file(
+                    FakeClient(), db, "Bin", "JSON", clip, lambda: False,
+                    initial=backup.snapshot(clip), progress=progress,
+                )
+            db.close()
+            self.assertTrue(ok)
+            self.assertEqual([peer for peer, _data, _cap in sent], ["Bin", "JSON"])
+            self.assertTrue(any("Uploading Instagram video · 100%" in title for _t, title, _p in events))
 
     async def test_process_video_tasks_fallbacks_notifies_progress_and_uploads_immediately(self):
         with tempfile.TemporaryDirectory() as tmp:

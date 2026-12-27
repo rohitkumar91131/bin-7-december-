@@ -737,14 +737,15 @@ def build_download_attempts(platform, url, target, *, yt_dlp=None, gallery_dl=No
 
 
 class DesktopNotifier:
-    """Ubuntu / Freedesktop desktop notifications with in-place progress bar updates."""
+    """Ubuntu / Freedesktop desktop notifications with true in-place replacement."""
 
-    def __init__(self, env=None, min_interval=0.8):
+    def __init__(self, env=None, min_interval=1.0):
         self.env = env or enriched_env()
         self.min_interval = min_interval
         self.notify_send = None
         self.gdbus = None
         self.enabled = False
+        self._notify_send_replace = True
         self._last_sent = {}
         self._replace_ids = {}
         if sys.platform.startswith("linux") and not self.env.get("TERMUX_VERSION"):
@@ -760,9 +761,32 @@ class DesktopNotifier:
         prev_time, prev_pct = self._last_sent.get(tag, (0.0, None))
         if now - prev_time >= self.min_interval:
             return True
-        if progress is not None and prev_pct is not None and abs(int(progress) - int(prev_pct)) >= 10:
+        if (progress is not None and prev_pct is not None
+                and abs(int(progress) - int(prev_pct)) >= 25
+                and now - prev_time >= 0.4):
             return True
         return False
+
+    def _notify_via_gdbus(self, tag, sync_key, title, body, clamped, icon):
+        if not self.gdbus:
+            return False
+        replace_id = int(self._replace_ids.get(tag, 0))
+        hints = [f"'x-canonical-private-synchronous': <'{sync_key}'>"]
+        if clamped is not None:
+            hints.append(f"'value': <int32 {clamped}>")
+        cmd = [
+            self.gdbus, "call", "--session",
+            "--dest", "org.freedesktop.Notifications",
+            "--object-path", "/org/freedesktop/Notifications",
+            "--method", "org.freedesktop.Notifications.Notify",
+            "Mr. bean", str(replace_id), icon, str(title), str(body),
+            "[]", "{" + ", ".join(hints) + "}", "5000",
+        ]
+        res = subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=3, check=False)
+        id_match = re.search(r"uint32\s+(\d+)", res.stdout or "")
+        if id_match:
+            self._replace_ids[tag] = int(id_match.group(1))
+        return res.returncode == 0
 
     def notify(self, tag, title, body="", *, progress=None, icon="folder-download", urgency="normal", force=False):
         if not self.enabled or not self._should_send(tag, progress, force):
@@ -771,6 +795,31 @@ class DesktopNotifier:
         self._last_sent[tag] = (time.monotonic(), clamped)
         sync_key = f"bean-video-{tag}"
         try:
+            if self.notify_send and self._notify_send_replace:
+                replace_id = int(self._replace_ids.get(tag, 0))
+                cmd = [
+                    self.notify_send,
+                    "-a", "Mr. bean",
+                    "-i", icon,
+                    "-u", urgency,
+                    "-p",
+                    "-h", f"string:x-canonical-private-synchronous:{sync_key}",
+                ]
+                if replace_id > 0:
+                    cmd.extend(["-r", str(replace_id)])
+                if clamped is not None:
+                    cmd.extend(["-h", f"int:value:{clamped}"])
+                cmd.extend([str(title), str(body)])
+                res = subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=3, check=False)
+                if res.returncode == 0:
+                    printed = (res.stdout or "").strip().splitlines()
+                    if printed and printed[-1].strip().isdigit():
+                        self._replace_ids[tag] = int(printed[-1].strip())
+                    return True
+                # Older notify-send (<0.8) does not support -p/-r; fall back to gdbus for true replacement.
+                self._notify_send_replace = False
+            if self._notify_via_gdbus(tag, sync_key, title, body, clamped, icon):
+                return True
             if self.notify_send:
                 cmd = [
                     self.notify_send,
@@ -784,31 +833,23 @@ class DesktopNotifier:
                 cmd.extend([str(title), str(body)])
                 subprocess.run(cmd, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, check=False)
                 return True
-            if self.gdbus:
-                replace_id = int(self._replace_ids.get(tag, 0))
-                hints = [f"'x-canonical-private-synchronous': <'{sync_key}'>"]
-                if clamped is not None:
-                    hints.append(f"'value': <int32 {clamped}>")
-                cmd = [
-                    self.gdbus, "call", "--session",
-                    "--dest", "org.freedesktop.Notifications",
-                    "--object-path", "/org/freedesktop/Notifications",
-                    "--method", "org.freedesktop.Notifications.Notify",
-                    "Mr. bean", str(replace_id), icon, str(title), str(body),
-                    "[]", "{" + ", ".join(hints) + "}", "5000",
-                ]
-                res = subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=3, check=False)
-                id_match = re.search(r"uint32\s+(\d+)", res.stdout or "")
-                if id_match:
-                    self._replace_ids[tag] = int(id_match.group(1))
-                return res.returncode == 0
         except Exception:
             return False
         return False
 
 
+class _QuietDashboard:
+    """Minimal dashboard sink for VideoUploadProgress so upload_file logging never fails."""
+
+    def log(self, message):
+        print(message, flush=True)
+
+    def render(self, force=False):
+        pass
+
+
 class VideoUploadProgress:
-    """Bridges upload_file chunk progress directly into Ubuntu desktop notifications."""
+    """UploadProgress-compatible bridge pushing Telegram upload progress into Ubuntu desktop notifications."""
 
     def __init__(self, notifier, tag, platform_label, file_index, file_count):
         self.notifier = notifier
@@ -817,13 +858,20 @@ class VideoUploadProgress:
         self.file_index = file_index
         self.file_count = file_count
         self.offset = 0
+        self.current = 0
         self.size = 0
+        self.stage = "Starting"
         self.name = ""
+        self.path = ""
+        self.dashboard = _QuietDashboard()
 
     def start(self, path, size):
         self.offset = 0
+        self.current = 0
         self.size = max(1, int(size or 1))
-        self.name = Path(path).name
+        self.path = str(Path(path).absolute())
+        self.name = "".join(c for c in Path(path).name if c.isprintable())
+        self.stage = "Starting"
         prefix = f"({self.file_index}/{self.file_count}) " if self.file_count > 1 else ""
         self.notifier.notify(
             self.tag,
@@ -834,17 +882,30 @@ class VideoUploadProgress:
             force=True,
         )
 
-    def display(self, label, sent, force=False):
-        pct = max(0, min(100, int(round(100 * max(0, int(sent)) / self.size))))
+    def display(self, stage, current, force=False):
+        self.stage = stage
+        self.current = current
+        pct = max(0, min(100, int(round(100 * max(0, int(current)) / self.size))))
         prefix = f"({self.file_index}/{self.file_count}) " if self.file_count > 1 else ""
         self.notifier.notify(
             self.tag,
             f"Uploading {self.platform_label} video · {pct}%",
-            f"{prefix}{self.name} · {label}",
+            f"{prefix}{self.name} · {stage}",
             progress=pct,
             icon="folder-upload",
             force=force,
         )
+
+    def callback(self, stage, length):
+        base = self.offset
+
+        def update(sent, total):
+            self.display(stage, base + min(length, max(0, sent)), force=sent == 0)
+
+        return update
+
+    def finish(self, success):
+        self.stage = "Idle"
 
 
 async def run_downloader_with_progress(command, env, updating, on_event=None, timeout=3600):
