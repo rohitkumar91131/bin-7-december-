@@ -328,7 +328,7 @@ test("pending voice notes upload to Telegram Work channel and persist message_id
       title: "Eat before 11 AM",
       date: day,
       status: "pending",
-      voice_notes: [{ id: "vn-1", name: "voice-note.webm", mime_type: "audio/webm", duration: 7, size: 6, message_id: 0, created_at: now }],
+      voice_notes: [{ id: "vn-1", name: "voice-note.webm", mime_type: "audio/webm", duration: 7, size: 6, message_id: 0, transcript: "Kal subah 11 baje khana hai", created_at: now }],
       updated_at: now,
     }],
     categories: [],
@@ -344,11 +344,13 @@ test("pending voice notes upload to Telegram Work channel and persist message_id
   assert.ok(voiceUpload);
   assert.match(voiceUpload.caption, /^Work voice 2026-12-27/);
   assert.equal(result.state.tasks[0].voice_notes[0].message_id, voiceUpload.id);
+  assert.equal(result.state.tasks[0].voice_notes[0].transcript, "Kal subah 11 baje khana hai");
 
   const dayUpload = uploads.find((u) => u.filename === dayFilename(day));
   assert.ok(dayUpload);
   const parsedDay = JSON.parse(new TextDecoder().decode(dayUpload.raw));
   assert.equal(parsedDay.tasks[0].voice_notes[0].message_id, voiceUpload.id);
+  assert.equal(parsedDay.tasks[0].voice_notes[0].transcript, "Kal subah 11 baje khana hai");
 
   const { downloadWorkVoice } = await import("../src/work-sync.js");
   const downloaded = await downloadWorkVoice(client, voiceUpload.id, { mimeType: "audio/webm" });

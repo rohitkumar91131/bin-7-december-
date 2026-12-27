@@ -665,6 +665,7 @@ export function initWork({
     if (tag) {
       tag.textContent = getHighAccuracyMode() ? "Whisper Base" : "Whisper Tiny";
     }
+    refreshOpenVoiceList();
   }
 
   function showWhisperProgress(event) {
@@ -731,48 +732,79 @@ export function initWork({
     return blob;
   }
 
-  async function transcribeVoiceNote(voice, task) {
-    if (transcribingVoiceId) return;
+  let activeVoiceProgressText = "";
+
+  function persistVoiceTranscript(voiceId, transcript) {
+    const ownerTask = ctx.state.tasks.find((t) => !t.deleted_at && (t.voice_notes || []).some((v) => v.id === voiceId));
+    if (ownerTask) {
+      mutateTask((tasks, now) => tasks.map((t) => (
+        t.id === ownerTask.id
+          ? {
+            ...t,
+            voice_notes: (t.voice_notes || []).map((v) => (
+              v.id === voiceId ? { ...v, transcript } : v
+            )),
+            updated_at: now,
+          }
+          : t
+      )), [ownerTask.date]);
+      return ownerTask.id;
+    }
+    if (ctx.draftVoiceNotes.some((v) => v.id === voiceId)) {
+      ctx.draftVoiceNotes = ctx.draftVoiceNotes.map((v) => (
+        v.id === voiceId ? { ...v, transcript } : v
+      ));
+      return null;
+    }
+    return null;
+  }
+
+  function refreshOpenVoiceList() {
+    if ($("#workDetailModal")?.classList.contains("hidden")) return;
+    if (ctx.currentId) {
+      const latest = ctx.state.tasks.find((t) => t.id === ctx.currentId) || null;
+      if (latest) renderVoiceNotes(latest.voice_notes, latest);
+    } else {
+      renderVoiceNotes(ctx.draftVoiceNotes, null);
+    }
+  }
+
+  async function transcribeVoiceNote(voice, _task, { blobOverride = null, auto = false } = {}) {
+    if (transcribingVoiceId) {
+      if (!auto) toast?.("Another voice note is already being transcribed…");
+      return;
+    }
     transcribingVoiceId = voice.id;
-    const activeTask = task ? (ctx.state.tasks.find((t) => t.id === task.id) || task) : null;
-    renderVoiceNotes(activeTask ? activeTask.voice_notes : ctx.draftVoiceNotes, activeTask);
+    activeVoiceProgressText = "Preparing audio…";
+    refreshOpenVoiceList();
+    const handleProgress = (event) => {
+      showWhisperProgress(event);
+      const formatted = formatWhisperProgress(event);
+      activeVoiceProgressText = formatted.text;
+      const inlineEl = document.querySelector(`.work-voice-item[data-voice-id="${voice.id}"] .work-voice-inline-status`);
+      if (inlineEl) inlineEl.textContent = formatted.text;
+    };
     try {
-      showWhisperProgress({ type: "status", stage: "decoding" });
-      const blob = await loadVoiceBlob(voice);
+      handleProgress({ type: "status", stage: "decoding" });
+      const blob = blobOverride || await loadVoiceBlob(voice);
       const result = await transcribeAudioBlob(blob, {
-        onProgress: showWhisperProgress,
+        onProgress: handleProgress,
       });
       const transcript = String(result?.text || "").trim();
       if (!transcript) {
-        toast?.("Could not detect clear words in this voice note.", "error");
+        if (!auto) toast?.("Could not detect clear words in this voice note.", "error");
         return;
       }
-      if (!activeTask) {
-        ctx.draftVoiceNotes = ctx.draftVoiceNotes.map((v) => (
-          v.id === voice.id ? { ...v, transcript } : v
-        ));
-      } else {
-        mutateTask((tasks, now) => tasks.map((t) => (
-          t.id === activeTask.id
-            ? {
-              ...t,
-              voice_notes: (t.voice_notes || []).map((v) => (
-                v.id === voice.id ? { ...v, transcript } : v
-              )),
-              updated_at: now,
-            }
-            : t
-        )), [activeTask.date]);
-      }
+      persistVoiceTranscript(voice.id, transcript);
       const backend = result.device === "webgpu" ? "WebGPU" : "WASM";
-      toast?.(`Transcribed with ${result.modelLabel} (${backend}) in ${(result.ms / 1000).toFixed(1)}s.`);
+      toast?.(`Voice note transcribed (${result.modelLabel} · ${backend}).`);
     } catch (error) {
-      toast?.(error.message || "Could not transcribe voice note.", "error");
+      if (!auto) toast?.(error.message || "Could not transcribe voice note.", "error");
     } finally {
       transcribingVoiceId = "";
+      activeVoiceProgressText = "";
       hideWhisperProgress();
-      const latest = task ? (ctx.state.tasks.find((t) => t.id === task.id) || null) : null;
-      renderVoiceNotes(latest ? latest.voice_notes : ctx.draftVoiceNotes, latest);
+      refreshOpenVoiceList();
     }
   }
 
@@ -841,9 +873,11 @@ export function initWork({
       area.append(hint);
       return;
     }
+    const langTag = getWhisperLanguage().toUpperCase();
     for (const voice of list) {
       const item = document.createElement("div");
       item.className = "work-voice-item";
+      item.dataset.voiceId = voice.id;
 
       const row = document.createElement("div");
       row.className = "work-voice-row";
@@ -924,20 +958,6 @@ export function initWork({
         }
       });
 
-      const transcribeBtn = document.createElement("button");
-      transcribeBtn.type = "button";
-      transcribeBtn.className = "secondary work-voice-transcribe";
-      const isBusy = transcribingVoiceId === voice.id;
-      transcribeBtn.disabled = Boolean(transcribingVoiceId);
-      transcribeBtn.textContent = isBusy ? "…" : (voice.transcript ? "↻ Aa" : "Aa");
-      transcribeBtn.title = voice.transcript
-        ? "Re-transcribe voice note with Whisper AI"
-        : "Transcribe voice note to text with offline Whisper AI";
-      transcribeBtn.setAttribute("aria-label", transcribeBtn.title);
-      transcribeBtn.addEventListener("click", () => {
-        void transcribeVoiceNote(voice, task);
-      });
-
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "secondary work-voice-delete";
@@ -971,17 +991,46 @@ export function initWork({
         if (fresh) renderVoiceNotes(fresh.voice_notes, fresh);
       });
 
-      row.append(playBtn, body, transcribeBtn, delBtn);
+      row.append(playBtn, body, delBtn);
       item.append(row);
 
-      if (voice.transcript) {
-        const card = document.createElement("div");
-        card.className = "work-voice-transcript";
+      const isTranscribingThis = transcribingVoiceId === voice.id;
+      const footer = document.createElement("div");
+      footer.className = "work-voice-transcript";
+
+      if (isTranscribingThis) {
+        const statusLine = document.createElement("div");
+        statusLine.className = "work-voice-inline-status";
+        statusLine.textContent = activeVoiceProgressText || "Transcribing with Whisper…";
+        footer.append(statusLine);
+      } else if (voice.transcript) {
+        const head = document.createElement("div");
+        head.className = "work-voice-transcript-head";
+        const label = document.createElement("span");
+        label.className = "work-voice-transcript-label";
+        label.textContent = "Transcript";
+        head.append(label);
+
         const p = document.createElement("p");
         p.className = "work-voice-transcript-text";
         p.textContent = voice.transcript;
+
         const actions = document.createElement("div");
         actions.className = "work-voice-transcript-actions";
+
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "secondary";
+        copyBtn.textContent = "Copy";
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(voice.transcript);
+            toast?.("Transcript copied.");
+          } catch {
+            toast?.("Could not copy transcript.", "error");
+          }
+        });
+
         const addNotesBtn = document.createElement("button");
         addNotesBtn.type = "button";
         addNotesBtn.className = "secondary";
@@ -990,11 +1039,39 @@ export function initWork({
           appendTextToNotes(voice.transcript);
           toast?.("Transcript added to Notes.");
         });
-        actions.append(addNotesBtn);
-        card.append(p, actions);
-        item.append(card);
+
+        const redoBtn = document.createElement("button");
+        redoBtn.type = "button";
+        redoBtn.className = "secondary";
+        redoBtn.disabled = Boolean(transcribingVoiceId);
+        redoBtn.textContent = `↻ ${langTag}`;
+        redoBtn.title = `Re-transcribe in ${langTag === "HI" ? "Hindi / Hinglish" : "English"}`;
+        redoBtn.addEventListener("click", () => {
+          void transcribeVoiceNote(voice, task);
+        });
+
+        actions.append(copyBtn, addNotesBtn, redoBtn);
+        footer.append(head, p, actions);
+      } else {
+        const promptRow = document.createElement("div");
+        promptRow.className = "work-voice-transcript-empty";
+        const hint = document.createElement("span");
+        hint.className = "sub";
+        hint.textContent = "No transcript yet";
+        const transcribeBtn = document.createElement("button");
+        transcribeBtn.type = "button";
+        transcribeBtn.className = "secondary work-voice-transcribe";
+        transcribeBtn.disabled = Boolean(transcribingVoiceId);
+        transcribeBtn.textContent = `Transcribe (${langTag})`;
+        transcribeBtn.title = "Transcribe this voice note to text locally with Whisper AI";
+        transcribeBtn.addEventListener("click", () => {
+          void transcribeVoiceNote(voice, task);
+        });
+        promptRow.append(hint, transcribeBtn);
+        footer.append(promptRow);
       }
 
+      item.append(footer);
       area.append(item);
     }
   }
@@ -1100,11 +1177,13 @@ export function initWork({
           )), [task.date]);
           const fresh = ctx.state.tasks.find((t) => t.id === task.id);
           if (fresh) renderVoiceNotes(fresh.voice_notes, fresh);
-          toast?.("Voice note saved — syncing to Telegram.");
+          toast?.("Voice note saved — transcribing & syncing to Telegram.");
+          void transcribeVoiceNote(voiceMeta, fresh || task, { blobOverride: blob, auto: true });
         } else {
           ctx.draftVoiceNotes = [...ctx.draftVoiceNotes, voiceMeta];
           renderVoiceNotes(ctx.draftVoiceNotes, null);
-          toast?.("Voice note recorded — save task to sync to Telegram.");
+          toast?.("Voice note recorded — transcribing locally…");
+          void transcribeVoiceNote(voiceMeta, null, { blobOverride: blob, auto: true });
         }
       });
 
