@@ -118,3 +118,27 @@ test("inspectWhisperModelCache accurately distinguishes not downloaded, partial,
   const base = await inspectWhisperModelCache("onnx-community/whisper-base", mockCaches);
   assert.equal(base.downloaded, false);
 });
+
+test("mobile browsers and forceWasm safely select WASM q8 even when WebGPU is present", async () => {
+  const { isWebGpuDisabled, isWebGpuRuntimeError, setWebGpuDisabled } = await import("../src/whisper-config.js");
+  const mobilePlan = resolveWhisperPlan({ highAccuracy: false, hasWebGPU: true, isMobile: true });
+  assert.equal(mobilePlan.device, "wasm");
+  assert.equal(mobilePlan.dtype, "q8");
+
+  const storage = memoryStorage();
+  assert.equal(isWebGpuDisabled(storage), false);
+  setWebGpuDisabled(true, storage);
+  assert.equal(isWebGpuDisabled(storage), true);
+
+  const forcedPlan = resolveWhisperPlan({ highAccuracy: true, hasWebGPU: true, isMobile: false, forceWasm: isWebGpuDisabled(storage) });
+  assert.equal(forcedPlan.device, "wasm");
+  assert.equal(forcedPlan.dtype, "q8");
+  assert.equal(forcedPlan.modelId, "onnx-community/whisper-base");
+
+  const ortErr = new Error(
+    "failed to call OrtRun(). ERROR_CODE: 1, ERROR_MESSAGE: onnxruntime/core/providers/webgpu/buffer_manager.cc:643 "
+    + "wgpu::MapAsyncStatus value: 4, message: Failed to execute 'mapAsync' on 'GPUBuffer': A valid external Instance reference no longer exists.",
+  );
+  assert.equal(isWebGpuRuntimeError(ortErr), true);
+  assert.equal(isWebGpuRuntimeError(new Error("Network offline")), false);
+});

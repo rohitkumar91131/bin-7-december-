@@ -2,7 +2,11 @@ import {
   getHighAccuracyMode,
   getWhisperLanguage,
   hasSpeechEnergy,
+  isMobileDevice,
+  isWebGpuDisabled,
+  isWebGpuRuntimeError,
   resolveWhisperPlan,
+  setWebGpuDisabled,
 } from "./whisper-config.js";
 
 const WHISPER_SAMPLE_RATE = 16000;
@@ -41,7 +45,12 @@ export function subscribeWhisperState(listener) {
   return () => stateListeners.delete(listener);
 }
 
+export function shouldForceWasm() {
+  return isMobileDevice() || isWebGpuDisabled();
+}
+
 export function detectWebGPU() {
+  if (shouldForceWasm()) return Promise.resolve(false);
   if (cachedWebGpuPromise) return cachedWebGpuPromise;
   cachedWebGpuPromise = (async () => {
     try {
@@ -53,6 +62,12 @@ export function detectWebGPU() {
     }
   })();
   return cachedWebGpuPromise;
+}
+
+function resetWorker() {
+  if (!workerInstance) return;
+  try { workerInstance.terminate(); } catch {}
+  workerInstance = null;
 }
 
 function getWorker() {
@@ -101,20 +116,32 @@ function getWorker() {
       percent: null,
     });
     if (data.type === "error") {
-      entry.reject(new Error(data.message || "Transcription failed."));
+      const err = new Error(data.message || "Transcription failed.");
+      err.webgpuFailed = Boolean(data.webgpuFailed) || isWebGpuRuntimeError(err);
+      entry.reject(err);
     } else {
       entry.resolve(data);
     }
   };
   workerInstance.onerror = (event) => {
     const err = new Error(event?.message || "Voice AI worker failed to start.");
+    err.webgpuFailed = !shouldForceWasm();
     for (const entry of inflight.values()) entry.reject(err);
     inflight.clear();
     notifyWhisperState({ busy: false, stage: "idle", percent: null });
-    try { workerInstance?.terminate(); } catch {}
-    workerInstance = null;
+    resetWorker();
   };
   return workerInstance;
+}
+
+function runWorkerRequest(payload, { onProgress, transfer } = {}) {
+  const worker = getWorker();
+  const id = ++requestCounter;
+  return new Promise((resolve, reject) => {
+    inflight.set(id, { resolve, reject, onProgress });
+    if (transfer?.length) worker.postMessage({ ...payload, id }, transfer);
+    else worker.postMessage({ ...payload, id });
+  });
 }
 
 /**
@@ -195,28 +222,45 @@ export async function inspectWhisperModelCache(modelId, cacheStorage = typeof ca
 
 /**
  * Pre-downloads and caches the active Whisper model (Tiny or Base) into browser Cache Storage.
+ * If WebGPU fails, terminates the tainted worker, persists WASM fallback, and retries cleanly.
  */
 export function warmupWhisperModel({
   highAccuracy = getHighAccuracyMode(),
   onProgress,
 } = {}) {
   return enqueueWorkerTask(async () => {
-    const worker = getWorker();
-    const id = ++requestCounter;
-    return new Promise((resolve, reject) => {
-      inflight.set(id, { resolve, reject, onProgress });
-      worker.postMessage({
-        type: "warmup",
-        id,
-        highAccuracy: Boolean(highAccuracy),
-      });
-    });
+    const forceWasm = shouldForceWasm();
+    try {
+      return await runWorkerRequest(
+        { type: "warmup", highAccuracy: Boolean(highAccuracy), forceWasm },
+        { onProgress },
+      );
+    } catch (error) {
+      if (!forceWasm && (error?.webgpuFailed || isWebGpuRuntimeError(error))) {
+        setWebGpuDisabled(true);
+        cachedWebGpuPromise = Promise.resolve(false);
+        resetWorker();
+        const fallbackPlan = resolveWhisperPlan({ highAccuracy, hasWebGPU: false, forceWasm: true });
+        onProgress?.({
+          type: "status",
+          stage: "fallback",
+          modelLabel: fallbackPlan.modelLabel,
+          device: "wasm",
+        });
+        return runWorkerRequest(
+          { type: "warmup", highAccuracy: Boolean(highAccuracy), forceWasm: true },
+          { onProgress },
+        );
+      }
+      throw error;
+    }
   });
 }
 
 /**
  * Transcribes an audio Blob locally in the browser using Transformers.js Whisper
- * (Tiny by default, Base in High Accuracy Mode; WebGPU with automatic WASM fallback).
+ * (Tiny by default, Base in High Accuracy Mode; mobile safely uses WASM q8, desktop uses
+ * WebGPU with automatic fresh-worker WASM retry on any GPU/OrtRun error).
  */
 export function transcribeAudioBlob(blob, {
   highAccuracy = getHighAccuracyMode(),
@@ -229,21 +273,45 @@ export function transcribeAudioBlob(blob, {
     if (!hasSpeechEnergy(samples)) {
       throw new Error("No clear voice detected in this recording.");
     }
-    const worker = getWorker();
-    const id = ++requestCounter;
-    return new Promise((resolve, reject) => {
-      inflight.set(id, { resolve, reject, onProgress });
-      worker.postMessage(
+    const forceWasm = shouldForceWasm();
+    try {
+      // When trying WebGPU on desktop, keep a copy in case WebGPU crashes and we need a clean-worker WASM retry.
+      const sendBuffer = forceWasm ? samples : new Float32Array(samples);
+      return await runWorkerRequest(
         {
           type: "transcribe",
-          id,
-          audio: samples,
+          audio: sendBuffer,
           highAccuracy: Boolean(highAccuracy),
           language,
+          forceWasm,
         },
-        [samples.buffer],
+        { onProgress, transfer: [sendBuffer.buffer] },
       );
-    });
+    } catch (error) {
+      if (!forceWasm && (error?.webgpuFailed || isWebGpuRuntimeError(error))) {
+        setWebGpuDisabled(true);
+        cachedWebGpuPromise = Promise.resolve(false);
+        resetWorker();
+        const fallbackPlan = resolveWhisperPlan({ highAccuracy, hasWebGPU: false, forceWasm: true });
+        onProgress?.({
+          type: "status",
+          stage: "fallback",
+          modelLabel: fallbackPlan.modelLabel,
+          device: "wasm",
+        });
+        return runWorkerRequest(
+          {
+            type: "transcribe",
+            audio: samples,
+            highAccuracy: Boolean(highAccuracy),
+            language,
+            forceWasm: true,
+          },
+          { onProgress, transfer: [samples.buffer] },
+        );
+      }
+      throw error;
+    }
   });
 }
 
@@ -279,8 +347,10 @@ export function formatWhisperProgress(event) {
 
 export async function getActiveWhisperSummary() {
   const highAccuracy = getHighAccuracyMode();
-  const hasWebGPU = await detectWebGPU();
-  const plan = resolveWhisperPlan({ highAccuracy, hasWebGPU });
+  const isMobile = isMobileDevice();
+  const forceWasm = shouldForceWasm();
+  const hasWebGPU = forceWasm ? false : await detectWebGPU();
+  const plan = resolveWhisperPlan({ highAccuracy, hasWebGPU, isMobile, forceWasm });
   const cache = await inspectWhisperModelCache(plan.modelId);
   return { ...plan, cache };
 }

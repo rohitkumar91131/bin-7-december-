@@ -1,5 +1,5 @@
 import { env, pipeline } from "@huggingface/transformers";
-import { resolveWhisperPlan } from "./whisper-config.js";
+import { isMobileDevice, isWebGpuRuntimeError, resolveWhisperPlan } from "./whisper-config.js";
 
 // Fetch pre-converted ONNX weights from Hugging Face Hub and cache locally in Browser Cache API.
 env.allowLocalModels = false;
@@ -11,8 +11,8 @@ let loadedDevice = "";
 let webGpuSupported = null;
 let webGpuFailedAtRuntime = false;
 
-async function detectWebGPUInWorker() {
-  if (webGpuFailedAtRuntime) return false;
+async function detectWebGPUInWorker(forceWasm) {
+  if (forceWasm || webGpuFailedAtRuntime || isMobileDevice()) return false;
   if (webGpuSupported !== null) return webGpuSupported;
   try {
     if (typeof navigator === "undefined" || !navigator.gpu) {
@@ -71,9 +71,15 @@ function makeProgressHandler(requestId, plan) {
   };
 }
 
-async function ensurePipeline(requestId, highAccuracy) {
-  const canUseWebGPU = await detectWebGPUInWorker();
-  let plan = resolveWhisperPlan({ highAccuracy, hasWebGPU: canUseWebGPU });
+async function ensurePipeline(requestId, { highAccuracy, forceWasm }) {
+  const isMobile = isMobileDevice();
+  const canUseWebGPU = await detectWebGPUInWorker(forceWasm);
+  const plan = resolveWhisperPlan({
+    highAccuracy,
+    hasWebGPU: canUseWebGPU,
+    isMobile,
+    forceWasm: Boolean(forceWasm) || webGpuFailedAtRuntime,
+  });
 
   if (loadedPipeline && loadedModelId === plan.modelId && loadedDevice === plan.device) {
     return { transcriber: loadedPipeline, plan };
@@ -82,15 +88,16 @@ async function ensurePipeline(requestId, highAccuracy) {
   // Free previous model weights before loading another size/backend to keep mobile RAM low.
   await disposeLoadedPipeline();
 
+  self.postMessage({
+    type: "status",
+    id: requestId,
+    stage: "loading",
+    modelLabel: plan.modelLabel,
+    device: plan.device,
+    approxSize: plan.approxSize,
+  });
+
   try {
-    self.postMessage({
-      type: "status",
-      id: requestId,
-      stage: "loading",
-      modelLabel: plan.modelLabel,
-      device: plan.device,
-      approxSize: plan.approxSize,
-    });
     loadedPipeline = await pipeline("automatic-speech-recognition", plan.modelId, {
       device: plan.device,
       dtype: plan.dtype,
@@ -100,35 +107,20 @@ async function ensurePipeline(requestId, highAccuracy) {
     loadedDevice = plan.device;
     return { transcriber: loadedPipeline, plan };
   } catch (err) {
-    // Seamless CPU WASM fallback if WebGPU fails to initialize or compile shaders on device.
     if (plan.device === "webgpu") {
       webGpuFailedAtRuntime = true;
       webGpuSupported = false;
       await disposeLoadedPipeline();
-      plan = resolveWhisperPlan({ highAccuracy, hasWebGPU: false });
-      self.postMessage({
-        type: "status",
-        id: requestId,
-        stage: "fallback",
-        modelLabel: plan.modelLabel,
-        device: plan.device,
-        approxSize: plan.approxSize,
-      });
-      loadedPipeline = await pipeline("automatic-speech-recognition", plan.modelId, {
-        device: plan.device,
-        dtype: plan.dtype,
-        progress_callback: makeProgressHandler(requestId, plan),
-      });
-      loadedModelId = plan.modelId;
-      loadedDevice = plan.device;
-      return { transcriber: loadedPipeline, plan };
+      const wrapped = new Error(err?.message || String(err || "WebGPU load failed"));
+      wrapped.webgpuFailed = true;
+      throw wrapped;
     }
     throw err;
   }
 }
 
-async function runTranscription(requestId, audio, { highAccuracy, language }) {
-  const { transcriber, plan } = await ensurePipeline(requestId, highAccuracy);
+async function runTranscription(requestId, audio, { highAccuracy, language, forceWasm }) {
+  const { transcriber, plan } = await ensurePipeline(requestId, { highAccuracy, forceWasm });
   self.postMessage({
     type: "status",
     id: requestId,
@@ -157,12 +149,13 @@ async function runTranscription(requestId, audio, { highAccuracy, language }) {
       ms: Math.round(performance.now() - started),
     };
   } catch (err) {
-    // If WebGPU crashes mid-inference (e.g. mobile GPU device lost), retry cleanly on WASM CPU.
-    if (plan.device === "webgpu") {
+    if (plan.device === "webgpu" || isWebGpuRuntimeError(err)) {
       webGpuFailedAtRuntime = true;
       webGpuSupported = false;
       await disposeLoadedPipeline();
-      return runTranscription(requestId, audio, { highAccuracy, language });
+      const wrapped = new Error(err?.message || String(err || "WebGPU inference failed"));
+      wrapped.webgpuFailed = true;
+      throw wrapped;
     }
     throw err;
   }
@@ -171,9 +164,10 @@ async function runTranscription(requestId, audio, { highAccuracy, language }) {
 self.onmessage = async (event) => {
   const data = event.data || {};
   const id = data.id;
+  const forceWasm = Boolean(data.forceWasm);
   try {
     if (data.type === "warmup") {
-      const { plan } = await ensurePipeline(id, Boolean(data.highAccuracy));
+      const { plan } = await ensurePipeline(id, { highAccuracy: Boolean(data.highAccuracy), forceWasm });
       self.postMessage({ type: "ready", id, device: plan.device, modelId: plan.modelId, modelLabel: plan.modelLabel });
       return;
     }
@@ -182,6 +176,7 @@ self.onmessage = async (event) => {
       const result = await runTranscription(id, audio, {
         highAccuracy: Boolean(data.highAccuracy),
         language: data.language || "hi",
+        forceWasm,
       });
       self.postMessage({ type: "result", id, ...result });
     }
@@ -189,6 +184,7 @@ self.onmessage = async (event) => {
     self.postMessage({
       type: "error",
       id,
+      webgpuFailed: Boolean(error?.webgpuFailed) || isWebGpuRuntimeError(error),
       message: error?.message || String(error || "Whisper transcription failed."),
     });
   }
