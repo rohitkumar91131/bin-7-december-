@@ -3,6 +3,7 @@ import {
   WORK_DAY_SCHEMA,
   deleteWorkVoiceMessage,
   downloadWorkVoice,
+  matchesWorkSearch,
   mergeWorkStates,
   normalizeWorkState,
   rolloverDailyTasks,
@@ -298,31 +299,24 @@ export function initWork({
   }
 
   function matchesSearch(task, query) {
-    if (!query) return true;
-    return [
-      task.title,
-      task.notes,
-      task.category,
-      task.date,
-      ...(task.attachments || []).map((a) => a.original_filename || a.name),
-      ...(task.voice_notes || []).map((v) => v.transcript || ""),
-    ].join(" ").toLowerCase().includes(query);
+    return matchesWorkSearch(task, query, { today: todayKey() });
   }
 
   function visibleTasks(viewOverride = ctx.view) {
     const today = todayKey();
     const date = selectedDate();
     const query = activeQuery();
+    const effectiveView = query ? "all" : viewOverride;
     return activeTasks()
       .filter((task) => {
-        if (viewOverride === "date") {
+        if (effectiveView === "date") {
           if (date === today) {
             return task.status === "completed" ? task.date === today : task.date <= today;
           }
           return task.date === date;
         }
-        if (viewOverride === "upcoming") return task.status !== "completed" && task.date > date;
-        if (viewOverride === "done") return task.status === "completed";
+        if (effectiveView === "upcoming") return task.status !== "completed" && task.date > date;
+        if (effectiveView === "done") return task.status === "completed";
         return true;
       })
       .filter((task) => !ctx.categoryFilter || task.category === ctx.categoryFilter)
@@ -348,9 +342,12 @@ export function initWork({
     const pending = items.filter((task) => task.status !== "completed").length;
     const today = todayKey();
     const date = selectedDate();
-    const label = ctx.view === "date"
-      ? (date === today ? "Today" : formatDisplayDate(date))
-      : ctx.view === "upcoming" ? "Upcoming" : ctx.view === "done" ? "Done" : "All dates";
+    const query = activeQuery();
+    const label = query
+      ? `Search “${query}” across all tasks`
+      : ctx.view === "date"
+        ? (date === today ? "Today" : formatDisplayDate(date))
+        : ctx.view === "upcoming" ? "Upcoming" : ctx.view === "done" ? "Done" : "All dates";
     return `${items.length.toLocaleString()} Work ${items.length === 1 ? "task" : "tasks"} (${pending} pending) · ${label} · per-day JSON synced via Telegram.`;
   }
 

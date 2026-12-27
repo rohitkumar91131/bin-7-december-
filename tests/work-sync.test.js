@@ -356,3 +356,69 @@ test("pending voice notes upload to Telegram Work channel and persist message_id
   const downloaded = await downloadWorkVoice(client, voiceUpload.id, { mimeType: "audio/webm" });
   assert.deepEqual(new Uint8Array(await downloaded.arrayBuffer()), audioBytes);
 });
+
+test("matchesWorkSearch finds tasks by status (pending, in progress, completed), tags, and combined terms", async () => {
+  const { matchesWorkSearch } = await import("../src/work-sync.js");
+  const today = "2026-12-27";
+  const pendingTask = {
+    id: "t1",
+    title: "Pay electricity bill",
+    notes: "Check BSES app",
+    category: "Bills",
+    date: "2026-12-26",
+    status: "pending",
+    daily: false,
+    attachments: [{ original_filename: "invoice-dec.pdf" }],
+    voice_notes: [],
+  };
+  const inProgressTask = {
+    id: "t2",
+    title: "Refactor uploader video queue",
+    notes: "Add desktop notifications",
+    category: "Coding",
+    date: "2026-12-27",
+    status: "in_progress",
+    daily: false,
+    attachments: [],
+    voice_notes: [{ transcript: "ubuntu notify send progress bar" }],
+  };
+  const completedTask = {
+    id: "t3",
+    title: "Morning workout",
+    notes: "Pushups and run",
+    category: "Fitness",
+    date: "2026-12-27",
+    status: "completed",
+    daily: true,
+    attachments: [],
+    voice_notes: [],
+  };
+
+  // Status searches
+  assert.equal(matchesWorkSearch(pendingTask, "pending", { today }), true);
+  assert.equal(matchesWorkSearch(inProgressTask, "pending", { today }), false);
+  assert.equal(matchesWorkSearch(completedTask, "pending", { today }), false);
+
+  assert.equal(matchesWorkSearch(inProgressTask, "in progress", { today }), true);
+  assert.equal(matchesWorkSearch(inProgressTask, "in_progress", { today }), true);
+  assert.equal(matchesWorkSearch(pendingTask, "in progress", { today }), false);
+  assert.equal(matchesWorkSearch(completedTask, "in progress", { today }), false);
+
+  assert.equal(matchesWorkSearch(completedTask, "completed", { today }), true);
+  assert.equal(matchesWorkSearch(completedTask, "done", { today }), true);
+  assert.equal(matchesWorkSearch(pendingTask, "completed", { today }), false);
+
+  // Tag & combined multi-term searches
+  assert.equal(matchesWorkSearch(pendingTask, "bills", { today }), true);
+  assert.equal(matchesWorkSearch(pendingTask, "#bills", { today }), true);
+  assert.equal(matchesWorkSearch(pendingTask, "pending bills", { today }), true);
+  assert.equal(matchesWorkSearch(inProgressTask, "in progress coding", { today }), true);
+  assert.equal(matchesWorkSearch(inProgressTask, "pending coding", { today }), false);
+
+  // Metadata: overdue, daily, voice transcript, attachment filename, month name
+  assert.equal(matchesWorkSearch(pendingTask, "overdue", { today }), true);
+  assert.equal(matchesWorkSearch(pendingTask, "invoice-dec.pdf", { today }), true);
+  assert.equal(matchesWorkSearch(inProgressTask, "voice ubuntu", { today }), true);
+  assert.equal(matchesWorkSearch(completedTask, "daily fitness", { today }), true);
+  assert.equal(matchesWorkSearch(completedTask, "december", { today }), true);
+});

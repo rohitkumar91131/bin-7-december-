@@ -146,7 +146,7 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(launcher.offer_automatic_backup(first_setup=choice is not None), enabled)
                 unit = Path(tmp) / "systemd/user/bean-uploader.service"
                 self.assertIn("uploader.zip --once", unit.read_text())
-                self.assertIn("RestartSec=60s", unit.read_text())
+                self.assertIn("RestartSec=300s", unit.read_text())
                 calls = [item.args[0] for item in run.call_args_list]
                 expected = [["systemctl", "--user", "daemon-reload"]]
                 if enabled:
@@ -170,7 +170,7 @@ class ReleaseTests(unittest.TestCase):
                                     "bean-uploader.service"], check=True)
 
     def test_once_never_enables_automatic_backup(self):
-        async def upload(root, folders, updating, credentials, setup, redo=False, repair_batch=None, types=False):
+        async def upload(root, folders, updating, credentials, setup, redo=False, repair_batch=None, types=False, web_picker=False):
             self.assertEqual(repair_batch, 50)
             self.assertFalse(setup(first_setup=False))
 
@@ -423,7 +423,7 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
             self.db.execute("INSERT INTO finished VALUES(?, 1)", (key,))
         with patch("builtins.print") as output:
             pending = await backup.scan_pending(self.db, [str(folder)] * 2, folder / "state",
-                                                history, set(), lambda: False)
+                                                history, set(), lambda: False, all_files=True)
         self.assertEqual(len(pending), 298)
         self.assertNotIn(saved, pending)
         self.assertNotIn(self.path, pending)
@@ -743,7 +743,7 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
         package = folder / "archive.download"
         package.mkdir()
         (package / "file").write_bytes(b"partial")
-        self.assertEqual(list(backup.files([str(folder)], folder / "state")), [self.path])
+        self.assertEqual(list(backup.files([str(folder)], folder / "state", all_files=True)), [self.path])
         with self.assertRaisesRegex(OSError, "Download"):
             await self.upload()
         (folder / "test.bin.aria2").unlink()
@@ -789,7 +789,7 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(check.await_count, 3)
 
     async def test_repair_skips_existing_and_never_resends_original(self):
-        self.path = self.path.with_suffix(".ts")
+        self.path = self.path.with_suffix(".txt")
         self.path.write_text("const value: number = 6;")
         await self.upload()
         original = len(self.sent)
@@ -945,6 +945,166 @@ class UploadTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaises(SystemExit):
             await backup.channel(Client(), "Bin", 1)
+
+
+class VideoDownloaderTests(unittest.IsolatedAsyncioTestCase):
+    def test_validate_video_request_hosts(self):
+        for platform, url in (
+            ("youtube", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            ("youtube", "https://youtu.be/dQw4w9WgXcQ"),
+            ("youtube", "https://m.youtube.com/shorts/abc123"),
+            ("youtube", "https://music.youtube.com/watch?v=abc123"),
+            ("instagram", "https://www.instagram.com/reel/ABC123/"),
+            ("instagram", "https://instagr.am/p/ABC123/"),
+            ("instagram", "https://m.instagram.com/reel/ABC123/"),
+        ):
+            self.assertTrue(backup.validate_video_request({
+                "schema": "bean-video-download-v1", "platform": platform, "url": url,
+            }))
+        self.assertFalse(backup.validate_video_request({
+            "schema": "bean-video-download-v1", "platform": "youtube", "url": "https://example.com/v",
+        }))
+
+    def test_parse_downloader_line_extracts_progress_destination_and_merger(self):
+        ev = backup.parse_downloader_line("\x1b[0;32m[download]  47.6% of   18.40MiB at    3.20MiB/s ETA 00:03\x1b[0m")
+        self.assertEqual(ev[0], "progress")
+        self.assertEqual(ev[1], 48)
+        self.assertIn("48%", ev[2])
+        self.assertIn("3.20MiB/s", ev[2])
+
+        dest = backup.parse_downloader_line("[download] Destination: /tmp/My Clip [abc].mp4")
+        self.assertEqual(dest, ("file", None, "My Clip [abc].mp4"))
+
+        merge = backup.parse_downloader_line('[Merger] Merging formats into "/tmp/Final [abc].mp4"')
+        self.assertEqual(merge, ("merge", 95, "Final [abc].mp4"))
+
+    def test_build_download_attempts_avoids_incompatible_t_flag_and_adds_fallbacks(self):
+        target = Path("/tmp/video-test")
+        yt_attempts = backup.build_download_attempts(
+            "youtube", "https://youtu.be/abc", target,
+            yt_dlp="/usr/bin/yt-dlp", gallery_dl="/usr/bin/gallery-dl", browsers=["chrome", "firefox"],
+        )
+        self.assertGreaterEqual(len(yt_attempts), 3)
+        for _tool, cmd, _desc in yt_attempts:
+            self.assertNotIn("-t", cmd)
+            self.assertIn("--newline", cmd)
+
+        reel_attempts = backup.build_download_attempts(
+            "instagram", "https://www.instagram.com/reel/XYZ/", target,
+            yt_dlp="/usr/bin/yt-dlp", gallery_dl="/usr/bin/gallery-dl", browsers=["chrome"],
+        )
+        self.assertEqual(reel_attempts[0][0], "yt-dlp")
+        self.assertTrue(any(tool == "gallery-dl" for tool, _cmd, _desc in reel_attempts))
+
+        post_attempts = backup.build_download_attempts(
+            "instagram", "https://www.instagram.com/p/XYZ/", target,
+            yt_dlp="/usr/bin/yt-dlp", gallery_dl="/usr/bin/gallery-dl", browsers=["chrome"],
+        )
+        self.assertEqual(post_attempts[0][0], "gallery-dl")
+        self.assertTrue(any(tool == "yt-dlp" for tool, _cmd, _desc in post_attempts))
+
+    def test_collect_downloaded_media_recurses_and_skips_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            nested = root / "instagram" / "user"
+            nested.mkdir(parents=True)
+            clip = nested / "reel.mp4"
+            clip.write_bytes(b"video-bytes")
+            (nested / "reel.info.json").write_text("{}")
+            (nested / "reel.mp4.part").write_bytes(b"partial")
+            (nested / "empty.mp4").write_bytes(b"")
+            self.assertEqual(backup.collect_downloaded_media(root), [clip])
+
+    def test_desktop_notifier_uses_notify_send_with_progress_bar_hint(self):
+        env = {"PATH": "/usr/bin", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus"}
+        with patch.object(sys, "platform", "linux"), \
+                patch.object(backup, "find_cli", side_effect=lambda name, _e=None: "/usr/bin/notify-send" if name == "notify-send" else None), \
+                patch.object(backup.subprocess, "run") as run:
+            notifier = backup.DesktopNotifier(env=env, min_interval=0)
+            self.assertTrue(notifier.enabled)
+            sent = notifier.notify("req-1", "Downloading YouTube video · 50%", "50% · 4MiB/s", progress=50, force=True)
+            self.assertTrue(sent)
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[0], "/usr/bin/notify-send")
+            self.assertIn("string:x-canonical-private-synchronous:bean-video-req-1", cmd)
+            self.assertIn("int:value:50", cmd)
+
+    async def test_process_video_tasks_fallbacks_notifies_progress_and_uploads_immediately(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = sqlite3.connect(":memory:")
+            events = []
+
+            class FakeNotifier:
+                def notify(self, tag, title, body="", *, progress=None, icon="folder-download", urgency="normal", force=False):
+                    events.append((tag, title, progress))
+                    return True
+
+            req_msg = SimpleNamespace(
+                id=101,
+                message=json.dumps({
+                    "schema": "bean-video-download-v1",
+                    "id": "yt-test-1",
+                    "platform": "youtube",
+                    "url": "https://youtu.be/abc123",
+                }),
+            )
+
+            class FakeClient:
+                def __init__(self):
+                    self.edits = []
+
+                async def iter_messages(self, *_args, **_kwargs):
+                    yield req_msg
+
+                async def edit_message(self, _peer, msg_id, text):
+                    self.edits.append((msg_id, json.loads(text)))
+
+            client = FakeClient()
+            calls = []
+
+            async def fake_run(command, _env, _updating, on_event=None, timeout=3600):
+                calls.append(command)
+                if len(calls) == 1:
+                    return 1, "ERROR: ffmpeg not installed"
+                target_dir = Path(command[command.index("-P") + 1])
+                out = target_dir / "Sample [abc123].mp4"
+                out.write_bytes(b"mp4-content-12345")
+                if on_event:
+                    on_event(("file", None, out.name))
+                    on_event(("progress", 45, "45% · at 3.2MiB/s · ETA 00:02"))
+                    on_event(("progress", 100, "100%"))
+                return 0, "done"
+
+            uploaded = []
+
+            async def fake_upload(_client, _db, _media, _manifests, path, _updating, initial=None, history=None, progress=None):
+                self.assertIsNotNone(initial)
+                self.assertIsNotNone(progress)
+                progress.start(path, path.stat().st_size)
+                progress.display("Uploaded 1/1", path.stat().st_size, force=True)
+                uploaded.append(path.name)
+
+            with patch.object(backup, "find_cli", side_effect=lambda name, _e=None: "/usr/bin/yt-dlp" if name == "yt-dlp" else None), \
+                    patch.object(backup, "run_downloader_with_progress", fake_run), \
+                    patch.object(backup, "upload_file", fake_upload):
+                await backup.process_video_tasks(
+                    client, "TASK", "Bin", "JSON", db, root, lambda: False,
+                    force=True, notifier=FakeNotifier(),
+                )
+            db.close()
+
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(uploaded, ["Sample [abc123].mp4"])
+            completed = json.loads((root / "completed.json").read_text(encoding="utf-8"))
+            self.assertEqual(completed[0]["status"], "completed")
+            self.assertEqual(completed[0]["files"], ["Sample [abc123].mp4"])
+            self.assertFalse((root / "video-downloads" / "yt-test-1").exists())
+            titles = [title for _tag, title, _pct in events]
+            self.assertTrue(any("New YouTube video came in to download" in t for t in titles))
+            self.assertTrue(any("Downloading YouTube video · 45%" in t for t in titles))
+            self.assertTrue(any("Uploading YouTube video · 100%" in t for t in titles))
+            self.assertTrue(any("YouTube video downloaded & backed up" in t for t in titles))
 
 
 if __name__ == "__main__":

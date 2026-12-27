@@ -78,9 +78,11 @@ python3 -I "$HOME/.bean-uploader/uploader.zip" --current-upload
 
 ## Instagram and YouTube downloads
 
-Install `gallery-dl` and `yt-dlp` on Ubuntu using the Instagram and YouTube setup guides. Sign in to Instagram in Chrome. In Bean Gallery, open Settings → **Download video · Instagram / YouTube** and submit a supported link. The browser posts the request to the private Telegram `TASK` channel. Ubuntu checks that channel every 5 minutes, alongside the uploader's normal background cycle. Downloaded media is uploaded through the existing Bin and JSON channels. Bean Gallery reads the latest request status during its normal 5-minute JSON check.
+Install `yt-dlp` and `ffmpeg` (and optionally `gallery-dl` for Instagram carousels/posts) on Ubuntu, e.g. `pipx install yt-dlp gallery-dl && sudo apt install ffmpeg libnotify-bin`. In Bean Gallery, open Settings → **Download video · Instagram / YouTube** (or share a link directly from Android) and submit a supported link. The browser posts the request to the private Telegram `TASK` channel. Ubuntu checks that channel on every background cycle and manual run, automatically falling back between `yt-dlp`, `gallery-dl`, single-stream formats and installed browser cookies (`chrome`, `chromium`, `brave`, `firefox`, `edge`).
 
-The uploader keeps `pending.json`, `in_progress.json` and `completed.json` in `~/.bean-uploader/`, with owner-only permissions. Failed attempts are recorded in `completed.json` with `status: "failed"` and an error. A manual one-shot uploader run checks the queue once. Instagram downloads use Chrome cookies from the signed-in Ubuntu desktop session.
+From V45, Ubuntu desktops show live native notifications (`notify-send` / D-Bus) when a new YouTube or Instagram video arrives to download, updating in-place with download percentage, speed/ETA, Telegram upload progress and completion or failure status.
+
+The uploader keeps `pending.json`, `in_progress.json` and `completed.json` in `~/.bean-uploader/`, with owner-only permissions. Failed attempts are recorded in `completed.json` with `status: "failed"` and an error. Temporary download directories are cleaned up automatically after Telegram backup finishes.
 
 V23 shows both Small and Large queues, including idle workers, preview creation,
 verification, retry waits and JSON confirmation. It also shows active transfers

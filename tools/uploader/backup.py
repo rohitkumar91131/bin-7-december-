@@ -485,6 +485,371 @@ async def channel(client, title, saved):
     return peer
 
 
+TASK_POLL_SECONDS = 45
+YOUTUBE_HOSTS = ("youtube.com", "youtu.be", "m.youtube.com", "music.youtube.com")
+INSTAGRAM_HOSTS = ("instagram.com", "instagr.am", "m.instagram.com")
+VIDEO_METADATA_SUFFIXES = (".json", ".description", ".ytdl", ".txt", ".vtt", ".srt", ".webp.part")
+ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+YTDLP_PROGRESS_RE = re.compile(
+    r"\[download\]\s+(\d+(?:\.\d+)?)%(?:\s+of\s+~?\s*([^\s]+))?(?:\s+at\s+([^\s]+))?(?:\s+ETA\s+([^\s]+))?"
+)
+YTDLP_DEST_RE = re.compile(r"\[download\]\s+Destination:\s+(.+)")
+YTDLP_MERGER_RE = re.compile(r"\[Merger\]\s+Merging formats into\s+\"(.+)\"")
+
+
+def enriched_env():
+    """Ensure systemd user services can find ~/.local/bin tools and the Ubuntu desktop D-Bus session."""
+    env = os.environ.copy()
+    home = Path.home()
+    extra_bins = [
+        str(home / ".local/bin"),
+        str(home / ".deno/bin"),
+        "/usr/local/bin",
+        "/usr/bin",
+        "/bin",
+        "/snap/bin",
+    ]
+    current = [p for p in env.get("PATH", "").split(os.pathsep) if p]
+    merged = []
+    for entry in extra_bins + current:
+        if entry and entry not in merged:
+            merged.append(entry)
+    env["PATH"] = os.pathsep.join(merged)
+    if sys.platform.startswith("linux") and not env.get("TERMUX_VERSION"):
+        if not env.get("DBUS_SESSION_BUS_ADDRESS"):
+            bus = Path(f"/run/user/{os.getuid()}/bus")
+            if bus.exists():
+                env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
+    return env
+
+
+def find_cli(name, env=None):
+    env = env or enriched_env()
+    found = shutil.which(name, path=env.get("PATH"))
+    if found:
+        return found
+    home = Path.home()
+    candidates = [
+        home / ".local/bin" / name,
+        home / ".local/share/pipx/venvs" / name / "bin" / name,
+        Path("/usr/local/bin") / name,
+        Path("/usr/bin") / name,
+        Path("/snap/bin") / name,
+    ]
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def detect_cookie_browsers():
+    home = Path.home()
+    checks = (
+        ("chrome", (home / ".config/google-chrome",)),
+        ("chromium", (home / ".config/chromium", home / "snap/chromium/common/chromium")),
+        ("brave", (home / ".config/BraveSoftware/Brave-Browser",)),
+        ("firefox", (home / ".mozilla/firefox", home / "snap/firefox/common/.mozilla/firefox")),
+        ("edge", (home / ".config/microsoft-edge",)),
+    )
+    found = [name for name, dirs in checks if any(path.is_dir() for path in dirs)]
+    return found or ["chrome", "firefox"]
+
+
+def validate_video_request(item):
+    if not isinstance(item, dict) or item.get("schema") != "bean-video-download-v1":
+        return False
+    url = str(item.get("url") or "").strip()
+    if not url:
+        return False
+    parsed_url = __import__("urllib.parse", fromlist=["urlparse"]).urlparse(url)
+    host = (parsed_url.hostname or "").lower().removeprefix("www.")
+    if parsed_url.scheme not in ("http", "https"):
+        return False
+    platform = item.get("platform")
+    return ((platform == "instagram" and host in INSTAGRAM_HOSTS)
+            or (platform == "youtube" and host in YOUTUBE_HOSTS))
+
+
+def parse_downloader_line(raw_line):
+    line = ANSI_ESCAPE_RE.sub("", str(raw_line or "")).strip()
+    if not line:
+        return None
+    match = YTDLP_PROGRESS_RE.search(line)
+    if match:
+        pct = max(0, min(100, int(round(float(match.group(1))))))
+        details = [f"{pct}%"]
+        if match.group(2):
+            details.append(f"of {match.group(2)}")
+        if match.group(3) and match.group(3).lower() != "unknown":
+            details.append(f"at {match.group(3)}")
+        if match.group(4) and match.group(4).lower() != "unknown":
+            details.append(f"ETA {match.group(4)}")
+        return ("progress", pct, " · ".join(details))
+    dest = YTDLP_DEST_RE.search(line)
+    if dest:
+        return ("file", None, Path(dest.group(1).strip()).name)
+    merger = YTDLP_MERGER_RE.search(line)
+    if merger:
+        return ("merge", 95, Path(merger.group(1).strip()).name)
+    if line.startswith(("[Merger]", "[ExtractAudio]", "[Fixup")):
+        return ("merge", 95, "Merging video & audio…")
+    if line.startswith("# "):
+        candidate = line[2:].strip()
+        if "/" in candidate:
+            return ("file", None, Path(candidate).name)
+    return None
+
+
+def collect_downloaded_media(target):
+    files = []
+    if not target.exists():
+        return files
+    for path in sorted(target.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        name_cf = path.name.casefold()
+        if path.name.startswith(".") or temporary(path):
+            continue
+        if name_cf.endswith(VIDEO_METADATA_SUFFIXES):
+            continue
+        try:
+            if path.stat().st_size > 0:
+                files.append(path)
+        except OSError:
+            continue
+    return files
+
+
+def clear_directory_contents(target):
+    if not target.exists():
+        return
+    for entry in list(target.iterdir()):
+        try:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry, ignore_errors=True)
+            else:
+                entry.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def build_download_attempts(platform, url, target, *, yt_dlp=None, gallery_dl=None, browsers=None):
+    """Build ordered primary + fallback commands for YouTube and Instagram."""
+    browsers = list(browsers if browsers is not None else detect_cookie_browsers())
+    attempts = []
+    output_tpl = "%(title).120B [%(id)s].%(ext)s"
+
+    def ytdlp_cmd(fmt, browser=None):
+        cmd = [yt_dlp, "--no-playlist", "--newline", "--progress", "--no-color"]
+        if browser:
+            cmd.extend(["--cookies-from-browser", browser])
+        if "+" in fmt:
+            cmd.extend(["--merge-output-format", "mp4"])
+        cmd.extend(["-f", fmt, "-P", str(target), "-o", output_tpl, url])
+        return cmd
+
+    def gallery_cmd(browser=None):
+        cmd = [gallery_dl]
+        if browser:
+            cmd.extend(["--cookies-from-browser", browser])
+        cmd.extend(["-D", str(target), url])
+        return cmd
+
+    if platform == "youtube":
+        if yt_dlp:
+            attempts.append(("yt-dlp", ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b"), "yt-dlp"))
+            attempts.append(("yt-dlp", ytdlp_cmd("b[ext=mp4]/b"), "yt-dlp single-stream"))
+            for browser in browsers[:2]:
+                attempts.append((
+                    "yt-dlp",
+                    ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b", browser=browser),
+                    f"yt-dlp ({browser} cookies)",
+                ))
+        return attempts
+
+    # Instagram: Reels/videos work reliably with yt-dlp (even without cookies), while posts/carousels prefer gallery-dl.
+    lowered = url.lower()
+    is_reel = any(seg in lowered for seg in ("/reel/", "/reels/", "/tv/"))
+    if is_reel:
+        if yt_dlp:
+            attempts.append(("yt-dlp", ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b"), "yt-dlp"))
+            for browser in browsers[:2]:
+                attempts.append(("yt-dlp", ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b", browser=browser), f"yt-dlp ({browser} cookies)"))
+        if gallery_dl:
+            for browser in browsers[:2]:
+                attempts.append(("gallery-dl", gallery_cmd(browser=browser), f"gallery-dl ({browser} cookies)"))
+            attempts.append(("gallery-dl", gallery_cmd(), "gallery-dl"))
+    else:
+        if gallery_dl:
+            for browser in browsers[:2]:
+                attempts.append(("gallery-dl", gallery_cmd(browser=browser), f"gallery-dl ({browser} cookies)"))
+            attempts.append(("gallery-dl", gallery_cmd(), "gallery-dl"))
+        if yt_dlp:
+            attempts.append(("yt-dlp", ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b"), "yt-dlp"))
+            for browser in browsers[:2]:
+                attempts.append(("yt-dlp", ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b", browser=browser), f"yt-dlp ({browser} cookies)"))
+    return attempts
+
+
+class DesktopNotifier:
+    """Ubuntu / Freedesktop desktop notifications with in-place progress bar updates."""
+
+    def __init__(self, env=None, min_interval=0.8):
+        self.env = env or enriched_env()
+        self.min_interval = min_interval
+        self.notify_send = None
+        self.gdbus = None
+        self.enabled = False
+        self._last_sent = {}
+        self._replace_ids = {}
+        if sys.platform.startswith("linux") and not self.env.get("TERMUX_VERSION"):
+            if self.env.get("DBUS_SESSION_BUS_ADDRESS"):
+                self.notify_send = find_cli("notify-send", self.env)
+                self.gdbus = find_cli("gdbus", self.env)
+                self.enabled = bool(self.notify_send or self.gdbus)
+
+    def _should_send(self, tag, progress, force):
+        if force:
+            return True
+        now = time.monotonic()
+        prev_time, prev_pct = self._last_sent.get(tag, (0.0, None))
+        if now - prev_time >= self.min_interval:
+            return True
+        if progress is not None and prev_pct is not None and abs(int(progress) - int(prev_pct)) >= 10:
+            return True
+        return False
+
+    def notify(self, tag, title, body="", *, progress=None, icon="folder-download", urgency="normal", force=False):
+        if not self.enabled or not self._should_send(tag, progress, force):
+            return False
+        clamped = None if progress is None else max(0, min(100, int(progress)))
+        self._last_sent[tag] = (time.monotonic(), clamped)
+        sync_key = f"bean-video-{tag}"
+        try:
+            if self.notify_send:
+                cmd = [
+                    self.notify_send,
+                    "-a", "Mr. bean",
+                    "-i", icon,
+                    "-u", urgency,
+                    "-h", f"string:x-canonical-private-synchronous:{sync_key}",
+                ]
+                if clamped is not None:
+                    cmd.extend(["-h", f"int:value:{clamped}"])
+                cmd.extend([str(title), str(body)])
+                subprocess.run(cmd, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3, check=False)
+                return True
+            if self.gdbus:
+                replace_id = int(self._replace_ids.get(tag, 0))
+                hints = [f"'x-canonical-private-synchronous': <'{sync_key}'>"]
+                if clamped is not None:
+                    hints.append(f"'value': <int32 {clamped}>")
+                cmd = [
+                    self.gdbus, "call", "--session",
+                    "--dest", "org.freedesktop.Notifications",
+                    "--object-path", "/org/freedesktop/Notifications",
+                    "--method", "org.freedesktop.Notifications.Notify",
+                    "Mr. bean", str(replace_id), icon, str(title), str(body),
+                    "[]", "{" + ", ".join(hints) + "}", "5000",
+                ]
+                res = subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=3, check=False)
+                id_match = re.search(r"uint32\s+(\d+)", res.stdout or "")
+                if id_match:
+                    self._replace_ids[tag] = int(id_match.group(1))
+                return res.returncode == 0
+        except Exception:
+            return False
+        return False
+
+
+class VideoUploadProgress:
+    """Bridges upload_file chunk progress directly into Ubuntu desktop notifications."""
+
+    def __init__(self, notifier, tag, platform_label, file_index, file_count):
+        self.notifier = notifier
+        self.tag = tag
+        self.platform_label = platform_label
+        self.file_index = file_index
+        self.file_count = file_count
+        self.offset = 0
+        self.size = 0
+        self.name = ""
+
+    def start(self, path, size):
+        self.offset = 0
+        self.size = max(1, int(size or 1))
+        self.name = Path(path).name
+        prefix = f"({self.file_index}/{self.file_count}) " if self.file_count > 1 else ""
+        self.notifier.notify(
+            self.tag,
+            f"Uploading {self.platform_label} video · 0%",
+            f"{prefix}{self.name}",
+            progress=0,
+            icon="folder-upload",
+            force=True,
+        )
+
+    def display(self, label, sent, force=False):
+        pct = max(0, min(100, int(round(100 * max(0, int(sent)) / self.size))))
+        prefix = f"({self.file_index}/{self.file_count}) " if self.file_count > 1 else ""
+        self.notifier.notify(
+            self.tag,
+            f"Uploading {self.platform_label} video · {pct}%",
+            f"{prefix}{self.name} · {label}",
+            progress=pct,
+            icon="folder-upload",
+            force=force,
+        )
+
+
+async def run_downloader_with_progress(command, env, updating, on_event=None, timeout=3600):
+    proc = await asyncio.create_subprocess_exec(
+        *command,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        env=env,
+    )
+    tail_lines = []
+    started = time.monotonic()
+    try:
+        while True:
+            if updating():
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    proc.kill()
+                raise RuntimeError("Stopped for uploader update.")
+            remaining = timeout - (time.monotonic() - started)
+            if remaining <= 0:
+                proc.kill()
+                await proc.wait()
+                raise RuntimeError("Downloader timed out.")
+            try:
+                raw = await asyncio.wait_for(proc.stdout.readline(), timeout=min(1.0, remaining))
+            except asyncio.TimeoutError:
+                if proc.returncode is not None:
+                    break
+                continue
+            if not raw:
+                break
+            text = raw.decode("utf-8", errors="replace").strip()
+            if text:
+                tail_lines.append(text)
+                if len(tail_lines) > 40:
+                    tail_lines.pop(0)
+                parsed = parse_downloader_line(text)
+                if parsed and on_event:
+                    on_event(parsed)
+        returncode = await proc.wait()
+    except BaseException:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+        raise
+    return returncode, "\n".join(tail_lines)
+
+
 def save_task_queues(root, queues):
     for name, rows in queues.items():
         path = root / (name + ".json")
@@ -493,14 +858,8 @@ def save_task_queues(root, queues):
         os.replace(temp, path)
 
 
-async def process_video_tasks(client, task_peer, media, manifests, db, root, updating):
+async def process_video_tasks(client, task_peer, media, manifests, db, root, updating, *, force=False, notifier=None):
     poll_marker = root / "task-poll.json"
-    try:
-        last_poll = float(json.loads(poll_marker.read_text(encoding="utf-8")).get("checked_at", 0))
-    except (OSError, ValueError, TypeError, AttributeError):
-        last_poll = 0
-    if time.time() - last_poll < 300:
-        return
     queue_dir = root / "video-downloads"
     queue_dir.mkdir(mode=0o700, exist_ok=True)
     queues = {}
@@ -516,29 +875,37 @@ async def process_video_tasks(client, task_peer, media, manifests, db, root, upd
             item.pop("started_at", None)
             queues["pending"].append(item)
     queues["in_progress"] = []
+
+    try:
+        last_poll = float(json.loads(poll_marker.read_text(encoding="utf-8")).get("checked_at", 0))
+    except (OSError, ValueError, TypeError, AttributeError):
+        last_poll = 0
+    should_poll = force or (time.time() - last_poll >= TASK_POLL_SECONDS)
+    if not should_poll and not queues["pending"]:
+        return
+
+    env = enriched_env()
+    notifier = notifier or DesktopNotifier(env)
     known = {str(item.get("id")) for rows in queues.values() for item in rows if isinstance(item, dict)}
     incoming = []
-    async for message in client.iter_messages(task_peer, limit=500, reverse=True):
-        try:
-            item = json.loads(message.message or "")
-            url = item.get("url", "")
-            parsed_url = __import__("urllib.parse", fromlist=["urlparse"]).urlparse(url)
-            host = (parsed_url.hostname or "").lower().removeprefix("www.")
-            valid = (parsed_url.scheme in ("http", "https") and
-                     ((item.get("platform") == "instagram" and host in ("instagram.com", "instagr.am"))
-                      or (item.get("platform") == "youtube" and host in ("youtube.com", "youtu.be", "m.youtube.com"))))
-            request_id = str(item.get("id") or message.id)
-            if not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", request_id):
+    if should_poll:
+        async for message in client.iter_messages(task_peer, limit=500, reverse=True):
+            try:
+                item = json.loads(message.message or "")
+                request_id = str(item.get("id") or message.id)
+                if not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", request_id):
+                    continue
+                if validate_video_request(item) and item.get("status") != "completed" and request_id not in known:
+                    item.update(id=request_id, telegram_message_id=message.id, status="pending")
+                    incoming.append(item)
+                    known.add(request_id)
+            except (ValueError, AttributeError, TypeError):
                 continue
-            if item.get("schema") == "bean-video-download-v1" and valid and request_id not in known:
-                item.update(id=request_id, telegram_message_id=message.id, status="pending")
-                incoming.append(item)
-                known.add(request_id)
-        except (ValueError, AttributeError, TypeError):
-            continue
-    poll_marker.write_text(json.dumps({"checked_at": time.time()}) + "\n", encoding="utf-8")
+        poll_marker.write_text(json.dumps({"checked_at": time.time()}) + "\n", encoding="utf-8")
+
     queues["pending"].extend(incoming)
     save_task_queues(root, queues)
+
     async def publish(item):
         message_id = item.get("telegram_message_id")
         if message_id:
@@ -546,52 +913,145 @@ async def process_video_tasks(client, task_peer, media, manifests, db, root, upd
                 await client.edit_message(task_peer, int(message_id), json.dumps(item, ensure_ascii=False))
             except Exception as error:
                 print(f"Could not update TASK status for {item.get('id')}: {error}", flush=True)
+
     for item in incoming:
+        platform_label = "Instagram" if item.get("platform") == "instagram" else "YouTube"
+        notifier.notify(
+            item["id"],
+            f"New {platform_label} video came in to download",
+            item.get("url", ""),
+            progress=0,
+            icon="folder-download",
+            force=True,
+        )
         await publish(item)
+
     while queues["pending"] and not updating():
         item = queues["pending"].pop(0)
+        platform = item.get("platform", "youtube")
+        platform_label = "Instagram" if platform == "instagram" else "YouTube"
+        tag = item["id"]
         item["status"] = "in_progress"
         item["started_at"] = time.time()
         queues["in_progress"].append(item)
         save_task_queues(root, queues)
         await publish(item)
-        target = queue_dir / item["id"]
+
+        target = queue_dir / tag
         target.mkdir(mode=0o700, exist_ok=True)
-        downloader = shutil.which("gallery-dl" if item["platform"] == "instagram" else "yt-dlp")
-        if not downloader:
-            candidate = Path.home() / ".local/bin" / ("gallery-dl" if item["platform"] == "instagram" else "yt-dlp")
-            if candidate.is_file():
-                downloader = str(candidate)
-            else:
-                item["status"] = "failed"
-                item["error"] = "Downloader not found. Follow the Ubuntu setup guide and install the CLI on this account."
-                item["completed_at"] = time.time()
-                queues["in_progress"] = [row for row in queues["in_progress"] if row.get("id") != item["id"]]
-                queues["completed"].append(item)
-                queues["completed"] = queues["completed"][-1000:]
-                save_task_queues(root, queues)
-                await publish(item)
-                continue
-        if item["platform"] == "instagram":
-            command = [downloader, "--cookies-from-browser", "chrome", "-D", str(target), item["url"]]
-        else:
-            command = [downloader, "--no-playlist", "-t", "mp4", "-P", str(target), item["url"]]
-        try:
-            result = await asyncio.to_thread(subprocess.run, command, capture_output=True, text=True, timeout=3600, check=False)
-            if result.returncode:
-                raise RuntimeError((result.stderr or result.stdout or "Downloader failed").strip()[-1200:])
-            files = [path for path in target.iterdir() if path.is_file() and not temporary(path)]
-            if not files:
-                raise RuntimeError("Downloader completed without producing a media file.")
-            for path in files:
-                await upload_file(client, db, media, manifests, path, updating)
-            item["status"] = "completed"
+        clear_directory_contents(target)
+
+        yt_dlp = find_cli("yt-dlp", env)
+        gallery_dl = find_cli("gallery-dl", env)
+        attempts = build_download_attempts(platform, item["url"], target, yt_dlp=yt_dlp, gallery_dl=gallery_dl)
+        if not attempts:
+            hint = ("Install yt-dlp (and optional gallery-dl) on Ubuntu: "
+                    "pipx install yt-dlp && sudo apt install ffmpeg")
+            item["status"] = "failed"
+            item["error"] = f"Downloader CLI not found. {hint}"
             item["completed_at"] = time.time()
+            notifier.notify(tag, f"{platform_label} download failed", item["error"], icon="dialog-error", force=True)
+            queues["in_progress"] = [row for row in queues["in_progress"] if row.get("id") != tag]
+            queues["completed"].append(item)
+            queues["completed"] = queues["completed"][-1000:]
+            save_task_queues(root, queues)
+            await publish(item)
+            continue
+
+        notifier.notify(
+            tag,
+            f"Downloading {platform_label} video · 0%",
+            item["url"],
+            progress=0,
+            icon="folder-download",
+            force=True,
+        )
+        try:
+            current_name = item["url"]
+            last_error = "Downloader failed."
+            files = []
+
+            def handle_event(event):
+                nonlocal current_name
+                kind, pct, detail = event
+                if kind == "file" and detail:
+                    current_name = detail
+                elif kind == "progress" and pct is not None:
+                    notifier.notify(
+                        tag,
+                        f"Downloading {platform_label} video · {pct}%",
+                        f"{detail}\n{current_name}",
+                        progress=pct,
+                        icon="folder-download",
+                    )
+                elif kind == "merge":
+                    if detail and detail != "Merging video & audio…":
+                        current_name = detail
+                    notifier.notify(
+                        tag,
+                        f"Processing {platform_label} video · {pct or 95}%",
+                        current_name,
+                        progress=pct or 95,
+                        icon="folder-download",
+                        force=True,
+                    )
+
+            for attempt_idx, (_tool, command, desc) in enumerate(attempts):
+                if attempt_idx > 0:
+                    clear_directory_contents(target)
+                    notifier.notify(
+                        tag,
+                        f"Retrying {platform_label} download…",
+                        f"Using {desc}",
+                        progress=0,
+                        icon="folder-download",
+                        force=True,
+                    )
+                returncode, output = await run_downloader_with_progress(command, env, updating, on_event=handle_event)
+                if returncode == 0:
+                    files = collect_downloaded_media(target)
+                    if files:
+                        break
+                    last_error = f"{desc} completed without producing a media file."
+                else:
+                    last_error = f"{desc}: {(output or 'Downloader failed').strip()[-800:]}"
+
+            if not files:
+                raise RuntimeError(last_error)
+
+            for idx, path in enumerate(files, start=1):
+                upload_progress = VideoUploadProgress(notifier, tag, platform_label, idx, len(files))
+                await upload_file(
+                    client, db, media, manifests, path, updating,
+                    initial=snapshot(path),
+                    progress=upload_progress,
+                )
+
+            item["status"] = "completed"
+            item["files"] = [path.name for path in files]
+            item["completed_at"] = time.time()
+            summary_name = files[0].name if len(files) == 1 else f"{len(files)} files ({files[0].name}…)"
+            notifier.notify(
+                tag,
+                f"{platform_label} video downloaded & backed up ✓",
+                summary_name,
+                progress=100,
+                icon="emblem-default",
+                force=True,
+            )
+            shutil.rmtree(target, ignore_errors=True)
         except Exception as error:
             item["status"] = "failed"
             item["error"] = str(error)[:1200]
             item["completed_at"] = time.time()
-        queues["in_progress"] = [row for row in queues["in_progress"] if row.get("id") != item["id"]]
+            notifier.notify(
+                tag,
+                f"{platform_label} video download failed",
+                item["error"][:240],
+                icon="dialog-error",
+                force=True,
+            )
+        queues["in_progress"] = [row for row in queues["in_progress"] if row.get("id") != tag]
         queues["completed"].append(item)
         queues["completed"] = queues["completed"][-1000:]
         save_task_queues(root, queues)

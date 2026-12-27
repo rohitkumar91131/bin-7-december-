@@ -2777,7 +2777,7 @@ async function runSelectionAction(action, files, destinationNumber = null) {
 
 let lastAnimatedViewKey = "";
 const GALLERY_SEARCH_PLACEHOLDER = "File name or folder path · photo / video / PDF / HTML / CSV";
-const WORK_SEARCH_PLACEHOLDER = "Search Work tasks, tags or notes…";
+const WORK_SEARCH_PLACEHOLDER = "Search tasks · title, tag, pending, in progress, completed, notes…";
 let savedGalleryQuery = $("#query").value;
 let savedWorkQuery = "";
 if (state.activeTab === "work") {

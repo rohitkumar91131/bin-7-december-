@@ -591,3 +591,101 @@ export async function syncWorkWithTelegram(client, localState, {
     syncedCategoriesId: nextSyncedCategoriesId,
   };
 }
+
+const MONTH_SHORT = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+const MONTH_LONG = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+function formatSearchDateWords(dateStr) {
+  const m = String(dateStr || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return "";
+  const year = m[1];
+  const monthIdx = Number(m[2]) - 1;
+  const day = String(Number(m[3]));
+  const shortMonth = MONTH_SHORT[monthIdx] || "";
+  const longMonth = MONTH_LONG[monthIdx] || "";
+  return `${dateStr} ${m[3]}/${m[2]}/${year} ${day} ${shortMonth} ${longMonth} ${year}`;
+}
+
+function tokenizeWorkQuery(rawQuery) {
+  let remaining = String(rawQuery || "").trim().toLowerCase();
+  if (!remaining) return [];
+  const tokens = [];
+  // Extract known multi-word status phrases first so "in progress" stays one unit.
+  const phrases = [
+    { re: /\bin[\s_-]+progress\b/g, token: "in_progress" },
+    { re: /\bto[\s-]+do\b/g, token: "pending" },
+  ];
+  for (const { re, token } of phrases) {
+    if (re.test(remaining)) {
+      tokens.push(token);
+      remaining = remaining.replace(re, " ");
+    }
+  }
+  for (const piece of remaining.split(/\s+/)) {
+    const cleaned = piece.replace(/^[#@]+/, "").replace(/^tag:/, "").trim();
+    if (cleaned) tokens.push(cleaned);
+  }
+  return tokens;
+}
+
+const STATUS_ALIASES = {
+  pending: ["pending", "todo", "open", "incomplete"],
+  in_progress: ["in_progress", "inprogress", "progress", "ongoing", "working"],
+  completed: ["completed", "complete", "done", "finished"],
+};
+
+function statusAliasTarget(token) {
+  for (const [status, aliases] of Object.entries(STATUS_ALIASES)) {
+    if (aliases.includes(token)) return status;
+  }
+  return null;
+}
+
+export function matchesWorkSearch(task, rawQuery, { today = todayKey() } = {}) {
+  const tokens = tokenizeWorkQuery(rawQuery);
+  if (!tokens.length) return true;
+
+  const status = String(task?.status || "pending");
+  const dateStr = String(task?.date || "");
+  const attachments = Array.isArray(task?.attachments) ? task.attachments : [];
+  const voiceNotes = Array.isArray(task?.voice_notes) ? task.voice_notes : [];
+
+  const statusWords = status === "in_progress"
+    ? "in progress in_progress in-progress inprogress ongoing working"
+    : status === "completed"
+      ? "completed complete done finished"
+      : "pending todo open incomplete";
+
+  const relativeWords = [];
+  if (dateStr && today) {
+    if (dateStr === today) relativeWords.push("today");
+    if (status !== "completed" && dateStr < today) relativeWords.push("overdue");
+    if (status !== "completed" && dateStr > today) relativeWords.push("upcoming");
+  }
+  if (task?.daily) relativeWords.push("daily repeat recurring");
+  if (attachments.length) relativeWords.push("attachment attachments file files");
+  if (voiceNotes.length) relativeWords.push("voice audio recording transcript");
+
+  const contentHaystack = [
+    task?.title || "",
+    task?.notes || "",
+    task?.category || "",
+    formatSearchDateWords(dateStr),
+    ...relativeWords,
+    ...attachments.map((a) => `${a?.original_filename || ""} ${a?.name || ""}`),
+    ...voiceNotes.map((v) => `${v?.transcript || ""} ${v?.name || ""}`),
+  ].join(" ").toLowerCase();
+
+  const fullHaystack = `${contentHaystack} ${statusWords}`;
+
+  return tokens.every((token) => {
+    const targetStatus = statusAliasTarget(token);
+    if (targetStatus) {
+      if (status === targetStatus) return true;
+      // Still allow literal match in title/notes/tag (e.g. a task titled "Review open PRs").
+      const phrase = token === "in_progress" ? "in progress" : token;
+      return contentHaystack.includes(phrase) || contentHaystack.includes(token);
+    }
+    return fullHaystack.includes(token);
+  });
+}
