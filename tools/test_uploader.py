@@ -1086,6 +1086,7 @@ class VideoDownloaderTests(unittest.IsolatedAsyncioTestCase):
                 uploaded.append(path.name)
 
             with patch.object(backup, "find_cli", side_effect=lambda name, _e=None: "/usr/bin/yt-dlp" if name == "yt-dlp" else None), \
+                    patch.object(backup, "run_maintenance_command", AsyncMock(return_value=(0, "ok"))), \
                     patch.object(backup, "run_downloader_with_progress", fake_run), \
                     patch.object(backup, "upload_file", fake_upload):
                 await backup.process_video_tasks(
@@ -1105,6 +1106,32 @@ class VideoDownloaderTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(any("Downloading YouTube video · 45%" in t for t in titles))
             self.assertTrue(any("Uploading YouTube video · 100%" in t for t in titles))
             self.assertTrue(any("YouTube video downloaded & backed up" in t for t in titles))
+
+    async def test_ensure_video_tools_ready_auto_injects_chrome_cookies_and_upgrades(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ran = []
+
+            async def fake_maint(cmd, _env, timeout=240):
+                ran.append(cmd)
+                return 0, "ok"
+
+            bins = {"pipx": "/usr/bin/pipx", "yt-dlp": "/home/u/.local/bin/yt-dlp", "gallery-dl": "/home/u/.local/bin/gallery-dl"}
+            with patch.object(backup, "find_cli", side_effect=lambda name, _e=None: bins.get(name)), \
+                    patch.object(backup, "run_maintenance_command", fake_maint):
+                changed = await backup.ensure_video_tools_ready(root, {"PATH": "/usr/bin"})
+                self.assertTrue(changed)
+                self.assertEqual(ran, [
+                    ["/usr/bin/pipx", "inject", "yt-dlp", "secretstorage", "pycryptodomex"],
+                    ["/usr/bin/pipx", "inject", "gallery-dl", "secretstorage", "pycryptodomex"],
+                    ["/usr/bin/pipx", "upgrade", "yt-dlp"],
+                    ["/usr/bin/pipx", "upgrade", "gallery-dl"],
+                ])
+                # Second call immediately after should be a fast no-op.
+                ran.clear()
+                changed_again = await backup.ensure_video_tools_ready(root, {"PATH": "/usr/bin"})
+                self.assertFalse(changed_again)
+                self.assertEqual(ran, [])
 
 
 if __name__ == "__main__":

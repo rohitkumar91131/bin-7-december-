@@ -650,12 +650,14 @@ def build_download_attempts(platform, url, target, *, yt_dlp=None, gallery_dl=No
     attempts = []
     output_tpl = "%(title).120B [%(id)s].%(ext)s"
 
-    def ytdlp_cmd(fmt, browser=None, cookies=None):
+    def ytdlp_cmd(fmt, browser=None, cookies=None, extra_args=()):
         cmd = [yt_dlp, "--no-playlist", "--newline", "--progress", "--no-color"]
         if cookies:
             cmd.extend(["--cookies", cookies])
         elif browser:
             cmd.extend(["--cookies-from-browser", browser])
+        if extra_args:
+            cmd.extend(extra_args)
         if "+" in fmt:
             cmd.extend(["--merge-output-format", "mp4"])
         cmd.extend(["-f", fmt, "-P", str(target), "-o", output_tpl, url])
@@ -685,6 +687,14 @@ def build_download_attempts(platform, url, target, *, yt_dlp=None, gallery_dl=No
                     ytdlp_cmd("bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b", browser=browser),
                     f"yt-dlp ({browser} cookies)",
                 ))
+            attempts.append((
+                "yt-dlp",
+                ytdlp_cmd(
+                    "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
+                    extra_args=("--extractor-args", "youtube:player_client=android_vr,ios,web"),
+                ),
+                "yt-dlp (mobile client)",
+            ))
             attempts.append(("yt-dlp", ytdlp_cmd("b[ext=mp4]/b"), "yt-dlp single-stream"))
             if browsers:
                 attempts.append((
@@ -885,6 +895,109 @@ async def run_downloader_with_progress(command, env, updating, on_event=None, ti
     return returncode, "\n".join(tail_lines)
 
 
+VIDEO_TOOLS_WEEKLY_UPGRADE_SECONDS = 7 * 24 * 60 * 60
+VIDEO_TOOLS_RETRY_UPGRADE_SECONDS = 6 * 60 * 60
+
+
+async def run_maintenance_command(command, env, timeout=240):
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *command,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            env=env,
+        )
+        try:
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            return proc.returncode, (stdout or b"").decode("utf-8", errors="replace")
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            return 124, "timed out"
+    except OSError as error:
+        return 127, str(error)
+
+
+async def ensure_video_tools_ready(root, env, *, force_upgrade=False, notifier=None, tag="tools"):
+    """Self-healing Ubuntu video toolchain: auto-installs, injects Chrome cookie decryption, and upgrades yt-dlp/gallery-dl."""
+    state_path = root / "video-tools-state.json"
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        if not isinstance(state, dict):
+            state = {}
+    except (OSError, ValueError):
+        state = {}
+
+    now = time.time()
+    pipx = find_cli("pipx", env)
+    yt_dlp = find_cli("yt-dlp", env)
+    gallery_dl = find_cli("gallery-dl", env)
+    upgraded_at = float(state.get("upgraded_at") or 0)
+    crypto_injected = bool(state.get("crypto_injected"))
+
+    changed = False
+    dirty = False
+
+    # 1. Auto-install missing yt-dlp / gallery-dl via pipx when available.
+    if pipx:
+        for pkg, existing in (("yt-dlp", yt_dlp), ("gallery-dl", gallery_dl)):
+            if not existing:
+                if notifier:
+                    notifier.notify(tag, f"Installing {pkg}…", "Setting up video downloader automatically", progress=10, force=True)
+                rc, _out = await run_maintenance_command([pipx, "install", pkg], env)
+                if rc == 0:
+                    changed = True
+                    dirty = True
+        yt_dlp = find_cli("yt-dlp", env)
+        gallery_dl = find_cli("gallery-dl", env)
+
+    # 2. One-time Chrome cookie decryption injection (secretstorage + pycryptodomex) into pipx venvs.
+    if pipx and not crypto_injected and (yt_dlp or gallery_dl):
+        if notifier:
+            notifier.notify(tag, "Enabling Chrome cookies…", "Configuring secretstorage for yt-dlp / gallery-dl", progress=25, force=True)
+        injected_any = False
+        for pkg, existing in (("yt-dlp", yt_dlp), ("gallery-dl", gallery_dl)):
+            if existing:
+                rc, _out = await run_maintenance_command([pipx, "inject", pkg, "secretstorage", "pycryptodomex"], env)
+                if rc == 0:
+                    injected_any = True
+        state["crypto_injected"] = True
+        dirty = True
+        if injected_any:
+            changed = True
+
+    # 3. Auto-upgrade yt-dlp & gallery-dl on first run, weekly, or when a download fails (6h cooldown).
+    should_upgrade = False
+    if force_upgrade and (now - upgraded_at >= VIDEO_TOOLS_RETRY_UPGRADE_SECONDS):
+        should_upgrade = True
+    elif upgraded_at == 0 and (yt_dlp or gallery_dl):
+        should_upgrade = True
+    elif upgraded_at > 0 and (now - upgraded_at >= VIDEO_TOOLS_WEEKLY_UPGRADE_SECONDS) and (yt_dlp or gallery_dl):
+        should_upgrade = True
+
+    if should_upgrade:
+        if notifier:
+            notifier.notify(tag, "Updating YouTube & Instagram tools…", "Upgrading yt-dlp and gallery-dl automatically", progress=40, force=True)
+        if pipx:
+            for pkg, existing in (("yt-dlp", yt_dlp), ("gallery-dl", gallery_dl)):
+                if existing:
+                    rc, _out = await run_maintenance_command([pipx, "upgrade", pkg], env)
+                    if rc == 0:
+                        changed = True
+        elif yt_dlp:
+            rc, _out = await run_maintenance_command([yt_dlp, "-U"], env)
+            if rc == 0:
+                changed = True
+        state["upgraded_at"] = now
+        dirty = True
+
+    if dirty:
+        temp = state_path.with_suffix(".json.tmp")
+        temp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(temp, state_path)
+    return changed
+
+
 def save_task_queues(root, queues):
     for name, rows in queues.items():
         path = root / (name + ".json")
@@ -961,6 +1074,9 @@ async def process_video_tasks(client, task_peer, media, manifests, db, root, upd
         )
         await publish(item)
 
+    if queues["pending"] and not updating():
+        await ensure_video_tools_ready(root, env, force_upgrade=False, notifier=notifier)
+
     while queues["pending"] and not updating():
         item = queues["pending"].pop(0)
         platform = item.get("platform", "youtube")
@@ -1034,27 +1150,44 @@ async def process_video_tasks(client, task_peer, media, manifests, db, root, upd
                         force=True,
                     )
 
-            for attempt_idx, (_tool, command, desc) in enumerate(attempts):
-                if attempt_idx > 0:
-                    clear_directory_contents(target)
-                    notifier.notify(
-                        tag,
-                        f"Retrying {platform_label} download…",
-                        f"Using {desc}",
-                        progress=0,
-                        icon="folder-download",
-                        force=True,
-                    )
-                returncode, output = await run_downloader_with_progress(command, env, updating, on_event=handle_event)
-                if returncode == 0:
-                    files = collect_downloaded_media(target)
-                    if files:
-                        break
-                    last_error = f"{desc} completed without producing a media file."
-                else:
-                    last_error = f"{desc}: {(output or 'Downloader failed').strip()[-800:]}"
+            async def run_all_attempts(plan):
+                nonlocal last_error, files
+                for attempt_idx, (_tool, command, desc) in enumerate(plan):
+                    if attempt_idx > 0:
+                        clear_directory_contents(target)
+                        notifier.notify(
+                            tag,
+                            f"Retrying {platform_label} download…",
+                            f"Using {desc}",
+                            progress=0,
+                            icon="folder-download",
+                            force=True,
+                        )
+                    returncode, output = await run_downloader_with_progress(command, env, updating, on_event=handle_event)
+                    if returncode == 0:
+                        files = collect_downloaded_media(target)
+                        if files:
+                            return True
+                        last_error = f"{desc} completed without producing a media file."
+                    else:
+                        last_error = f"{desc}: {(output or 'Downloader failed').strip()[-800:]}"
+                return False
 
-            if not files:
+            ok = await run_all_attempts(attempts)
+            if not ok and not updating():
+                upgraded = await ensure_video_tools_ready(root, env, force_upgrade=True, notifier=notifier, tag=tag)
+                if upgraded:
+                    clear_directory_contents(target)
+                    yt_dlp = find_cli("yt-dlp", env)
+                    gallery_dl = find_cli("gallery-dl", env)
+                    retry_attempts = build_download_attempts(
+                        platform, item["url"], target,
+                        yt_dlp=yt_dlp, gallery_dl=gallery_dl, cookies_file=root / "cookies.txt",
+                    )
+                    if retry_attempts:
+                        ok = await run_all_attempts(retry_attempts)
+
+            if not ok or not files:
                 raise RuntimeError(last_error)
 
             for idx, path in enumerate(files, start=1):
