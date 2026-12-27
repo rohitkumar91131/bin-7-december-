@@ -175,5 +175,20 @@ export function bindUploads({ destination, send, publish, digest, refresh, toast
     await stage(file, target);
     await resume();
   }
-  return { resume, enqueue, hide: () => { panel.hidden = true; } };
+  async function enqueueMany(files, target) {
+    if (!target?.owner || target.owner !== destination()?.owner) throw new Error("Reconnect the original Telegram account.");
+    const list = Array.from(files || []).filter(Boolean);
+    if (!list.length) return { saved: 0, failed: 0 };
+    report("Saving " + list.length + " file(s) locally…");
+    let saved = 0;
+    let failed = 0;
+    for (const file of list) {
+      try { await stage(file, target); saved++; }
+      catch (error) { failed++; toast("Could not save " + (file?.name || "file") + " · " + error.message, "error"); }
+    }
+    if (!saved) panel.hidden = true;
+    else void resume();
+    return { saved, failed };
+  }
+  return { resume, enqueue, enqueueMany, hide: () => { panel.hidden = true; } };
 }

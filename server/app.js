@@ -91,6 +91,7 @@ export function createApp({ store, auth, gallery, upload, likes, folders, distDi
   };
   app.get("/", serveApp);
   app.get("/christmas-theme", serveApp);
+  app.get("/share-target", serveApp);
   app.get("/legacy", (_req, res) => res.sendFile(path.join(distDir, "index.html")));
 
   app.use((error, _req, res, _next) => {

@@ -30,6 +30,13 @@ import { askDeleteConfirm } from "./delete-confirm.js";
 import { getHighAccuracyMode, setHighAccuracyMode } from "./whisper-config.js";
 import { getActiveWhisperSummary, getWhisperRuntimeState, subscribeWhisperState, warmupWhisperModel } from "./whisper-client.js";
 import { initOccasionSelector } from "./occasion-selector.js";
+import {
+  classifySharedPayload,
+  deleteSharedPayload,
+  detectVideoPlatform,
+  extractShareRequestFromLocation,
+  readSharedPayload,
+} from "./share-target.js";
 import "./style.css";
 import "./overrides.css";
 
@@ -1498,10 +1505,18 @@ async function activateTelegram(user, { fromBackground = false } = {}) {
   try { await syncFoldersChannel(); }
   catch (error) { console.warn("Folder-channel sync failed; keeping the Telegram session active", error); }
   await loadLocalFiles();
+  if (!$("#shareTargetModal")?.classList.contains("hidden") && activeShareState?.classified?.kind === "files") {
+    const chosen = $("#shareTargetFolderSelect")?.value || "";
+    populateShareFolderSelect();
+    if (chosen && [...$("#shareTargetFolderSelect").options].some((opt) => opt.value === chosen)) {
+      $("#shareTargetFolderSelect").value = chosen;
+    }
+  }
   if (historyComplete) {
     refreshUploadDates().then(repairHomeIndex).catch(error => console.warn("Home index check deferred", error));
   }
   uploads.resume();
+  void processPendingShareRequest();
   if (state.activeTab !== "work") {
     say(`Connected as ${user.firstName || user.username || "Telegram user"}. New JSON check runs every 5 minutes.`);
   }
@@ -3804,16 +3819,24 @@ $("#closeDownloadVideo").addEventListener("click", () => closeModal($("#download
 $("#downloadVideoForm").addEventListener("submit", async (event) => {
   event.preventDefault();
   const url = $("#downloadVideoUrl").value.trim();
-  let parsed;
-  try { parsed = new URL(url); } catch { $("#downloadVideoError").textContent = "Enter a valid Instagram or YouTube URL."; return; }
-  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
-  const instagram = host === "instagram.com" || host === "instagr.am";
-  const youtube = host === "youtube.com" || host === "youtu.be" || host === "m.youtube.com";
-  if (!instagram && !youtube) { $("#downloadVideoError").textContent = "Only Instagram and YouTube links are supported."; return; }
+  const platformName = detectVideoPlatform(url);
+  if (!platformName) {
+    let validUrl = false;
+    try { new URL(url); validUrl = true; } catch {}
+    $("#downloadVideoError").textContent = validUrl
+      ? "Only Instagram and YouTube links are supported."
+      : "Enter a valid Instagram or YouTube URL.";
+    return;
+  }
   const submit = $("#submitDownloadVideo"); submit.disabled = true; $("#downloadVideoError").textContent = "";
   try {
+    if (!state.client && savedBootCredentials) {
+      $("#downloadVideoStatus").textContent = "Connecting to Telegram…";
+      await retryTelegramConnection({ showProgress: false, silent: true });
+    }
+    if (!state.client) throw new Error("Connect Telegram first to queue video downloads.");
     const peer = await ensureTaskChannel();
-    const request = { schema: "bean-video-download-v1", id: crypto.randomUUID(), platform: instagram ? "instagram" : "youtube", url, created_at: new Date().toISOString() };
+    const request = { schema: "bean-video-download-v1", id: crypto.randomUUID(), platform: platformName, url, created_at: new Date().toISOString() };
     const sent = await state.client.sendMessage(peer, { message: JSON.stringify(request) });
     if (!sent?.id) throw new Error("Telegram did not confirm the request.");
     closeModal($("#downloadVideoModal")); $("#downloadVideoUrl").value = "";
@@ -3821,6 +3844,246 @@ $("#downloadVideoForm").addEventListener("submit", async (event) => {
   } catch (error) { $("#downloadVideoError").textContent = error.message || "Could not add the request."; }
   finally { submit.disabled = false; }
 });
+
+// Android Share Sheet (PWA Web Share Target) incoming payload handling.
+let pendingShareRequest = extractShareRequestFromLocation(window.location, window.history);
+let activeShareState = null;
+let sharePreviewUrls = [];
+
+function clearSharePreviewUrls() {
+  for (const url of sharePreviewUrls) {
+    try { URL.revokeObjectURL(url); } catch {}
+  }
+  sharePreviewUrls = [];
+}
+
+function closeShareTargetModal({ keepPayload = false } = {}) {
+  clearSharePreviewUrls();
+  const previous = activeShareState;
+  activeShareState = null;
+  if (!keepPayload && previous?.shareId) {
+    void deleteSharedPayload(previous.shareId);
+  }
+  $("#shareTargetError").textContent = "";
+  closeModal($("#shareTargetModal"));
+}
+
+function populateShareFolderSelect() {
+  const select = $("#shareTargetFolderSelect");
+  if (!select) return;
+  select.replaceChildren();
+  const rootOpt = document.createElement("option");
+  rootOpt.value = "";
+  rootOpt.textContent = "Home / Bin";
+  select.appendChild(rootOpt);
+  const sorted = [...(state.folders || [])]
+    .map((folder) => ({ id: folder.id, label: folderPath(folder.id) || folder.name }))
+    .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" }));
+  for (const item of sorted) {
+    const opt = document.createElement("option");
+    opt.value = item.id;
+    opt.textContent = item.label;
+    select.appendChild(opt);
+  }
+  if (state.currentFolderId && sorted.some((item) => item.id === state.currentFolderId)) {
+    select.value = state.currentFolderId;
+  } else {
+    select.value = "";
+  }
+}
+
+function shareFileBadge(file) {
+  const type = String(file?.type || "").toLowerCase();
+  const name = String(file?.name || "");
+  const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+  if (type.startsWith("video/") || ["mp4", "mov", "webm", "mkv"].includes(ext)) return "VID";
+  if (type.startsWith("audio/") || ["mp3", "m4a", "ogg", "wav", "opus"].includes(ext)) return "AUD";
+  if (type === "application/pdf" || ext === "pdf") return "PDF";
+  if (ext) return ext.slice(0, 4).toUpperCase();
+  return "FILE";
+}
+
+function openDownloadVideoWithSharedUrl(videoUrl, platformName) {
+  closeSettingsMenu();
+  $("#downloadVideoError").textContent = "";
+  $("#downloadVideoUrl").value = videoUrl;
+  const label = platformName === "instagram" ? "Instagram" : "YouTube";
+  $("#downloadVideoStatus").textContent = `Shared ${label} link ready — tap "Add to download queue".`;
+  openModal($("#downloadVideoModal"));
+  pollTaskStatus();
+  $("#submitDownloadVideo")?.focus();
+}
+
+function openShareTargetModal(classified, shareId) {
+  clearSharePreviewUrls();
+  activeShareState = { classified, shareId };
+  const heading = $("#shareTargetHeadingText");
+  const sub = $("#shareTargetSub");
+  const filesBox = $("#shareTargetFiles");
+  const folderRow = $("#shareTargetFolderRow");
+  const noteBox = $("#shareTargetNotePreview");
+  const errEl = $("#shareTargetError");
+  const primary = $("#shareTargetPrimary");
+  const secondary = $("#shareTargetSecondary");
+
+  errEl.textContent = "";
+  primary.disabled = false;
+  secondary.disabled = false;
+
+  if (classified.kind === "files") {
+    const count = classified.files.length;
+    const totalBytes = classified.files.reduce((sum, file) => sum + Number(file.size || 0), 0);
+    heading.textContent = count === 1 ? "Upload shared file" : `Upload ${count} shared files`;
+    sub.textContent = `${count} ${count === 1 ? "file" : "files"} (${formatStorageSize(totalBytes)}) ready to back up to Telegram.`;
+    filesBox.replaceChildren();
+    for (const file of classified.files) {
+      const row = document.createElement("div");
+      row.className = "share-target-file";
+      if (String(file.type || "").startsWith("image/")) {
+        const img = document.createElement("img");
+        img.className = "share-target-thumb";
+        const previewUrl = URL.createObjectURL(file);
+        sharePreviewUrls.push(previewUrl);
+        img.src = previewUrl;
+        img.alt = "";
+        row.appendChild(img);
+      } else {
+        const badge = document.createElement("span");
+        badge.className = "share-target-thumb";
+        badge.textContent = shareFileBadge(file);
+        row.appendChild(badge);
+      }
+      const meta = document.createElement("div");
+      meta.className = "share-target-file-meta";
+      const nameEl = document.createElement("div");
+      nameEl.className = "share-target-file-name";
+      nameEl.textContent = file.name || "shared-file";
+      const infoEl = document.createElement("div");
+      infoEl.className = "share-target-file-info";
+      infoEl.textContent = `${formatStorageSize(Number(file.size || 0))}${file.type ? ` · ${file.type}` : ""}`;
+      meta.append(nameEl, infoEl);
+      row.appendChild(meta);
+      filesBox.appendChild(row);
+    }
+    populateShareFolderSelect();
+    filesBox.classList.remove("hidden");
+    folderRow.classList.remove("hidden");
+    noteBox.classList.add("hidden");
+    primary.textContent = count === 1 ? "Upload to Telegram" : `Upload ${count} files`;
+    secondary.classList.add("hidden");
+  } else {
+    heading.textContent = "Shared text / link";
+    sub.textContent = "Save this directly as a Work task in Mr. bean.";
+    filesBox.classList.add("hidden");
+    folderRow.classList.add("hidden");
+    noteBox.classList.remove("hidden");
+    $("#shareTargetNoteTitle").textContent = classified.taskTitle || "Shared note";
+    $("#shareTargetNoteBody").textContent = classified.taskNotes || classified.url || "";
+    primary.textContent = "Save as Work task";
+    if (classified.url) {
+      secondary.textContent = "Open Video Downloader";
+      secondary.classList.remove("hidden");
+    } else {
+      secondary.classList.add("hidden");
+    }
+  }
+
+  openModal($("#shareTargetModal"), { onBack: () => closeShareTargetModal() });
+}
+
+$("#closeShareTarget")?.addEventListener("click", () => closeShareTargetModal());
+$("#shareTargetModal")?.addEventListener("click", (event) => {
+  if (event.target.id === "shareTargetModal") closeShareTargetModal();
+});
+$("#shareTargetSecondary")?.addEventListener("click", () => {
+  const current = activeShareState;
+  if (!current) return;
+  const sharedUrl = current.classified?.url || "";
+  closeShareTargetModal();
+  $("#downloadVideoError").textContent = "";
+  $("#downloadVideoUrl").value = sharedUrl;
+  openModal($("#downloadVideoModal"));
+  pollTaskStatus();
+  $("#downloadVideoUrl")?.focus();
+});
+$("#shareTargetPrimary")?.addEventListener("click", async () => {
+  const current = activeShareState;
+  if (!current) return;
+  const primary = $("#shareTargetPrimary");
+  const errEl = $("#shareTargetError");
+  errEl.textContent = "";
+
+  if (current.classified.kind === "note") {
+    const { taskTitle, taskNotes } = current.classified;
+    closeShareTargetModal();
+    setActiveTab("work");
+    work.openCreate({ title: taskTitle, notes: taskNotes });
+    return;
+  }
+
+  primary.disabled = true;
+  const originalLabel = primary.textContent;
+  try {
+    if ((!state.client || !state.binPeer || !state.jsonPeer) && savedBootCredentials) {
+      primary.textContent = "Connecting Telegram…";
+      await retryTelegramConnection({ showProgress: false, silent: true });
+    }
+    const baseTarget = uploadDestination();
+    if (!baseTarget?.owner) {
+      throw new Error("Connect your Telegram account first to upload shared files.");
+    }
+    const folderId = $("#shareTargetFolderSelect")?.value || null;
+    const label = folderId ? (folderPath(folderId) || "Selected folder") : "Home / Bin";
+    const target = { owner: baseTarget.owner, folderId, label };
+    primary.textContent = "Staging files…";
+    const result = await uploads.enqueueMany(current.classified.files, target);
+    if (!result.saved) throw new Error("Could not stage the shared files for upload.");
+    closeShareTargetModal();
+    setActiveTab("gallery");
+    if (folderId !== state.currentFolderId) {
+      setCurrentFolder(folderId);
+      renderFolders();
+      render();
+    }
+    showActionToast(`Uploading ${result.saved} shared ${result.saved === 1 ? "file" : "files"} → ${label}`);
+  } catch (error) {
+    errEl.textContent = error.message || "Could not upload shared files.";
+    primary.textContent = originalLabel;
+  } finally {
+    primary.disabled = false;
+  }
+});
+
+async function processPendingShareRequest() {
+  const request = pendingShareRequest;
+  if (!request) return;
+  pendingShareRequest = null;
+  try {
+    let payload = null;
+    let shareId = null;
+    if (request.type === "id") {
+      shareId = request.id;
+      payload = await readSharedPayload(shareId);
+    } else if (request.type === "inline") {
+      payload = request.payload;
+    }
+    if (!payload) return;
+    const classified = classifySharedPayload(payload);
+    if (classified.kind === "empty") {
+      if (shareId) void deleteSharedPayload(shareId);
+      return;
+    }
+    if (classified.kind === "video-url") {
+      if (shareId) void deleteSharedPayload(shareId);
+      openDownloadVideoWithSharedUrl(classified.videoUrl, classified.platform);
+      return;
+    }
+    openShareTargetModal(classified, shareId);
+  } catch (error) {
+    console.warn("Could not load incoming shared content", error);
+    showActionToast("Could not open shared item.", "error");
+  }
+}
 $("#showChanges").addEventListener("click", () => {
   closeSettingsMenu();
   showChanges().catch((error) => say(`Could not load change history: ${error.message}`));
@@ -4849,6 +5112,7 @@ window.addEventListener("online", () => {
     await loadLocalFiles();
     localBootLoaded = true;
     if (view) restoreGalleryView(view).catch((error) => console.warn("Could not restore gallery view", error));
+    void processPendingShareRequest();
 
     // Verify & connect Telegram silently in the background; show actionable banner only if it fails.
     void retryTelegramConnection({ showProgress: false, silent: true });

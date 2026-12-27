@@ -1,5 +1,6 @@
 import { mergeUploadDate, resolveUploadDates, saveUploadDates } from "./upload-dates.js";
 import { uploadTime, galleryHistory, mergeVisibility } from "./manifest-transfer.js";
+import { SHARE_TARGET_PATH, saveSharedPayload } from "./share-target.js";
 import { TelegramClient } from "teleproto";
 import { StringSession } from "teleproto/sessions";
 
@@ -458,6 +459,43 @@ async function syncTelegram() {
     await client.disconnect().catch(() => {});
   }
 }
+
+async function handleShareTarget(request) {
+  try {
+    let title = "";
+    let text = "";
+    let url = "";
+    let files = [];
+    if (request.method === "POST") {
+      const formData = await request.formData();
+      title = String(formData.get("title") || "");
+      text = String(formData.get("text") || "");
+      url = String(formData.get("url") || "");
+      files = formData.getAll("media").filter((item) => item instanceof Blob && item.size > 0);
+    } else {
+      const reqUrl = new URL(request.url);
+      title = String(reqUrl.searchParams.get("title") || "");
+      text = String(reqUrl.searchParams.get("text") || "");
+      url = String(reqUrl.searchParams.get("url") || "");
+    }
+    if (!title.trim() && !text.trim() && !url.trim() && !files.length) {
+      return Response.redirect("/", 303);
+    }
+    const shareId = await saveSharedPayload({ title, text, url, files });
+    return Response.redirect(`/?share=${encodeURIComponent(shareId)}`, 303);
+  } catch (error) {
+    console.warn("Share target handling failed", error);
+    return Response.redirect("/", 303);
+  }
+}
+
+self.addEventListener("fetch", (event) => {
+  const reqUrl = new URL(event.request.url);
+  if (reqUrl.origin !== self.location.origin || reqUrl.pathname !== SHARE_TARGET_PATH) return;
+  if (event.request.method === "POST" || (event.request.method === "GET" && reqUrl.search)) {
+    event.respondWith(handleShareTarget(event.request));
+  }
+});
 
 self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
 self.addEventListener("notificationclick", (event) => {

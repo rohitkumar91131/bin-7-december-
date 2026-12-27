@@ -1203,7 +1203,7 @@ export function initWork({
     closeModal($("#workDetailModal"));
   }
 
-  function openCreate() {
+  function openCreate(prefill = null) {
     cancelVoiceRecording();
     stopVoicePlayback();
     closeAllCustomSelects();
@@ -1212,11 +1212,11 @@ export function initWork({
     ctx.draftVoiceNotes = [];
     setModalMode("create");
     const titleInput = $("#workDetailTitle");
-    titleInput.value = "";
+    titleInput.value = String(prefill?.title || "");
     setDetailDate(selectedDate());
     detailStatusSelect?.setValue("pending", false);
     $("#workDetailDaily").checked = false;
-    $("#workDetailNotes").value = "";
+    $("#workDetailNotes").value = String(prefill?.notes || "");
     fillCategorySelects(ctx.categoryFilter || "");
     renderVoiceNotes(ctx.draftVoiceNotes, null);
     renderAttachments(ctx.draftAttachments, null);
@@ -1506,6 +1506,7 @@ export function initWork({
     setAccount,
     render,
     onDateChange,
+    openCreate,
     sync: syncNow,
     syncFromToolbar,
     statusText,
