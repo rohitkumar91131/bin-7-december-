@@ -2,6 +2,8 @@
   const color = document.querySelector('meta[name="theme-color"]');
   const normal = color?.content;
   const REMOTE_STORAGE_KEY = "bean-remote-occasions-v1";
+  const MANUAL_STORAGE_KEY = "bean-manual-occasion-v1";
+  const MANUAL_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
   const CUSTOM_THEME_VARS = [
     "--bg", "--panel", "--panel-raised", "--inset", "--input-bg", "--text", "--muted",
     "--line", "--accent", "--accent-hover", "--on-accent", "--secondary", "--page-gradient",
@@ -18,6 +20,26 @@
     } catch {
       return [];
     }
+  }
+
+  function loadManualChoice() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(MANUAL_STORAGE_KEY) || "null");
+      if (parsed && typeof parsed.occasion === "string" && parsed.occasion.trim()) {
+        return {
+          occasion: parsed.occasion.trim(),
+          selectedDuringAutoKey: String(parsed.selectedDuringAutoKey || ""),
+        };
+      }
+    } catch {}
+    return null;
+  }
+
+  function saveManualChoice(choice) {
+    try {
+      if (!choice) localStorage.removeItem(MANUAL_STORAGE_KEY);
+      else localStorage.setItem(MANUAL_STORAGE_KEY, JSON.stringify(choice));
+    } catch {}
   }
 
   function istEndTimestamp(dateStr) {
@@ -120,20 +142,17 @@
     }
   }
 
-  function resolve() {
-    const today = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
-    }).format(new Date());
+  function buildMergedPacks(today) {
     const year = today.slice(0, 4);
     const builtin = [
-      { date: "2027-01-01", startDate: "2027-01-01", endDate: "2027-01-01", repeatYearly: false, folder: "happy new year icons", occasion: "new-year", color: "#0B1023" },
-      { date: "2027-01-26", startDate: "2027-01-26", endDate: "2027-01-26", repeatYearly: false, folder: "republic-day-2027-pack", occasion: "republic-day", color: "#0B1827" },
-      { date: "2027-03-23", startDate: "2027-03-23", endDate: "2027-03-23", repeatYearly: false, folder: "holi-2027-pack", occasion: "holi", color: "#170F29" },
-      { date: "2027-04-01", startDate: "2027-04-01", endDate: "2027-04-01", repeatYearly: false, folder: "april-fools-2027-pack", occasion: "april-fools", color: "#181127" },
-      { date: `${year}-06-06`, startDate: `${year}-06-06`, endDate: `${year}-06-06`, repeatYearly: true, folder: "lust", occasion: "lust", color: "#2C202A" },
-      { date: `${year}-07-11`, startDate: `${year}-07-11`, endDate: `${year}-07-11`, repeatYearly: true, folder: "loneliness", occasion: "loneliness", color: "#263142" },
-      { date: "2027-10-29", startDate: "2027-10-29", endDate: "2027-10-29", repeatYearly: false, folder: "diwali-2027-pack", occasion: "diwali", color: "#20111C" },
-      { date: "2026-12-25", startDate: "2026-12-25", endDate: "2026-12-25", repeatYearly: false, folder: "christmas theme icons", occasion: "christmas", color: "#091B16" },
+      { name: "New Year", date: "2027-01-01", startDate: "2027-01-01", endDate: "2027-01-01", repeatYearly: false, folder: "happy new year icons", occasion: "new-year", color: "#0B1023" },
+      { name: "Republic Day", date: "2027-01-26", startDate: "2027-01-26", endDate: "2027-01-26", repeatYearly: false, folder: "republic-day-2027-pack", occasion: "republic-day", color: "#0B1827" },
+      { name: "Holi", date: "2027-03-23", startDate: "2027-03-23", endDate: "2027-03-23", repeatYearly: false, folder: "holi-2027-pack", occasion: "holi", color: "#170F29" },
+      { name: "April Fools", date: "2027-04-01", startDate: "2027-04-01", endDate: "2027-04-01", repeatYearly: false, folder: "april-fools-2027-pack", occasion: "april-fools", color: "#181127" },
+      { name: "Lust Edition", date: `${year}-06-06`, startDate: `${year}-06-06`, endDate: `${year}-06-06`, repeatYearly: true, folder: "lust", occasion: "lust", color: "#2C202A" },
+      { name: "Cheer Up the Lonely Day", date: `${year}-07-11`, startDate: `${year}-07-11`, endDate: `${year}-07-11`, repeatYearly: true, folder: "loneliness", occasion: "loneliness", color: "#263142" },
+      { name: "Diwali", date: "2027-10-29", startDate: "2027-10-29", endDate: "2027-10-29", repeatYearly: false, folder: "diwali-2027-pack", occasion: "diwali", color: "#20111C" },
+      { name: "Christmas", date: "2026-12-25", startDate: "2026-12-25", endDate: "2026-12-25", repeatYearly: false, folder: "christmas theme icons", occasion: "christmas", color: "#091B16" },
     ];
     const mergedMap = new Map(builtin.map((item) => [item.occasion, item]));
     for (const remote of loadRemoteOccasions()) {
@@ -141,7 +160,10 @@
       const base = mergedMap.get(remote.occasion);
       mergedMap.set(remote.occasion, { ...(base || {}), ...remote });
     }
-    const packs = [...mergedMap.values()];
+    return [...mergedMap.values()];
+  }
+
+  function findTodayPack(packs, today) {
     const activeMatches = packs
       .map((item) => matchToday(item, today))
       .filter(Boolean)
@@ -151,7 +173,21 @@
         if (a._span !== b._span) return a._span - b._span;
         return String(b.startDate).localeCompare(String(a.startDate));
       });
-    const todayPack = activeMatches[0] || null;
+    return activeMatches[0] || null;
+  }
+
+  function autoKeyOf(todayPack) {
+    return todayPack ? `${todayPack.occasion}:${todayPack.startDate || todayPack.date || ""}` : "";
+  }
+
+  function resolve() {
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(new Date());
+    const packs = buildMergedPacks(today);
+    const todayPack = findTodayPack(packs, today);
+    const currentAutoKey = autoKeyOf(todayPack);
+
     const mostRecentPastPack = packs.reduce((latest, item) => {
       const ended = latestEndedDate(item, today);
       if (!ended) return latest;
@@ -164,19 +200,58 @@
     let savedChoice = null;
     try { savedChoice = JSON.parse(localStorage.getItem(preferenceKey) || "null"); } catch {}
 
-    let pack = todayPack;
-    if (!pack && mostRecentPastPack && savedChoice?.date === mostRecentPastPack.date &&
-        savedChoice.choice === "stay" && Number(savedChoice.expiresAt) > Date.now()) {
-      pack = { ...mostRecentPastPack, validUntil: Number(savedChoice.expiresAt) };
+    let manual = loadManualChoice();
+    let mode = "auto";
+    let pack = null;
+
+    // Auto-switch: whenever a scheduled occasion arrives (new autoKey), override any earlier manual selection!
+    if (manual && todayPack && currentAutoKey !== manual.selectedDuringAutoKey) {
+      saveManualChoice(null);
+      manual = null;
     }
+
+    if (manual) {
+      const manualPack = packs.find((item) => item.occasion === manual.occasion);
+      if (manualPack) {
+        mode = "manual";
+        pack = {
+          ...manualPack,
+          validUntil: Date.now() + MANUAL_CACHE_TTL_MS,
+          _manual: true,
+        };
+      } else {
+        saveManualChoice(null);
+        manual = null;
+      }
+    }
+
+    if (!pack) {
+      pack = todayPack;
+      if (!pack && mostRecentPastPack && savedChoice?.date === mostRecentPastPack.date &&
+          savedChoice.choice === "stay" && Number(savedChoice.expiresAt) > Date.now()) {
+        pack = { ...mostRecentPastPack, validUntil: Number(savedChoice.expiresAt) };
+      }
+    }
+
+    window.beanOccasionCatalog = packs;
+    window.beanOccasionSelection = {
+      mode,
+      activeOccasion: pack?.occasion || null,
+      manualOccasion: manual?.occasion || null,
+      todayOccasion: todayPack?.occasion || null,
+    };
 
     if (window.setTimeout) {
       window.clearTimeout(timer);
       const midnight = Date.parse(today + "T00:00:00+05:30") + 86400000;
-      const next = pack && !todayPack ? Math.min(midnight, Number(savedChoice.expiresAt)) : midnight;
+      const next = mode === "auto" && pack && !todayPack && savedChoice?.expiresAt
+        ? Math.min(midnight, Number(savedChoice.expiresAt))
+        : midnight;
       timer = window.setTimeout(resolve, next - Date.now() + 20);
     }
+
     const signature = JSON.stringify({
+      mode,
       occasion: pack?.occasion || null,
       date: pack?.date || null,
       endDate: pack?.endDate || null,
@@ -186,8 +261,12 @@
       icons: pack?.icons || null,
       tracks: pack?.tracks || null,
     });
-    if (signature === lastSignature && window.beanSeasonalPack !== undefined &&
-        lastPastDate === mostRecentPastPack?.date) return;
+    const changed = !(signature === lastSignature && window.beanSeasonalPack !== undefined &&
+      lastPastDate === mostRecentPastPack?.date);
+    if (!changed) {
+      window.beanOnOccasionCatalog?.();
+      return;
+    }
     lastSignature = signature;
     lastPastDate = mostRecentPastPack?.date;
     window.beanSeasonalPack = pack;
@@ -201,8 +280,9 @@
     }
     color?.setAttribute("content", pack?.theme?.themeColor ?? pack?.color ?? normal);
     window.dispatchEvent?.(new Event("bean-occasion"));
+    window.beanOnOccasionCatalog?.();
 
-    if (!pack && mostRecentPastPack &&
+    if (mode === "auto" && !pack && mostRecentPastPack &&
         !(savedChoice?.date === mostRecentPastPack.date && savedChoice.choice === "no")) {
       const ask = () => {
         if (window.beanSeasonalPack) return;
@@ -248,6 +328,26 @@
     try { localStorage.setItem(REMOTE_STORAGE_KEY, JSON.stringify(remoteList)); } catch {}
     resolve();
   };
+
+  window.beanSelectOccasion = (occasionId) => {
+    const clean = occasionId ? String(occasionId).trim() : "";
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(new Date());
+    const packs = buildMergedPacks(today);
+    const todayPack = findTodayPack(packs, today);
+    if (!clean) {
+      saveManualChoice(null);
+    } else {
+      saveManualChoice({
+        occasion: clean,
+        selectedDuringAutoKey: autoKeyOf(todayPack),
+      });
+    }
+    resolve();
+  };
+
+  window.beanResolveOccasion = resolve;
 
   resolve();
   document.addEventListener("visibilitychange", () => {

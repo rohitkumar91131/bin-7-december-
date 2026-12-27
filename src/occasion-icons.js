@@ -1,5 +1,5 @@
 import { fetchOccasionCatalog, iconMap } from "./occasion-space.js";
-import { cacheAsset, pruneExpired } from "./occasion-cache.js";
+import { cacheAsset, pruneExpired, readOccasionBlobs } from "./occasion-cache.js";
 
 // Keep numbered variants explicit so alternates never replace a missing role.
 const SEASONAL_ASSETS = {
@@ -43,6 +43,23 @@ function apply(icon) {
   }
 }
 
+function applyResolvedMap(resolved, request) {
+  const next = new Map(resolved);
+  const bgUrl = next.get("__background__");
+  next.delete("__background__");
+  if (bgUrl) document.documentElement.style.setProperty("--occasion-bg-image", `url("${bgUrl}")`);
+  else document.documentElement.style.removeProperty("--occasion-bg-image");
+  assets = next;
+  document.querySelectorAll("img").forEach(apply);
+  if (favicon && assets.has(fallback)) {
+    const probe = new Image();
+    probe.onload = () => {
+      if (request === generation) favicon.href = probe.src;
+    };
+    probe.src = assets.get(fallback);
+  }
+}
+
 document.addEventListener("error", event => {
   const icon = event.target;
   const original = originals.get(icon);
@@ -70,15 +87,38 @@ async function syncIcons(refresh = false) {
   if (favicon) favicon.href = fallback;
   document.querySelectorAll("img").forEach(apply);
   await pruneExpired(Date.now(), pack?.occasion || null);
-  if (!pack || request !== generation) return;
+  if (!pack || request !== generation) {
+    window.dispatchEvent(new CustomEvent("bean-occasion-icons-ready", { detail: { occasion: null, count: 0 } }));
+    return;
+  }
+
+  // Step 1: Hydrate immediately from IndexedDB so cached icons paint in milliseconds (even offline!).
+  const cachedEntries = await readOccasionBlobs("icons", pack.occasion);
+  if (request !== generation) return;
+  const cachedByRole = new Map();
+  const resolved = new Map();
+  for (const entry of cachedEntries) {
+    const role = entry.name || String(entry.key || "").slice(pack.occasion.length + 1);
+    if (!role || !entry.blob) continue;
+    const objectUrl = URL.createObjectURL(entry.blob);
+    blobUrls.push(objectUrl);
+    resolved.set(role, objectUrl);
+    cachedByRole.set(role, entry.url);
+  }
+  if (resolved.size > 0) {
+    applyResolvedMap(resolved, request);
+  }
+
+  // Step 2: Fetch manifest/missing icons from GitHub and store every icon in IndexedDB for this occasion.
   try {
     const remoteMap = await iconMap(pack, SEASONAL_ASSETS, refresh);
     if (request !== generation) return;
-    const validUntil = Number(pack.validUntil) || Date.now() + 24 * 60 * 60 * 1000;
-    const resolved = new Map();
+    const validUntil = Number(pack.validUntil) || Date.now() + 30 * 24 * 60 * 60 * 1000;
     const entries = [...remoteMap.entries()];
-    // Cache every icon/GIF (and optional background image) in IndexedDB for offline & instant loads
+    let updatedAny = false;
     await Promise.all(entries.map(async ([role, remoteUrl]) => {
+      // Skip re-reading from IDB if we already hydrated this exact URL in Step 1.
+      if (!refresh && cachedByRole.get(role) === remoteUrl && resolved.has(role)) return;
       try {
         const blob = await cacheAsset("icons", `${pack.occasion}:${role}`, remoteUrl, {
           occasion: pack.occasion,
@@ -89,32 +129,33 @@ async function syncIcons(refresh = false) {
         const objectUrl = URL.createObjectURL(blob);
         blobUrls.push(objectUrl);
         resolved.set(role, objectUrl);
+        updatedAny = true;
       } catch {
-        // Fallback to direct raw GitHub URL if IndexedDB/blob fetch fails
-        resolved.set(role, remoteUrl);
+        // Fallback to direct raw GitHub URL only if IndexedDB/blob fetch fails
+        if (!resolved.has(role)) {
+          resolved.set(role, remoteUrl);
+          updatedAny = true;
+        }
       }
     }));
     if (request !== generation) return;
-    const bgUrl = resolved.get("__background__");
-    resolved.delete("__background__");
-    if (bgUrl) document.documentElement.style.setProperty("--occasion-bg-image", `url("${bgUrl}")`);
-    assets = resolved;
-    document.querySelectorAll("img").forEach(apply);
-    if (favicon && assets.has(fallback)) {
-      const probe = new Image();
-      probe.onload = () => {
-        if (request === generation) favicon.href = probe.src;
-      };
-      probe.src = assets.get(fallback);
+    if (updatedAny || cachedEntries.length === 0) {
+      applyResolvedMap(resolved, request);
     }
+    window.dispatchEvent(new CustomEvent("bean-occasion-icons-ready", {
+      detail: { occasion: pack.occasion, count: resolved.size },
+    }));
   } catch (error) {
-    console.warn("Using default icons", error);
+    console.warn("Using cached or default icons", error);
+    window.dispatchEvent(new CustomEvent("bean-occasion-icons-ready", {
+      detail: { occasion: pack.occasion, count: resolved.size },
+    }));
   }
 }
 
-window.addEventListener("bean-occasion", () => syncIcons());
+window.addEventListener("bean-occasion", () => { void syncIcons(false); });
 const isReload = performance.getEntriesByType("navigation")[0]?.type === "reload";
-syncIcons(isReload);
+void syncIcons(isReload);
 // Refresh remote occasions.json from Icon & Music GitHub spaces so newly scheduled events activate automatically
 fetchOccasionCatalog(isReload)
   .then(catalog => window.beanApplyRemoteOccasions?.(catalog))

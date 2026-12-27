@@ -29,6 +29,7 @@ import { classifyTelegramConnectError } from "./telegram-boot-error.js";
 import { askDeleteConfirm } from "./delete-confirm.js";
 import { getHighAccuracyMode, setHighAccuracyMode } from "./whisper-config.js";
 import { getActiveWhisperSummary, getWhisperRuntimeState, subscribeWhisperState, warmupWhisperModel } from "./whisper-client.js";
+import { initOccasionSelector } from "./occasion-selector.js";
 import "./style.css";
 import "./overrides.css";
 
@@ -1389,6 +1390,7 @@ whisperPackageBtn?.addEventListener("click", async () => {
     void renderWhisperPreference();
   }
 });
+const occasionSelector = initOccasionSelector({ closeSettingsMenu, toast: showActionToast });
 window.addEventListener("storage", event => {
   if (event.key === RESUME_KEY || event.key === null) renderResumePreference();
 });
@@ -4048,6 +4050,7 @@ function setSettingsMenuOpen(open) {
     checkFrontendUpdate();
     refreshUploaderVersion();
     void renderWhisperPreference();
+    occasionSelector.refreshSummary();
   }
   const inSearch = Boolean(menu.closest("#searchHeading"));
   const origin = inSearch ? "top left" : "top right";

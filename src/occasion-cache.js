@@ -94,6 +94,7 @@ export async function pruneExpired(now = Date.now(), activeOccasion = null) {
       .filter((entry) => {
         if (!entry) return false;
         if (entry.validUntil && Number(entry.validUntil) < now) return true;
+        if (activeOccasion === null) return Boolean(entry.occasion);
         if (activeOccasion && entry.occasion && entry.occasion !== activeOccasion) return true;
         return false;
       })
@@ -105,9 +106,34 @@ export async function pruneExpired(now = Date.now(), activeOccasion = null) {
 export async function readCachedBlob(storeName, key, remoteUrl, now = Date.now()) {
   const entry = await idbGet(storeName, key);
   if (!entry || !entry.blob) return null;
-  if (entry.url !== remoteUrl) return null;
+  if (remoteUrl && entry.url !== remoteUrl) return null;
   if (entry.validUntil && Number(entry.validUntil) < now) return null;
   return entry.blob;
+}
+
+/**
+ * Reads all non-expired cached assets for a single occasion straight from IndexedDB
+ * so the active occasion's icons paint instantaneously without waiting for GitHub.
+ */
+export async function readOccasionBlobs(storeName, occasion, now = Date.now()) {
+  if (!occasion) return [];
+  const entries = await idbGetAll(storeName);
+  return entries.filter((entry) => (
+    entry
+    && entry.occasion === occasion
+    && entry.blob
+    && (!entry.validUntil || Number(entry.validUntil) >= now)
+  ));
+}
+
+export async function getOccasionCacheStats(occasion, now = Date.now()) {
+  if (!occasion) return { iconCount: 0, totalBytes: 0 };
+  const entries = await readOccasionBlobs("icons", occasion, now);
+  let totalBytes = 0;
+  for (const entry of entries) {
+    totalBytes += Number(entry.blob?.size || 0);
+  }
+  return { iconCount: entries.length, totalBytes };
 }
 
 export async function cacheAsset(storeName, key, remoteUrl, { occasion = "", validUntil = 0, name = "" } = {}) {
@@ -126,7 +152,7 @@ export async function cacheAsset(storeName, key, remoteUrl, { occasion = "", val
       url: remoteUrl,
       name,
       blob,
-      validUntil: Number(validUntil) || Date.now() + 24 * 60 * 60 * 1000,
+      validUntil: Number(validUntil) || Date.now() + 30 * 24 * 60 * 60 * 1000,
       cachedAt: Date.now(),
     });
     return blob;

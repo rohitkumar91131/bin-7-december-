@@ -52,14 +52,14 @@ export function mergeOccasionManifests(iconManifest, musicManifest) {
   const keyOf = item => String(item?.id || "").trim().toLowerCase() || normalize(item?.name || item?.folder).replace(/\s+/g, "-");
   for (const item of iconManifest?.occasions || []) {
     const id = keyOf(item);
-    if (!id || !item.startDate) continue;
+    if (!id) continue;
     byId.set(id, {
       occasion: id,
       name: item.name || id,
       folder: item.folder || id,
       musicFolder: "",
-      startDate: item.startDate,
-      endDate: item.endDate || item.startDate,
+      startDate: item.startDate || "",
+      endDate: item.endDate || item.startDate || "",
       repeatYearly: Boolean(item.repeatYearly),
       color: item.theme?.themeColor || item.theme?.bg || "#0B1023",
       theme: item.theme || null,
