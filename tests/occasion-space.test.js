@@ -81,3 +81,28 @@ test("mergeOccasionManifests combines icon and music occasions.json and serves d
   assert.deepEqual(tracks.map(t => t.name), ["fauji-theme.mp3"]);
   assert.match(tracks[0].url, /25-december-mr\.-bean-music-space\/main\/fauji\/fauji-theme\.mp3$/);
 });
+
+test("iconMap resolves /work/* and role:* custom icon paths alongside /general/*", async () => {
+  const manifestPack = {
+    occasion: "diwali",
+    folder: "diwali",
+    icons: {
+      "favicon.png": "favicon.webp",
+      "work-icon.png": "work-icon.webp",
+      "work-voice-icon.png": "work-voice-icon.webp",
+      "occasion-selector-icon.png": "occasion-selector-icon.webp",
+    },
+  };
+  const roles = {
+    "favicon.png": "favicon.webp",
+    "work-icon.png": { preferred: "work-icon.webp", src: "/work/work-icon.png" },
+    "work-voice-icon.png": { preferred: "work-voice-icon.webp", src: "/work/work-voice-icon.png" },
+    "occasion-selector-icon.png": { preferred: "occasion-selector-icon.webp", src: "role:occasion-selector-icon.png" },
+  };
+  const resolved = await iconMap(manifestPack, roles);
+  assert.match(resolved.get("/general/favicon.png"), /diwali\/favicon\.webp$/);
+  assert.match(resolved.get("/work/work-icon.png"), /diwali\/work-icon\.webp$/);
+  assert.match(resolved.get("/work/work-voice-icon.png"), /diwali\/work-voice-icon\.webp$/);
+  assert.match(resolved.get("role:occasion-selector-icon.png"), /diwali\/occasion-selector-icon\.webp$/);
+  assert.equal(resolved.size, 4);
+});

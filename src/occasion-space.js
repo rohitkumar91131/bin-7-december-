@@ -129,12 +129,26 @@ async function imagePaths(ref, recursive = true, prefix = "") {
   return paths;
 }
 
+function roleSpec(role, entry) {
+  if (entry && typeof entry === "object") {
+    return {
+      preferred: String(entry.preferred || role),
+      src: String(entry.src || `/general/${role}`),
+    };
+  }
+  return {
+    preferred: String(entry || role),
+    src: `/general/${role}`,
+  };
+}
+
 export async function iconMap(pack, roles, refresh) {
   if (pack?.icons && pack?.folder && typeof pack.icons === "object" && Object.keys(pack.icons).length) {
     const result = new Map();
     for (const [role, filename] of Object.entries(pack.icons)) {
       if (!roles[role] || !filename) continue;
-      result.set("/general/" + role, rawUrl(icons, "main", `${pack.folder}/${filename}`));
+      const { src } = roleSpec(role, roles[role]);
+      result.set(src, rawUrl(icons, "main", `${pack.folder}/${filename}`));
     }
     if (pack.theme?.backgroundImage) {
       result.set("__background__", rawUrl(icons, "main", `${pack.folder}/${pack.theme.backgroundImage}`));
@@ -152,11 +166,12 @@ export async function iconMap(pack, roles, refresh) {
   if (!folder) return result;
   const files = paths.filter(p => p.startsWith(folder + "/"));
   const stem = name => name.replace(image, "").toLowerCase();
-  for (const [role, preferred] of Object.entries(roles)) {
+  for (const [role, entry] of Object.entries(roles)) {
+    const { preferred, src } = roleSpec(role, entry);
     const path = files.find(p => p === folder + "/" + preferred) ??
       files.find(p => stem(p.split("/").pop()) === stem(preferred)) ??
       files.find(p => stem(p.split("/").pop()) === stem(role));
-    if (path) result.set("/general/" + role, rawUrl(icons, branch, path));
+    if (path) result.set(src, rawUrl(icons, branch, path));
   }
   if (pack?.theme?.backgroundImage) {
     result.set("__background__", rawUrl(icons, branch, `${folder}/${pack.theme.backgroundImage}`));
