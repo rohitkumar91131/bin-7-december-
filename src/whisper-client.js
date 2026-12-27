@@ -6,12 +6,40 @@ import {
 } from "./whisper-config.js";
 
 const WHISPER_SAMPLE_RATE = 16000;
+const TRANSFORMERS_CACHE_NAME = "transformers-cache";
 
 let workerInstance = null;
 let requestCounter = 0;
 let queueTail = Promise.resolve();
 let cachedWebGpuPromise = null;
 const inflight = new Map();
+const stateListeners = new Set();
+
+let runtimeState = {
+  busy: false,
+  stage: "idle", // "idle" | "loading" | "downloading" | "transcribing"
+  modelId: "",
+  modelLabel: "",
+  device: "",
+  percent: null,
+};
+
+function notifyWhisperState(patch) {
+  runtimeState = { ...runtimeState, ...patch };
+  for (const listener of stateListeners) {
+    try { listener(runtimeState); } catch {}
+  }
+}
+
+export function getWhisperRuntimeState() {
+  return { ...runtimeState };
+}
+
+export function subscribeWhisperState(listener) {
+  if (typeof listener !== "function") return () => {};
+  stateListeners.add(listener);
+  return () => stateListeners.delete(listener);
+}
 
 export function detectWebGPU() {
   if (cachedWebGpuPromise) return cachedWebGpuPromise;
@@ -35,10 +63,43 @@ function getWorker() {
     const entry = inflight.get(data.id);
     if (!entry) return;
     if (data.type === "progress" || data.type === "status") {
+      if (data.type === "progress") {
+        notifyWhisperState({
+          busy: true,
+          stage: "downloading",
+          modelLabel: data.modelLabel || runtimeState.modelLabel,
+          device: data.device || runtimeState.device,
+          percent: typeof data.progress === "number" ? data.progress : runtimeState.percent,
+        });
+      } else if (data.stage === "loading" || data.stage === "fallback") {
+        notifyWhisperState({
+          busy: true,
+          stage: "loading",
+          modelLabel: data.modelLabel || runtimeState.modelLabel,
+          device: data.device || runtimeState.device,
+          percent: null,
+        });
+      } else if (data.stage === "transcribing") {
+        notifyWhisperState({
+          busy: true,
+          stage: "transcribing",
+          modelLabel: data.modelLabel || runtimeState.modelLabel,
+          device: data.device || runtimeState.device,
+          percent: null,
+        });
+      }
       entry.onProgress?.(data);
       return;
     }
     inflight.delete(data.id);
+    notifyWhisperState({
+      busy: false,
+      stage: "idle",
+      modelId: data.modelId || runtimeState.modelId,
+      modelLabel: data.modelLabel || runtimeState.modelLabel,
+      device: data.device || runtimeState.device,
+      percent: null,
+    });
     if (data.type === "error") {
       entry.reject(new Error(data.message || "Transcription failed."));
     } else {
@@ -49,6 +110,7 @@ function getWorker() {
     const err = new Error(event?.message || "Voice AI worker failed to start.");
     for (const entry of inflight.values()) entry.reject(err);
     inflight.clear();
+    notifyWhisperState({ busy: false, stage: "idle", percent: null });
     try { workerInstance?.terminate(); } catch {}
     workerInstance = null;
   };
@@ -89,6 +151,67 @@ function enqueueWorkerTask(executor) {
   const next = queueTail.then(executor, executor);
   queueTail = next.catch(() => {});
   return next;
+}
+
+/**
+ * Inspects Transformers.js browser Cache Storage (`transformers-cache`) to report
+ * whether the requested Whisper model weights (encoder + decoder ONNX) are cached locally.
+ */
+export async function inspectWhisperModelCache(modelId, cacheStorage = typeof caches !== "undefined" ? caches : null) {
+  if (!modelId || !cacheStorage || typeof cacheStorage.open !== "function") {
+    return { downloaded: false, partial: false, fileCount: 0, totalBytes: 0 };
+  }
+  try {
+    const cache = await cacheStorage.open(TRANSFORMERS_CACHE_NAME);
+    const keys = await cache.keys();
+    const matched = keys.filter((req) => String(req?.url || "").includes(modelId));
+    if (!matched.length) {
+      return { downloaded: false, partial: false, fileCount: 0, totalBytes: 0 };
+    }
+    let hasEncoder = false;
+    let hasDecoder = false;
+    let totalBytes = 0;
+    for (const req of matched) {
+      const url = String(req.url || "");
+      if (/encoder_model.*\.onnx/i.test(url)) hasEncoder = true;
+      if (/decoder_model.*\.onnx/i.test(url)) hasDecoder = true;
+      try {
+        const res = await cache.match(req);
+        const len = Number(res?.headers?.get?.("content-length") || 0);
+        if (len > 0) totalBytes += len;
+      } catch {}
+    }
+    const downloaded = hasEncoder && hasDecoder;
+    return {
+      downloaded,
+      partial: !downloaded && matched.length > 0,
+      fileCount: matched.length,
+      totalBytes,
+    };
+  } catch {
+    return { downloaded: false, partial: false, fileCount: 0, totalBytes: 0 };
+  }
+}
+
+/**
+ * Pre-downloads and caches the active Whisper model (Tiny or Base) into browser Cache Storage.
+ */
+export function warmupWhisperModel({
+  highAccuracy = getHighAccuracyMode(),
+  onProgress,
+} = {}) {
+  return enqueueWorkerTask(async () => {
+    const worker = getWorker();
+    const id = ++requestCounter;
+    return new Promise((resolve, reject) => {
+      inflight.set(id, { resolve, reject, onProgress });
+      worker.postMessage({
+        type: "warmup",
+        id,
+        highAccuracy: Boolean(highAccuracy),
+      });
+    });
+  });
 }
 
 /**
@@ -157,5 +280,7 @@ export function formatWhisperProgress(event) {
 export async function getActiveWhisperSummary() {
   const highAccuracy = getHighAccuracyMode();
   const hasWebGPU = await detectWebGPU();
-  return resolveWhisperPlan({ highAccuracy, hasWebGPU });
+  const plan = resolveWhisperPlan({ highAccuracy, hasWebGPU });
+  const cache = await inspectWhisperModelCache(plan.modelId);
+  return { ...plan, cache };
 }

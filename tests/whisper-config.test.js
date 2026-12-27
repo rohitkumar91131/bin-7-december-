@@ -77,3 +77,44 @@ test("hardware tier detection differentiates low-end mobile, high-end mobile, an
     "desktop",
   );
 });
+
+test("inspectWhisperModelCache accurately distinguishes not downloaded, partial, and downloaded models", async () => {
+  const { inspectWhisperModelCache } = await import("../src/whisper-client.js");
+  const stored = new Map();
+  const mockCaches = {
+    async open() {
+      return {
+        async keys() {
+          return [...stored.keys()].map((url) => ({ url }));
+        },
+        async match(req) {
+          const size = stored.get(req.url) || 0;
+          return { headers: { get: (h) => (h.toLowerCase() === "content-length" ? String(size) : null) } };
+        },
+      };
+    },
+  };
+
+  // Empty cache -> not downloaded
+  const empty = await inspectWhisperModelCache("onnx-community/whisper-tiny", mockCaches);
+  assert.equal(empty.downloaded, false);
+  assert.equal(empty.partial, false);
+
+  // Only tokenizer / config cached -> partial, not downloaded
+  stored.set("https://huggingface.co/onnx-community/whisper-tiny/resolve/main/tokenizer.json", 1024);
+  const partial = await inspectWhisperModelCache("onnx-community/whisper-tiny", mockCaches);
+  assert.equal(partial.downloaded, false);
+  assert.equal(partial.partial, true);
+
+  // Both encoder and decoder ONNX cached -> downloaded with accurate byte count
+  stored.set("https://huggingface.co/onnx-community/whisper-tiny/resolve/main/onnx/encoder_model_quantized.onnx", 15_000_000);
+  stored.set("https://huggingface.co/onnx-community/whisper-tiny/resolve/main/onnx/decoder_model_merged_quantized.onnx", 30_000_000);
+  const ready = await inspectWhisperModelCache("onnx-community/whisper-tiny", mockCaches);
+  assert.equal(ready.downloaded, true);
+  assert.equal(ready.partial, false);
+  assert.equal(ready.totalBytes, 45_001_024);
+
+  // Different model (whisper-base) is still reported as not downloaded
+  const base = await inspectWhisperModelCache("onnx-community/whisper-base", mockCaches);
+  assert.equal(base.downloaded, false);
+});
