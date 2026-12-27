@@ -64,7 +64,10 @@ export function createCustomSelect({
     if (!isOverlayOpen(menu)) return;
     trigger.setAttribute("aria-expanded", "false");
     trigger.classList.remove("is-open");
-    closeMenu(menu, { origin: "top left", y: -6, immediate });
+    const up = menu.classList.contains("open-up");
+    const right = menu.classList.contains("align-right");
+    const origin = `${up ? "bottom" : "top"} ${right ? "right" : "left"}`;
+    closeMenu(menu, { origin, y: up ? 6 : -6, immediate });
     openSelectClosers.delete(close);
   }
 
@@ -72,16 +75,29 @@ export function createCustomSelect({
     closeAllCustomSelects(close);
     trigger.setAttribute("aria-expanded", "true");
     trigger.classList.add("is-open");
-    // Flip upward when menu would extend past the bottom of the viewport.
-    menu.classList.remove("open-up");
+    // Flip upward or right-align so dropdown never overflows modal/viewport horizontally or vertically.
+    menu.classList.remove("open-up", "align-right");
     const rect = trigger.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom;
-    if (spaceBelow < 210 && rect.top > spaceBelow) {
+    const hostBox = menu.closest(".modalbox") || menu.closest("#workPanel");
+    const bounds = hostBox
+      ? hostBox.getBoundingClientRect()
+      : { left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight };
+    const spaceBelow = Math.min(window.innerHeight, bounds.bottom) - rect.bottom;
+    const spaceAbove = rect.top - Math.max(0, bounds.top);
+    if (spaceBelow < 210 && spaceAbove > spaceBelow) {
       menu.classList.add("open-up");
     }
-    const origin = menu.classList.contains("open-up") ? "bottom left" : "top left";
-    const y = menu.classList.contains("open-up") ? 6 : -6;
-    openMenu(menu, { origin, y });
+    const desiredWidth = Math.max(rect.width, 224);
+    const spaceRight = bounds.right - 12 - rect.left;
+    const spaceLeft = rect.right - (bounds.left + 12);
+    if (spaceRight < desiredWidth && spaceLeft > spaceRight) {
+      menu.classList.add("align-right");
+    }
+    const up = menu.classList.contains("open-up");
+    const right = menu.classList.contains("align-right");
+    const origin = `${up ? "bottom" : "top"} ${right ? "right" : "left"}`;
+    const y = up ? 6 : -6;
+    openMenu(menu, { origin, y, onBack: () => close() });
     openSelectClosers.add(close);
   }
 
@@ -385,7 +401,7 @@ export function getBeanDatePicker({ getHighlightDates } = {}) {
         : new Set();
       if (titleEl) titleEl.textContent = title;
       renderGrid();
-      openModal(veil);
+      openModal(veil, { onBack: close });
     },
     close,
   };

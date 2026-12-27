@@ -945,7 +945,7 @@ export function initWork({
     fillCategorySelects(ctx.categoryFilter || "");
     renderVoiceNotes(ctx.draftVoiceNotes, null);
     renderAttachments(ctx.draftAttachments, null);
-    openModal($("#workDetailModal"));
+    openModal($("#workDetailModal"), { onBack: closeDetailModalClean });
     setTimeout(() => titleInput.focus(), 60);
   }
 
@@ -967,7 +967,7 @@ export function initWork({
     fillCategorySelects(task.category || "");
     renderVoiceNotes(task.voice_notes, task);
     renderAttachments(task.attachments, task);
-    openModal($("#workDetailModal"));
+    openModal($("#workDetailModal"), { onBack: closeDetailModalClean });
   }
 
   async function attachLocalFiles(files) {

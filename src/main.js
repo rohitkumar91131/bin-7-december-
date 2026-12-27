@@ -3364,7 +3364,7 @@ async function openOriginal(file, view = null) {
   showTelegramLink(file);
   $("#modalStatus").textContent = "Fetching original from Telegram…";
   $("#modalWaiting").classList.remove("hidden");
-  $("#fullImage").classList.add("hidden"); video.classList.add("hidden"); $("#fullPdf").classList.add("hidden"); $("#fullHtml").classList.add("hidden"); $("#fullHtml").srcdoc = ""; $("#downloadOriginal").classList.add("hidden"); openModal($("#modal"));
+  $("#fullImage").classList.add("hidden"); video.classList.add("hidden"); $("#fullPdf").classList.add("hidden"); $("#fullHtml").classList.add("hidden"); $("#fullHtml").srcdoc = ""; $("#downloadOriginal").classList.add("hidden"); openModal($("#modal"), { onBack: () => $("#closeModal").click() });
   try {
     if (file.original_size > PREVIEW_LIMIT) {
       $("#modalWaiting").classList.add("hidden");
@@ -3925,15 +3925,19 @@ $("#chooseFolders").addEventListener("click", async () => {
   if (!state.client) return;
   try {
     const dialogs = Array.from(await state.client.getDialogs({ limit: 1000 }));
-    openModal($("#login"));
+    const closeFolderLogin = () => {
+      for (const child of $("#loginForm").children) child.classList.remove("hidden");
+      $("#folderPicker").classList.add("hidden");
+      closeModal($("#login"));
+    };
+    openModal($("#login"), { onBack: closeFolderLogin });
     for (const child of $("#loginForm").children) if (child.id !== "folderPicker") child.classList.add("hidden");
     $("#folderPicker").classList.remove("hidden");
     const chosen = await chooseBackupFolders(dialogs);
     const idOf = (dialog) => String(dialog.id ?? dialog.entity?.id ?? dialog.entity?.channelId ?? dialog.entity?.chatId);
     await setMeta("backupFolderIds", { bin: idOf(chosen.bin), json: idOf(chosen.json) });
     state.binPeer = chosen.bin.entity; state.jsonPeer = chosen.json.entity;
-    for (const child of $("#loginForm").children) child.classList.remove("hidden");
-    closeModal($("#login"));
+    closeFolderLogin();
     uploads.resume();
     say("Backup folders saved in this browser.");
   } catch (error) { say(`Could not select backup folders: ${error.message}`); }
@@ -3947,7 +3951,7 @@ function setSettingsMenuOpen(open) {
   }
   const inSearch = Boolean(menu.closest("#searchHeading"));
   const origin = inSearch ? "top left" : "top right";
-  if (open) openMenu(menu, { origin, y: -8 });
+  if (open) openMenu(menu, { origin, y: -8, onBack: () => setSettingsMenuOpen(false) });
   else closeMenu(menu, { origin, y: -6 });
   $("#settingsToggle").setAttribute("aria-expanded", String(open));
   $("#settingsIcon").src = open ? "/general/settings-open.png" : "/general/settings-closed.png";
@@ -3997,7 +4001,7 @@ function toggleMediaMenu(toggle) {
   const rawTop = up ? rect.top - gap - menu.offsetHeight : rect.bottom + gap;
   menu.style.top = Math.max(topLimit + gap, Math.min(rawTop, innerHeight - menu.offsetHeight - gap)) + "px";
   menu.scrollTop = 0;
-  openMenu(menu, { origin: up ? "right bottom" : "right top", y: up ? 8 : -8 });
+  openMenu(menu, { origin: up ? "right bottom" : "right top", y: up ? 8 : -8, onBack: () => closeMediaMenu() });
 }
 
 document.addEventListener("keydown", event => {
@@ -4033,9 +4037,11 @@ window.addEventListener("scroll", () => {
 window.addEventListener("resize", () => render(false, true, true));
 function askClearLocalIndex() {
   const modal = $("#clearConfirmModal");
-  openModal(modal);
   return new Promise((resolve) => {
+    let settled = false;
     const finish = (confirmed) => {
+      if (settled) return;
+      settled = true;
       closeModal(modal);
       $("#confirmClear").removeEventListener("click", onConfirm);
       $("#cancelClear").removeEventListener("click", onCancel);
@@ -4047,6 +4053,7 @@ function askClearLocalIndex() {
     const onCancel = () => finish(false);
     const onBackdrop = (event) => { if (event.target === modal) onCancel(); };
     const onKeydown = (event) => { if (event.key === "Escape") onCancel(); };
+    openModal(modal, { onBack: onCancel });
     $("#confirmClear").addEventListener("click", onConfirm);
     $("#cancelClear").addEventListener("click", onCancel);
     modal.addEventListener("click", onBackdrop);

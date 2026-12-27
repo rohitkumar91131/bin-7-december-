@@ -1,3 +1,5 @@
+import { pushBackOverlay, removeBackOverlay } from "./back-stack.js";
+
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 function draw(canvas, source, turns, crop, scale = 1) {
@@ -213,6 +215,7 @@ export function openMediaEditor(source, file, blob, action, download, setPreview
   };
   find("[data-close]").onclick = () => dialog.close();
   dialog.onclose = () => {
+    removeBackOverlay(dialog);
     controller.abort();
     if (video && source.readyState && source.currentTime !== startTime) source.currentTime = startTime;
     dialog.remove();
@@ -275,6 +278,7 @@ export function openMediaEditor(source, file, blob, action, download, setPreview
   };
   document.body.append(dialog);
   dialog.showModal();
+  pushBackOverlay(dialog, () => dialog.close());
   crop = full();
   if (action === "rotate") rotate();
   else {

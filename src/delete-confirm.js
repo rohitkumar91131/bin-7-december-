@@ -35,8 +35,6 @@ export function askDeleteConfirm({
   else yesBtn.textContent = confirmLabel;
   cancelBtn.textContent = cancelLabel;
 
-  openModal(modal);
-
   return new Promise((resolve) => {
     let settled = false;
     const finish = (confirmed) => {
@@ -63,6 +61,7 @@ export function askDeleteConfirm({
       }
     };
     activeCancel = onCancel;
+    openModal(modal, { onBack: onCancel });
     yesBtn.addEventListener("click", onConfirm);
     cancelBtn.addEventListener("click", onCancel);
     modal.addEventListener("click", onBackdrop);

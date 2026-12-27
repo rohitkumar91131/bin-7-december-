@@ -1,4 +1,5 @@
 import gsap from "gsap";
+import { pushBackOverlay, removeBackOverlay } from "./back-stack.js";
 
 function reducedMotion() {
   return typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
@@ -8,8 +9,11 @@ export function isOverlayOpen(el) {
   return Boolean(el) && !el.classList.contains("hidden") && el.dataset.motionClosing !== "1";
 }
 
-export function openMenu(menu, { origin = "top right", y = -8 } = {}) {
+export function openMenu(menu, { origin = "top right", y = -8, onBack, backDismissible = true } = {}) {
   if (!menu) return;
+  if (backDismissible) {
+    pushBackOverlay(menu, onBack || (() => closeMenu(menu, { origin, y })));
+  }
   const hostCard = menu.closest?.(".card");
   if (hostCard) {
     gsap.killTweensOf(hostCard);
@@ -39,7 +43,9 @@ export function openMenu(menu, { origin = "top right", y = -8 } = {}) {
 }
 
 export function closeMenu(menu, { origin = "top right", y = -6, immediate = false } = {}) {
-  if (!menu || menu.classList.contains("hidden")) return;
+  if (!menu) return;
+  removeBackOverlay(menu);
+  if (menu.classList.contains("hidden")) return;
   if (immediate || reducedMotion()) {
     gsap.killTweensOf(menu);
     delete menu.dataset.motionClosing;
@@ -68,8 +74,11 @@ export function closeMenu(menu, { origin = "top right", y = -6, immediate = fals
   });
 }
 
-export function openModal(veil) {
+export function openModal(veil, { onBack, backDismissible = true } = {}) {
   if (!veil) return;
+  if (backDismissible) {
+    pushBackOverlay(veil, onBack || (() => closeModal(veil)));
+  }
   const box = veil.querySelector(".modalbox, .login");
   gsap.killTweensOf(veil);
   if (box) gsap.killTweensOf(box);
@@ -104,6 +113,7 @@ export function openModal(veil) {
 }
 
 export function closeModal(veil, onClosed, { immediate = false } = {}) {
+  if (veil) removeBackOverlay(veil);
   if (!veil || veil.classList.contains("hidden")) {
     onClosed?.();
     return;

@@ -279,7 +279,13 @@ button, .view-tab, .folder-item, .settings-menu button, .media-menu button, .sel
 
 /* Simple, theme-aware inline Work tab panel */
 .work-panel { max-width: 820px; margin: 0 auto; padding-bottom: 84px; display: flex; flex-direction: column; gap: 12px; }
-.work-detail-modal { width: min(560px, 100%); }
+.work-detail-modal {
+  width: min(560px, 100%);
+  max-height: min(92dvh, 880px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .work-sync-pill {
   margin-left: auto; padding: 4px 10px; border-radius: 999px; font-size: 12px;
   background: var(--input-bg, #101218); border: 1px solid var(--line); white-space: nowrap;
@@ -522,15 +528,16 @@ button, .view-tab, .folder-item, .settings-menu button, .media-menu button, .sel
 .work-select-trigger.is-open .work-select-caret { transform: rotate(180deg); color: var(--accent); }
 .work-select-menu {
   position: absolute; left: 0; top: calc(100% + 6px); z-index: 22;
-  min-width: max(100%, 200px); max-width: min(290px, calc(100vw - 32px));
+  width: max(100%, 224px); min-width: 100%; max-width: min(268px, calc(100vw - 44px));
   padding: 6px; border-radius: 14px;
   background: var(--panel); border: 1px solid var(--control-line, var(--line));
   box-shadow: 0 16px 38px rgba(0, 0, 0, 0.54);
 }
 .work-select-menu.open-up { top: auto; bottom: calc(100% + 6px); }
+.work-select-menu.align-right { left: auto; right: 0; }
 .work-select-menu.hidden { display: none !important; }
 .work-select-list {
-  display: grid; gap: 3px; max-height: 220px; overflow-y: auto;
+  display: grid; gap: 3px; max-height: 220px; overflow-y: auto; overflow-x: hidden;
 }
 #workPanel .work-select-option,
 #workDetailModal .work-select-option {
@@ -560,11 +567,11 @@ button, .view-tab, .folder-item, .settings-menu button, .media-menu button, .sel
 }
 .work-select-opt-check { width: 17px; height: 17px; object-fit: contain; flex: none; pointer-events: none; }
 .work-select-create {
-  display: flex; align-items: center; gap: 6px;
+  display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0;
   margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line);
 }
 .work-select-create input {
-  flex: 1; min-width: 0; min-height: 34px; padding: 5px 9px; font-size: 13px;
+  flex: 1 1 0; width: 0; min-width: 0; min-height: 34px; padding: 5px 9px; font-size: 13px;
   background: var(--input-bg, #101218); color: var(--text, #fff);
   border: 1px solid var(--line); border-radius: 8px;
 }
@@ -730,14 +737,26 @@ button, .view-tab, .folder-item, .settings-menu button, .media-menu button, .sel
 .tg-conn-actions .tg-conn-close { width: 32px; min-width: 32px; flex: none; padding: 0; font-size: 16px; line-height: 1; }
 
 @media (max-width: 560px) {
-  .work-detail-modal { padding: 16px; }
+  #workDetailModal { padding: 10px; }
+  .work-detail-modal { padding: 15px; border-radius: 16px; max-height: 94dvh; }
   .work-view-pills { gap: 2px; padding: 3px; }
   #workPanel .work-view-pills button { padding: 6px 5px; font-size: 12px; gap: 4px; min-height: 34px; }
   .work-pill-icon { width: 15px; height: 15px; }
   .work-filter-tag-wrap { max-width: none; }
-  .work-detail-grid,
-  .work-detail-grid-3 { grid-template-columns: 1fr; }
+  .work-detail-grid { grid-template-columns: 1fr; }
+  .work-detail-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .work-detail-grid-3 > .work-field:nth-child(3) { grid-column: 1 / -1; }
+  #workDetailModal .work-select-menu { width: 100%; min-width: 100%; max-width: 100%; }
+  .work-attach-bar { flex-wrap: wrap; gap: 6px 8px; }
+  .work-voice-rec-bar { flex-wrap: wrap; gap: 6px 8px; }
+  .work-voice-rec-waves { min-width: 48px; }
+  .work-detail-footer { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .work-detail-footer.is-create { grid-template-columns: 1fr; }
+  .work-detail-footer button { min-width: 0; width: 100%; white-space: nowrap; }
   .tg-conn-banner { padding: 11px 12px; gap: 10px; }
   .tg-conn-actions { width: 100%; }
   .tg-conn-actions button:not(.tg-conn-close) { flex: 1; }
+}
+@media (max-width: 340px) {
+  .work-detail-grid-3 { grid-template-columns: 1fr; }
 }
