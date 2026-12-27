@@ -422,3 +422,14 @@ test("matchesWorkSearch finds tasks by status (pending, in progress, completed),
   assert.equal(matchesWorkSearch(completedTask, "daily fitness", { today }), true);
   assert.equal(matchesWorkSearch(completedTask, "december", { today }), true);
 });
+
+test("formatVoiceRecordedAt formats same-day recordings as 12-hour time and older ones with date and time", async () => {
+  const { formatVoiceRecordedAt } = await import("../src/work-sync.js");
+  const noonIst = Date.parse("2026-12-27T06:30:00.000Z"); // 12:00 PM IST
+  const eveningIst = Date.parse("2026-12-27T14:15:00.000Z"); // 7:45 PM IST
+  const prevDayIst = Date.parse("2026-12-26T06:30:00.000Z"); // 26 Dec, 12:00 PM IST
+
+  assert.equal(formatVoiceRecordedAt(noonIst, { now: eveningIst, timeZone: "Asia/Kolkata" }), "12:00 PM");
+  assert.equal(formatVoiceRecordedAt(prevDayIst, { now: eveningIst, timeZone: "Asia/Kolkata" }), "26 Dec, 12:00 PM");
+  assert.equal(formatVoiceRecordedAt(0, { now: eveningIst, timeZone: "Asia/Kolkata" }), "");
+});

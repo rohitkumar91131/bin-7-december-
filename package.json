@@ -14,7 +14,6 @@
     "test": "node --test"
   },
   "dependencies": {
-    "@huggingface/transformers": "^4.3.2",
     "@zip.js/zip.js": "^2.27.0",
     "ejs": "^3.1.10",
     "exifr": "7.1.3",

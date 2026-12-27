@@ -468,56 +468,6 @@ button, .view-tab, .folder-item, .settings-menu button, .media-menu button, .sel
   min-height: 32px; padding: 5px 10px; font-size: 12px; border-radius: 8px; white-space: nowrap;
 }
 .work-notes-block { display: grid; gap: 6px; min-width: 0; }
-.work-notes-bar { align-items: center; }
-.work-whisper-controls { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
-.work-lang-switch {
-  display: inline-flex; align-items: center; gap: 2px; padding: 2px;
-  border-radius: 9px; background: var(--input-bg, #101218); border: 1px solid var(--line);
-}
-#workDetailModal .work-lang-btn {
-  min-height: 28px; padding: 3px 8px; border-radius: 7px; font-size: 11px; font-weight: 700;
-  background: transparent; color: var(--muted); border: 0; box-shadow: none;
-}
-#workDetailModal .work-lang-btn.active {
-  background: var(--primary-gradient, var(--accent));
-  color: var(--on-accent, #fff);
-}
-#workDetailModal .work-dictate-btn {
-  display: inline-flex; align-items: center; gap: 5px;
-  min-height: 32px; padding: 5px 10px; font-size: 12px; border-radius: 9px; white-space: nowrap;
-}
-.work-whisper-status {
-  display: grid; gap: 6px; padding: 8px 10px; border-radius: 11px;
-  background: color-mix(in srgb, var(--accent) 12%, var(--input-bg, #101218));
-  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
-}
-.work-whisper-status.hidden { display: none !important; }
-.work-whisper-status-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  font-size: 12px; color: var(--text, #f4f5f8);
-}
-.work-whisper-model-tag {
-  flex: none; font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
-  background: var(--input-bg, #101218); color: var(--accent); border: 1px solid var(--line);
-  white-space: nowrap;
-}
-.work-whisper-progress {
-  position: relative; height: 5px; border-radius: 99px; overflow: hidden;
-  background: color-mix(in srgb, var(--line) 85%, transparent);
-}
-.work-whisper-progress-fill {
-  height: 100%; width: 0%; border-radius: 99px;
-  background: var(--primary-gradient, var(--accent));
-  transition: width .2s ease;
-}
-.work-whisper-progress.is-indeterminate .work-whisper-progress-fill {
-  width: 38%;
-  animation: workWhisperSlide 1.1s ease-in-out infinite;
-}
-@keyframes workWhisperSlide {
-  0% { transform: translateX(-110%); }
-  100% { transform: translateX(280%); }
-}
 .work-voice-list { display: grid; gap: 9px; }
 .work-voice-item {
   display: grid; gap: 0; min-width: 0; overflow: hidden;
@@ -533,7 +483,7 @@ button, .view-tab, .folder-item, .settings-menu button, .media-menu button, .sel
   background: var(--primary-gradient, var(--accent)); color: var(--on-accent, #fff); border: 0;
   box-shadow: none;
 }
-.work-voice-body { display: grid; gap: 4px; min-width: 0; }
+.work-voice-body { display: grid; gap: 5px; min-width: 0; }
 .work-voice-track {
   position: relative; height: 6px; border-radius: 99px; cursor: pointer;
   background: color-mix(in srgb, var(--line) 85%, transparent); overflow: hidden;
@@ -543,79 +493,27 @@ button, .view-tab, .folder-item, .settings-menu button, .media-menu button, .sel
   background: var(--accent); transition: width .1s linear;
 }
 .work-voice-meta {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
   font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums;
 }
+.work-voice-left {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap;
+}
+.work-voice-recorded {
+  color: var(--text, #f4f5f8);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.work-voice-sep { opacity: 0.55; }
 .work-voice-badge { white-space: nowrap; }
 .work-voice-badge.is-synced { color: var(--success, #86e6b4); }
-#workDetailModal .work-voice-transcribe {
-  min-height: 28px; padding: 4px 10px; border-radius: 8px;
-  font-size: 12px; font-weight: 650; white-space: nowrap;
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--text, #f4f5f8); border: 1px solid color-mix(in srgb, var(--accent) 48%, var(--line));
-  box-shadow: none;
-}
-#workDetailModal .work-voice-transcribe:hover {
-  background: color-mix(in srgb, var(--accent) 30%, transparent);
-}
 #workDetailModal .work-voice-delete {
   width: 30px; height: 30px; min-height: 30px; padding: 0; border-radius: 8px;
   display: grid; place-items: center; background: transparent; border-color: transparent; box-shadow: none;
 }
 #workDetailModal .work-voice-delete:hover { background: color-mix(in srgb, var(--danger) 28%, transparent); }
-.work-voice-transcript {
-  display: grid; gap: 6px; padding: 8px 10px;
-  background: color-mix(in srgb, var(--panel) 84%, var(--accent) 16%);
-  border-top: 1px solid var(--line);
-}
-.work-voice-transcript-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-}
-.work-voice-transcript-label {
-  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
-  color: var(--accent);
-}
-.work-voice-transcript-text {
-  margin: 0; font-size: 13px; line-height: 1.48; color: var(--text, #f4f5f8);
-  white-space: pre-wrap; word-break: break-word;
-}
-.work-voice-transcript-empty {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-}
-.work-voice-transcript-empty .sub { font-size: 12px; }
-.work-voice-inline-status {
-  font-size: 12px; color: var(--accent); font-weight: 600;
-}
-.work-voice-transcript-actions {
-  display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap;
-}
-#workDetailModal .work-voice-transcript-actions button {
-  min-height: 27px; padding: 3px 9px; font-size: 11.5px; border-radius: 7px;
-}
-#whisperHighAccuracy small,
-#whisperPackageBtn small,
 #openOccasionSelector small {
   display: block; font-size: 11px; font-weight: 500; color: var(--muted); margin-top: 2px;
-}
-.whisper-pkg-pill {
-  flex: none; font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
-  white-space: nowrap; border: 1px solid var(--line);
-  background: var(--input-bg, #101218); color: var(--muted);
-}
-.whisper-pkg-pill.is-ready {
-  color: var(--success, #86e6b4);
-  border-color: color-mix(in srgb, var(--success, #86e6b4) 45%, var(--line));
-  background: color-mix(in srgb, var(--success, #86e6b4) 14%, var(--input-bg, #101218));
-}
-.whisper-pkg-pill.is-loading {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-  background: color-mix(in srgb, var(--accent) 16%, var(--input-bg, #101218));
-}
-.whisper-pkg-pill.is-missing {
-  color: var(--warning, #ffca7a);
-  border-color: color-mix(in srgb, var(--warning, #ffca7a) 45%, var(--line));
-  background: color-mix(in srgb, var(--warning, #ffca7a) 12%, var(--input-bg, #101218));
 }
 
 #occasionSelectorModal { z-index: 16; }

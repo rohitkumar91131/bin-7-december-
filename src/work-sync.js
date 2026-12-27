@@ -689,3 +689,18 @@ export function matchesWorkSearch(task, rawQuery, { today = todayKey() } = {}) {
     return fullHaystack.includes(token);
   });
 }
+
+export function formatVoiceRecordedAt(timestamp, { now = Date.now(), timeZone } = {}) {
+  const ms = Number(timestamp || 0);
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  const recorded = new Date(ms);
+  if (Number.isNaN(recorded.getTime())) return "";
+  const ref = new Date(Number(now) || Date.now());
+  const dateOpts = { year: "numeric", month: "2-digit", day: "2-digit", ...(timeZone ? { timeZone } : {}) };
+  const timeOpts = { hour: "numeric", minute: "2-digit", hour12: true, ...(timeZone ? { timeZone } : {}) };
+  const dayOpts = { day: "numeric", month: "short", ...(timeZone ? { timeZone } : {}) };
+  const sameDay = recorded.toLocaleDateString("en-CA", dateOpts) === ref.toLocaleDateString("en-CA", dateOpts);
+  const timeText = recorded.toLocaleTimeString("en-US", timeOpts);
+  if (sameDay) return timeText;
+  return `${recorded.toLocaleDateString("en-GB", dayOpts)}, ${timeText}`;
+}

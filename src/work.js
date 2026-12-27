@@ -3,6 +3,7 @@ import {
   WORK_DAY_SCHEMA,
   deleteWorkVoiceMessage,
   downloadWorkVoice,
+  formatVoiceRecordedAt,
   matchesWorkSearch,
   mergeWorkStates,
   normalizeWorkState,
@@ -13,8 +14,6 @@ import {
 import { openModal, closeModal, animateLikePop } from "./motion.js";
 import { createCustomSelect, getBeanDatePicker, closeAllCustomSelects, formatSlashDate } from "./custom-pickers.js";
 import { askDeleteConfirm } from "./delete-confirm.js";
-import { getHighAccuracyMode, getWhisperLanguage, setWhisperLanguage } from "./whisper-config.js";
-import { formatWhisperProgress, transcribeAudioBlob } from "./whisper-client.js";
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -644,73 +643,10 @@ export function initWork({
   let recStartedAt = 0;
   let recChunks = [];
   let recDiscarded = false;
-  let recMode = "voice";
-  let transcribingVoiceId = "";
 
   let playingAudio = null;
   let playingUrl = "";
   let playingVoiceId = "";
-
-  function syncWhisperUi() {
-    const lang = getWhisperLanguage();
-    document.querySelectorAll(".work-lang-btn").forEach((btn) => {
-      const active = btn.dataset.whisperLang === lang;
-      btn.classList.toggle("active", active);
-      btn.setAttribute("aria-pressed", String(active));
-    });
-    const tag = $("#workWhisperModelTag");
-    if (tag) {
-      tag.textContent = getHighAccuracyMode() ? "Whisper Base" : "Whisper Tiny";
-    }
-    refreshOpenVoiceList();
-  }
-
-  function showWhisperProgress(event) {
-    const box = $("#workWhisperStatus");
-    const textEl = $("#workWhisperStatusText");
-    const tagEl = $("#workWhisperModelTag");
-    const barEl = $("#workWhisperProgress");
-    const fillEl = $("#workWhisperProgressFill");
-    if (!box || !textEl) return;
-    const formatted = formatWhisperProgress(event);
-    textEl.textContent = formatted.text;
-    if (tagEl) {
-      const model = event?.modelLabel || (getHighAccuracyMode() ? "Whisper Base" : "Whisper Tiny");
-      const dev = event?.device ? ` · ${event.device === "webgpu" ? "WebGPU" : "WASM"}` : "";
-      tagEl.textContent = `${model}${dev}`;
-    }
-    if (barEl && fillEl) {
-      if (typeof formatted.percent === "number") {
-        barEl.classList.remove("is-indeterminate");
-        fillEl.style.width = `${Math.max(4, Math.min(100, formatted.percent))}%`;
-      } else {
-        barEl.classList.add("is-indeterminate");
-        fillEl.style.width = "";
-      }
-    }
-    box.classList.remove("hidden");
-  }
-
-  function hideWhisperProgress() {
-    const box = $("#workWhisperStatus");
-    const barEl = $("#workWhisperProgress");
-    const fillEl = $("#workWhisperProgressFill");
-    box?.classList.add("hidden");
-    barEl?.classList.remove("is-indeterminate");
-    if (fillEl) fillEl.style.width = "0%";
-  }
-
-  function appendTextToNotes(text) {
-    const clean = String(text || "").trim();
-    const field = $("#workDetailNotes");
-    if (!clean || !field) return;
-    const current = field.value;
-    const separator = current.trim() ? (current.endsWith("\n") ? "" : "\n") : "";
-    field.value = `${current}${separator}${clean}`;
-    field.dispatchEvent(new Event("input", { bubbles: true }));
-    field.focus();
-    field.setSelectionRange(field.value.length, field.value.length);
-  }
 
   async function loadVoiceBlob(voice) {
     let blob = readVoiceBlob ? await readVoiceBlob(voice.id) : null;
@@ -727,82 +663,6 @@ export function initWork({
       if (saveVoiceBlob) await saveVoiceBlob(voice.id, blob);
     }
     return blob;
-  }
-
-  let activeVoiceProgressText = "";
-
-  function persistVoiceTranscript(voiceId, transcript) {
-    const ownerTask = ctx.state.tasks.find((t) => !t.deleted_at && (t.voice_notes || []).some((v) => v.id === voiceId));
-    if (ownerTask) {
-      mutateTask((tasks, now) => tasks.map((t) => (
-        t.id === ownerTask.id
-          ? {
-            ...t,
-            voice_notes: (t.voice_notes || []).map((v) => (
-              v.id === voiceId ? { ...v, transcript } : v
-            )),
-            updated_at: now,
-          }
-          : t
-      )), [ownerTask.date]);
-      return ownerTask.id;
-    }
-    if (ctx.draftVoiceNotes.some((v) => v.id === voiceId)) {
-      ctx.draftVoiceNotes = ctx.draftVoiceNotes.map((v) => (
-        v.id === voiceId ? { ...v, transcript } : v
-      ));
-      return null;
-    }
-    return null;
-  }
-
-  function refreshOpenVoiceList() {
-    if ($("#workDetailModal")?.classList.contains("hidden")) return;
-    if (ctx.currentId) {
-      const latest = ctx.state.tasks.find((t) => t.id === ctx.currentId) || null;
-      if (latest) renderVoiceNotes(latest.voice_notes, latest);
-    } else {
-      renderVoiceNotes(ctx.draftVoiceNotes, null);
-    }
-  }
-
-  async function transcribeVoiceNote(voice, _task, { blobOverride = null, auto = false } = {}) {
-    if (transcribingVoiceId) {
-      if (!auto) toast?.("Another voice note is already being transcribed…");
-      return;
-    }
-    transcribingVoiceId = voice.id;
-    activeVoiceProgressText = "Preparing audio…";
-    refreshOpenVoiceList();
-    const handleProgress = (event) => {
-      showWhisperProgress(event);
-      const formatted = formatWhisperProgress(event);
-      activeVoiceProgressText = formatted.text;
-      const inlineEl = document.querySelector(`.work-voice-item[data-voice-id="${voice.id}"] .work-voice-inline-status`);
-      if (inlineEl) inlineEl.textContent = formatted.text;
-    };
-    try {
-      handleProgress({ type: "status", stage: "decoding" });
-      const blob = blobOverride || await loadVoiceBlob(voice);
-      const result = await transcribeAudioBlob(blob, {
-        onProgress: handleProgress,
-      });
-      const transcript = String(result?.text || "").trim();
-      if (!transcript) {
-        if (!auto) toast?.("Could not detect clear words in this voice note.", "error");
-        return;
-      }
-      persistVoiceTranscript(voice.id, transcript);
-      const backend = result.device === "webgpu" ? "WebGPU" : "WASM";
-      toast?.(`Voice note transcribed (${result.modelLabel} · ${backend}).`);
-    } catch (error) {
-      if (!auto) toast?.(error.message || "Could not transcribe voice note.", "error");
-    } finally {
-      transcribingVoiceId = "";
-      activeVoiceProgressText = "";
-      hideWhisperProgress();
-      refreshOpenVoiceList();
-    }
   }
 
   function stopVoicePlayback() {
@@ -832,13 +692,8 @@ export function initWork({
       activeStream = null;
     }
     activeRecorder = null;
-    recMode = "voice";
     $("#workVoiceRecBar")?.classList.add("hidden");
     $("#workVoiceRecordBtn")?.classList.remove("hidden");
-    const dictateBtn = $("#workDictateBtn");
-    if (dictateBtn) dictateBtn.disabled = false;
-    const stopLabel = $("#workVoiceStopBtn span");
-    if (stopLabel) stopLabel.textContent = "Save";
   }
 
   function cancelVoiceRecording() {
@@ -870,7 +725,6 @@ export function initWork({
       area.append(hint);
       return;
     }
-    const langTag = getWhisperLanguage().toUpperCase();
     for (const voice of list) {
       const item = document.createElement("div");
       item.className = "work-voice-item";
@@ -897,12 +751,30 @@ export function initWork({
 
       const meta = document.createElement("div");
       meta.className = "work-voice-meta";
+      const leftMeta = document.createElement("span");
+      leftMeta.className = "work-voice-left";
+
+      const recordedText = formatVoiceRecordedAt(voice.created_at);
+      if (recordedText) {
+        const recordedSpan = document.createElement("span");
+        recordedSpan.className = "work-voice-recorded";
+        recordedSpan.textContent = recordedText;
+        recordedSpan.title = `Recorded ${new Date(voice.created_at).toLocaleString()}`;
+        const sep = document.createElement("span");
+        sep.className = "work-voice-sep";
+        sep.textContent = "·";
+        sep.setAttribute("aria-hidden", "true");
+        leftMeta.append(recordedSpan, sep);
+      }
+
       const timeSpan = document.createElement("span");
       timeSpan.textContent = formatDuration(voice.duration);
+      leftMeta.append(timeSpan);
+
       const badge = document.createElement("span");
       badge.className = `work-voice-badge${voice.message_id ? " is-synced" : ""}`;
       badge.textContent = voice.message_id ? "Telegram ✓" : (getClient?.() ? "Syncing…" : "Saved locally");
-      meta.append(timeSpan, badge);
+      meta.append(leftMeta, badge);
       body.append(track, meta);
 
       track.addEventListener("click", (event) => {
@@ -963,9 +835,10 @@ export function initWork({
       delBtn.append(makeIcon(WORK_ICONS.delete, "work-meta-icon"));
       delBtn.addEventListener("click", async () => {
         const durLabel = formatDuration(voice.duration);
+        const recLabel = recordedText ? `${recordedText} · ${durLabel}` : durLabel;
         const confirmed = await askDeleteConfirm({
           title: "Are you sure you want to delete?",
-          message: `Delete this voice note (${durLabel}) from this task and Telegram?`,
+          message: `Delete this voice note (${recLabel}) from this task and Telegram?`,
           confirmLabel: "Yes, delete",
         });
         if (!confirmed) return;
@@ -990,90 +863,11 @@ export function initWork({
 
       row.append(playBtn, body, delBtn);
       item.append(row);
-
-      const isTranscribingThis = transcribingVoiceId === voice.id;
-      const footer = document.createElement("div");
-      footer.className = "work-voice-transcript";
-
-      if (isTranscribingThis) {
-        const statusLine = document.createElement("div");
-        statusLine.className = "work-voice-inline-status";
-        statusLine.textContent = activeVoiceProgressText || "Transcribing with Whisper…";
-        footer.append(statusLine);
-      } else if (voice.transcript) {
-        const head = document.createElement("div");
-        head.className = "work-voice-transcript-head";
-        const label = document.createElement("span");
-        label.className = "work-voice-transcript-label";
-        label.textContent = "Transcript";
-        head.append(label);
-
-        const p = document.createElement("p");
-        p.className = "work-voice-transcript-text";
-        p.textContent = voice.transcript;
-
-        const actions = document.createElement("div");
-        actions.className = "work-voice-transcript-actions";
-
-        const copyBtn = document.createElement("button");
-        copyBtn.type = "button";
-        copyBtn.className = "secondary";
-        copyBtn.textContent = "Copy";
-        copyBtn.addEventListener("click", async () => {
-          try {
-            await navigator.clipboard.writeText(voice.transcript);
-            toast?.("Transcript copied.");
-          } catch {
-            toast?.("Could not copy transcript.", "error");
-          }
-        });
-
-        const addNotesBtn = document.createElement("button");
-        addNotesBtn.type = "button";
-        addNotesBtn.className = "secondary";
-        addNotesBtn.textContent = "+ Add to Notes";
-        addNotesBtn.addEventListener("click", () => {
-          appendTextToNotes(voice.transcript);
-          toast?.("Transcript added to Notes.");
-        });
-
-        const redoBtn = document.createElement("button");
-        redoBtn.type = "button";
-        redoBtn.className = "secondary";
-        redoBtn.disabled = Boolean(transcribingVoiceId);
-        redoBtn.textContent = `↻ ${langTag}`;
-        redoBtn.title = `Re-transcribe in ${langTag === "HI" ? "Hindi / Hinglish" : "English"}`;
-        redoBtn.addEventListener("click", () => {
-          void transcribeVoiceNote(voice, task);
-        });
-
-        actions.append(copyBtn, addNotesBtn, redoBtn);
-        footer.append(head, p, actions);
-      } else {
-        const promptRow = document.createElement("div");
-        promptRow.className = "work-voice-transcript-empty";
-        const hint = document.createElement("span");
-        hint.className = "sub";
-        hint.textContent = "No transcript yet";
-        const transcribeBtn = document.createElement("button");
-        transcribeBtn.type = "button";
-        transcribeBtn.className = "secondary work-voice-transcribe";
-        transcribeBtn.disabled = Boolean(transcribingVoiceId);
-        transcribeBtn.textContent = `Transcribe (${langTag})`;
-        transcribeBtn.title = "Transcribe this voice note to text locally with Whisper AI";
-        transcribeBtn.addEventListener("click", () => {
-          void transcribeVoiceNote(voice, task);
-        });
-        promptRow.append(hint, transcribeBtn);
-        footer.append(promptRow);
-      }
-
-      item.append(footer);
       area.append(item);
     }
   }
 
-  async function startVoiceRecording(mode = "voice") {
+  async function startVoiceRecording() {
     if (activeRecorder) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       toast?.("Voice recording is not supported in this browser.", "error");
@@ -1086,20 +880,15 @@ export function initWork({
       const mimeType = pickVoiceMime();
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       activeRecorder = recorder;
-      recMode = mode === "dictate" ? "dictate" : "voice";
       recChunks = [];
       recDiscarded = false;
       recStartedAt = Date.now();
 
       const recBar = $("#workVoiceRecBar");
       const recBtn = $("#workVoiceRecordBtn");
-      const dictateBtn = $("#workDictateBtn");
       const timerEl = $("#workVoiceRecTimer");
-      const stopLabel = $("#workVoiceStopBtn span");
       if (timerEl) timerEl.textContent = "0:00";
-      if (stopLabel) stopLabel.textContent = recMode === "dictate" ? "Transcribe" : "Save";
       recBtn?.classList.add("hidden");
-      if (dictateBtn) dictateBtn.disabled = true;
       recBar?.classList.remove("hidden");
 
       recTimer = setInterval(() => {
@@ -1111,8 +900,8 @@ export function initWork({
       });
 
       recorder.addEventListener("stop", async () => {
-        const modeAtStop = recMode;
-        const duration = Math.max(1, Math.round((Date.now() - recStartedAt) / 1000));
+        const startedAt = recStartedAt || Date.now();
+        const duration = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
         const finalMime = recorder.mimeType || mimeType || "audio/webm";
         const chunks = recChunks.slice();
         const discarded = recDiscarded;
@@ -1122,33 +911,8 @@ export function initWork({
         const blob = new Blob(chunks, { type: finalMime });
         if (!blob.size) return;
 
-        if (modeAtStop === "dictate") {
-          const dictBtn = $("#workDictateBtn");
-          if (dictBtn) dictBtn.disabled = true;
-          try {
-            const result = await transcribeAudioBlob(blob, {
-              onProgress: showWhisperProgress,
-            });
-            const text = String(result?.text || "").trim();
-            if (!text) {
-              toast?.("No clear speech detected — try speaking closer to the mic.", "error");
-              return;
-            }
-            appendTextToNotes(text);
-            const backend = result.device === "webgpu" ? "WebGPU" : "WASM";
-            toast?.(`Added to Notes (${result.modelLabel} · ${backend}).`);
-          } catch (error) {
-            toast?.(error.message || "Voice dictation failed.", "error");
-          } finally {
-            hideWhisperProgress();
-            if (dictBtn) dictBtn.disabled = false;
-          }
-          return;
-        }
-
         const voiceId = crypto.randomUUID();
         const ext = extForAudioMime(finalMime);
-        const now = Date.now();
         const date = $("#workDetailDate")?.value || selectedDate();
         const voiceMeta = {
           id: voiceId,
@@ -1157,7 +921,7 @@ export function initWork({
           duration,
           size: blob.size,
           message_id: 0,
-          created_at: now,
+          created_at: startedAt,
         };
         if (saveVoiceBlob) {
           try { await saveVoiceBlob(voiceId, blob); } catch (error) {
@@ -1165,6 +929,7 @@ export function initWork({
             return;
           }
         }
+        const timeLabel = formatVoiceRecordedAt(startedAt);
         const task = ctx.currentId ? ctx.state.tasks.find((item) => item.id === ctx.currentId) : null;
         if (task) {
           mutateTask((tasks, ts) => tasks.map((t) => (
@@ -1174,13 +939,11 @@ export function initWork({
           )), [task.date]);
           const fresh = ctx.state.tasks.find((t) => t.id === task.id);
           if (fresh) renderVoiceNotes(fresh.voice_notes, fresh);
-          toast?.("Voice note saved — transcribing & syncing to Telegram.");
-          void transcribeVoiceNote(voiceMeta, fresh || task, { blobOverride: blob, auto: true });
+          toast?.(`Voice note saved${timeLabel ? ` (${timeLabel})` : ""} — syncing to Telegram.`);
         } else {
           ctx.draftVoiceNotes = [...ctx.draftVoiceNotes, voiceMeta];
           renderVoiceNotes(ctx.draftVoiceNotes, null);
-          toast?.("Voice note recorded — transcribing locally…");
-          void transcribeVoiceNote(voiceMeta, null, { blobOverride: blob, auto: true });
+          toast?.(`Voice note recorded${timeLabel ? ` (${timeLabel})` : ""} — tap Save task to sync.`);
         }
       });
 
@@ -1195,7 +958,6 @@ export function initWork({
   function closeDetailModalClean() {
     cancelVoiceRecording();
     stopVoicePlayback();
-    hideWhisperProgress();
     closeAllCustomSelects(null);
     closeModal($("#workDetailModal"));
   }
@@ -1362,18 +1124,9 @@ export function initWork({
   }
 
   $("#workFab")?.addEventListener("click", openCreate);
-  $("#workVoiceRecordBtn")?.addEventListener("click", () => { void startVoiceRecording("voice"); });
-  $("#workDictateBtn")?.addEventListener("click", () => { void startVoiceRecording("dictate"); });
+  $("#workVoiceRecordBtn")?.addEventListener("click", () => { void startVoiceRecording(); });
   $("#workVoiceStopBtn")?.addEventListener("click", stopVoiceRecording);
   $("#workVoiceCancelBtn")?.addEventListener("click", cancelVoiceRecording);
-  document.querySelectorAll(".work-lang-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      setWhisperLanguage(btn.dataset.whisperLang);
-      syncWhisperUi();
-    });
-  });
-  window.addEventListener("bean-whisper-settings-changed", syncWhisperUi);
-  syncWhisperUi();
   $("#workDetailDateBtn")?.addEventListener("click", () => {
     datePicker?.open({
       value: $("#workDetailDate").value || selectedDate(),

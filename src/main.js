@@ -27,8 +27,6 @@ import { initWork } from "./work.js";
 import { getBeanDatePicker } from "./custom-pickers.js";
 import { classifyTelegramConnectError } from "./telegram-boot-error.js";
 import { askDeleteConfirm } from "./delete-confirm.js";
-import { getHighAccuracyMode, setHighAccuracyMode } from "./whisper-config.js";
-import { getActiveWhisperSummary, getWhisperRuntimeState, subscribeWhisperState, warmupWhisperModel } from "./whisper-client.js";
 import { initOccasionSelector } from "./occasion-selector.js";
 import {
   classifySharedPayload,
@@ -1299,103 +1297,6 @@ resumeGallery.addEventListener("click", () => {
     if (!enabled) localStorage.removeItem(LAST_VIEW_KEY);
   } catch { showActionToast("Could not save the resume setting.", "error"); }
   renderResumePreference();
-});
-const whisperHighAccuracyBtn = $("#whisperHighAccuracy");
-const whisperPackageBtn = $("#whisperPackageBtn");
-let whisperPackageDownloading = false;
-
-async function renderWhisperPreference() {
-  const enabled = getHighAccuracyMode();
-  if (whisperHighAccuracyBtn) {
-    whisperHighAccuracyBtn.setAttribute("aria-checked", String(enabled));
-  }
-  const statusEl = $("#whisperHighAccuracyStatus");
-  if (statusEl) statusEl.textContent = enabled ? "On" : "Off";
-
-  const detailEl = $("#whisperModeDetail");
-  const pkgDetailEl = $("#whisperPackageDetail");
-  const pkgPillEl = $("#whisperPackagePill");
-
-  const runtime = getWhisperRuntimeState();
-  const summary = await getActiveWhisperSummary().catch(() => null);
-  const modelLabel = summary?.modelLabel || (enabled ? "Whisper Base" : "Whisper Tiny");
-  const backend = summary ? (summary.device === "webgpu" ? "WebGPU" : "WASM") : "";
-
-  if (detailEl) {
-    detailEl.textContent = backend
-      ? `${modelLabel} · ${enabled ? "Accurate" : "Fast"} · ${backend}`
-      : (enabled ? "Whisper Base · High Accuracy" : "Whisper Tiny · Fast");
-  }
-
-  if (!pkgDetailEl || !pkgPillEl) return;
-  pkgPillEl.classList.remove("is-ready", "is-loading", "is-missing");
-
-  if (runtime.busy || whisperPackageDownloading) {
-    const pct = typeof runtime.percent === "number" ? `${runtime.percent}%` : "…";
-    const activeModel = runtime.modelLabel || modelLabel;
-    const activeDev = runtime.device ? (runtime.device === "webgpu" ? "WebGPU" : "WASM") : backend;
-    pkgDetailEl.textContent = runtime.stage === "transcribing"
-      ? `Transcribing with ${activeModel}${activeDev ? ` (${activeDev})` : ""}…`
-      : `Downloading ${activeModel}${activeDev ? ` (${activeDev})` : ""}…`;
-    pkgPillEl.textContent = runtime.stage === "downloading" ? pct : (runtime.stage === "transcribing" ? "Busy" : "Loading…");
-    pkgPillEl.classList.add("is-loading");
-    return;
-  }
-
-  if (summary?.cache?.downloaded) {
-    const sizeText = summary.cache.totalBytes > 0 ? ` · ${formatSize(summary.cache.totalBytes)}` : "";
-    pkgDetailEl.textContent = `${modelLabel}${sizeText} · Ready offline`;
-    pkgPillEl.textContent = "Downloaded ✓";
-    pkgPillEl.classList.add("is-ready");
-  } else if (summary?.cache?.partial) {
-    pkgDetailEl.textContent = `${modelLabel} · Incomplete · Tap to finish`;
-    pkgPillEl.textContent = "Incomplete";
-    pkgPillEl.classList.add("is-missing");
-  } else {
-    pkgDetailEl.textContent = `${modelLabel} (${summary?.approxSize || "~45 MB"}) · Tap to download`;
-    pkgPillEl.textContent = "Not downloaded";
-    pkgPillEl.classList.add("is-missing");
-  }
-}
-
-void renderWhisperPreference();
-subscribeWhisperState(() => { void renderWhisperPreference(); });
-
-whisperHighAccuracyBtn?.addEventListener("click", () => {
-  const next = setHighAccuracyMode(!getHighAccuracyMode());
-  void renderWhisperPreference();
-  showActionToast(next
-    ? "High Accuracy Mode ON · Using Whisper Base (downloads once, cached locally)."
-    : "High Accuracy Mode OFF · Using Whisper Tiny (fastest for mobile).");
-});
-
-whisperPackageBtn?.addEventListener("click", async () => {
-  if (whisperPackageDownloading || getWhisperRuntimeState().busy) {
-    showActionToast("Voice AI package is already downloading or running…");
-    return;
-  }
-  const summary = await getActiveWhisperSummary().catch(() => null);
-  if (summary?.cache?.downloaded) {
-    const sizeText = summary.cache.totalBytes > 0 ? ` (${formatSize(summary.cache.totalBytes)})` : "";
-    showActionToast(`${summary.modelLabel}${sizeText} is already downloaded and ready offline!`);
-    return;
-  }
-  whisperPackageDownloading = true;
-  void renderWhisperPreference();
-  showActionToast(`Downloading ${summary?.modelLabel || "Whisper"} package for offline voice transcription…`, "working");
-  try {
-    const ready = await warmupWhisperModel({
-      highAccuracy: getHighAccuracyMode(),
-      onProgress: () => { void renderWhisperPreference(); },
-    });
-    const dev = ready?.device === "webgpu" ? "WebGPU" : "WASM";
-    showActionToast(`${ready?.modelLabel || "Whisper"} downloaded (${dev}) · Ready for offline transcription!`);
-  } catch (error) {
-    showActionToast(`Could not download Voice AI package: ${error?.message || "Check internet connection."}`, "error");
-  } finally {
-    whisperPackageDownloading = false;
-    void renderWhisperPreference();
-  }
 });
 const occasionSelector = initOccasionSelector({ closeSettingsMenu, toast: showActionToast });
 window.addEventListener("storage", event => {
@@ -4312,7 +4213,6 @@ function setSettingsMenuOpen(open) {
   if (open) {
     checkFrontendUpdate();
     refreshUploaderVersion();
-    void renderWhisperPreference();
     occasionSelector.refreshSummary();
   }
   const inSearch = Boolean(menu.closest("#searchHeading"));
