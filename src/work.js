@@ -12,6 +12,8 @@ import {
 import { openModal, closeModal, animateLikePop } from "./motion.js";
 import { createCustomSelect, getBeanDatePicker, closeAllCustomSelects, formatSlashDate } from "./custom-pickers.js";
 import { askDeleteConfirm } from "./delete-confirm.js";
+import { getHighAccuracyMode, getWhisperLanguage, setWhisperLanguage } from "./whisper-config.js";
+import { formatWhisperProgress, transcribeAudioBlob } from "./whisper-client.js";
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -297,8 +299,14 @@ export function initWork({
 
   function matchesSearch(task, query) {
     if (!query) return true;
-    return [task.title, task.notes, task.category, task.date, ...(task.attachments || []).map((a) => a.original_filename || a.name)]
-      .join(" ").toLowerCase().includes(query);
+    return [
+      task.title,
+      task.notes,
+      task.category,
+      task.date,
+      ...(task.attachments || []).map((a) => a.original_filename || a.name),
+      ...(task.voice_notes || []).map((v) => v.transcript || ""),
+    ].join(" ").toLowerCase().includes(query);
   }
 
   function visibleTasks(viewOverride = ctx.view) {
@@ -639,10 +647,134 @@ export function initWork({
   let recStartedAt = 0;
   let recChunks = [];
   let recDiscarded = false;
+  let recMode = "voice";
+  let transcribingVoiceId = "";
 
   let playingAudio = null;
   let playingUrl = "";
   let playingVoiceId = "";
+
+  function syncWhisperUi() {
+    const lang = getWhisperLanguage();
+    document.querySelectorAll(".work-lang-btn").forEach((btn) => {
+      const active = btn.dataset.whisperLang === lang;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-pressed", String(active));
+    });
+    const tag = $("#workWhisperModelTag");
+    if (tag) {
+      tag.textContent = getHighAccuracyMode() ? "Whisper Base" : "Whisper Tiny";
+    }
+  }
+
+  function showWhisperProgress(event) {
+    const box = $("#workWhisperStatus");
+    const textEl = $("#workWhisperStatusText");
+    const tagEl = $("#workWhisperModelTag");
+    const barEl = $("#workWhisperProgress");
+    const fillEl = $("#workWhisperProgressFill");
+    if (!box || !textEl) return;
+    const formatted = formatWhisperProgress(event);
+    textEl.textContent = formatted.text;
+    if (tagEl) {
+      const model = event?.modelLabel || (getHighAccuracyMode() ? "Whisper Base" : "Whisper Tiny");
+      const dev = event?.device ? ` · ${event.device === "webgpu" ? "WebGPU" : "WASM"}` : "";
+      tagEl.textContent = `${model}${dev}`;
+    }
+    if (barEl && fillEl) {
+      if (typeof formatted.percent === "number") {
+        barEl.classList.remove("is-indeterminate");
+        fillEl.style.width = `${Math.max(4, Math.min(100, formatted.percent))}%`;
+      } else {
+        barEl.classList.add("is-indeterminate");
+        fillEl.style.width = "";
+      }
+    }
+    box.classList.remove("hidden");
+  }
+
+  function hideWhisperProgress() {
+    const box = $("#workWhisperStatus");
+    const barEl = $("#workWhisperProgress");
+    const fillEl = $("#workWhisperProgressFill");
+    box?.classList.add("hidden");
+    barEl?.classList.remove("is-indeterminate");
+    if (fillEl) fillEl.style.width = "0%";
+  }
+
+  function appendTextToNotes(text) {
+    const clean = String(text || "").trim();
+    const field = $("#workDetailNotes");
+    if (!clean || !field) return;
+    const current = field.value;
+    const separator = current.trim() ? (current.endsWith("\n") ? "" : "\n") : "";
+    field.value = `${current}${separator}${clean}`;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  }
+
+  async function loadVoiceBlob(voice) {
+    let blob = readVoiceBlob ? await readVoiceBlob(voice.id) : null;
+    if (!blob) {
+      const client = getClient?.();
+      if (!client || !voice.message_id) {
+        throw new Error(voice.message_id ? "Connect Telegram to load this voice note." : "Voice audio is missing from this device.");
+      }
+      blob = await downloadWorkVoice(client, voice.message_id, {
+        savedChatId: savedChatId(),
+        saveChatId,
+        mimeType: voice.mime_type || "audio/webm",
+      });
+      if (saveVoiceBlob) await saveVoiceBlob(voice.id, blob);
+    }
+    return blob;
+  }
+
+  async function transcribeVoiceNote(voice, task) {
+    if (transcribingVoiceId) return;
+    transcribingVoiceId = voice.id;
+    const activeTask = task ? (ctx.state.tasks.find((t) => t.id === task.id) || task) : null;
+    renderVoiceNotes(activeTask ? activeTask.voice_notes : ctx.draftVoiceNotes, activeTask);
+    try {
+      showWhisperProgress({ type: "status", stage: "decoding" });
+      const blob = await loadVoiceBlob(voice);
+      const result = await transcribeAudioBlob(blob, {
+        onProgress: showWhisperProgress,
+      });
+      const transcript = String(result?.text || "").trim();
+      if (!transcript) {
+        toast?.("Could not detect clear words in this voice note.", "error");
+        return;
+      }
+      if (!activeTask) {
+        ctx.draftVoiceNotes = ctx.draftVoiceNotes.map((v) => (
+          v.id === voice.id ? { ...v, transcript } : v
+        ));
+      } else {
+        mutateTask((tasks, now) => tasks.map((t) => (
+          t.id === activeTask.id
+            ? {
+              ...t,
+              voice_notes: (t.voice_notes || []).map((v) => (
+                v.id === voice.id ? { ...v, transcript } : v
+              )),
+              updated_at: now,
+            }
+            : t
+        )), [activeTask.date]);
+      }
+      const backend = result.device === "webgpu" ? "WebGPU" : "WASM";
+      toast?.(`Transcribed with ${result.modelLabel} (${backend}) in ${(result.ms / 1000).toFixed(1)}s.`);
+    } catch (error) {
+      toast?.(error.message || "Could not transcribe voice note.", "error");
+    } finally {
+      transcribingVoiceId = "";
+      hideWhisperProgress();
+      const latest = task ? (ctx.state.tasks.find((t) => t.id === task.id) || null) : null;
+      renderVoiceNotes(latest ? latest.voice_notes : ctx.draftVoiceNotes, latest);
+    }
+  }
 
   function stopVoicePlayback() {
     if (playingAudio) {
@@ -671,9 +803,13 @@ export function initWork({
       activeStream = null;
     }
     activeRecorder = null;
+    recMode = "voice";
     $("#workVoiceRecBar")?.classList.add("hidden");
-    const recBtn = $("#workVoiceRecordBtn");
-    if (recBtn) recBtn.classList.remove("hidden");
+    $("#workVoiceRecordBtn")?.classList.remove("hidden");
+    const dictateBtn = $("#workDictateBtn");
+    if (dictateBtn) dictateBtn.disabled = false;
+    const stopLabel = $("#workVoiceStopBtn span");
+    if (stopLabel) stopLabel.textContent = "Save";
   }
 
   function cancelVoiceRecording() {
@@ -706,6 +842,9 @@ export function initWork({
       return;
     }
     for (const voice of list) {
+      const item = document.createElement("div");
+      item.className = "work-voice-item";
+
       const row = document.createElement("div");
       row.className = "work-voice-row";
       row.dataset.voiceId = voice.id;
@@ -751,19 +890,7 @@ export function initWork({
         playBtn.disabled = true;
         playBtn.textContent = "…";
         try {
-          let blob = readVoiceBlob ? await readVoiceBlob(voice.id) : null;
-          if (!blob) {
-            const client = getClient?.();
-            if (!client || !voice.message_id) {
-              throw new Error(voice.message_id ? "Connect Telegram to play this voice note." : "Voice audio is missing from this device.");
-            }
-            blob = await downloadWorkVoice(client, voice.message_id, {
-              savedChatId: savedChatId(),
-              saveChatId,
-              mimeType: voice.mime_type || "audio/webm",
-            });
-            if (saveVoiceBlob) await saveVoiceBlob(voice.id, blob);
-          }
+          const blob = await loadVoiceBlob(voice);
           const url = URL.createObjectURL(blob);
           const audio = new Audio(url);
           playingAudio = audio;
@@ -795,6 +922,20 @@ export function initWork({
           playBtn.textContent = "▶";
           toast?.(error.message || "Could not play voice note.", "error");
         }
+      });
+
+      const transcribeBtn = document.createElement("button");
+      transcribeBtn.type = "button";
+      transcribeBtn.className = "secondary work-voice-transcribe";
+      const isBusy = transcribingVoiceId === voice.id;
+      transcribeBtn.disabled = Boolean(transcribingVoiceId);
+      transcribeBtn.textContent = isBusy ? "…" : (voice.transcript ? "↻ Aa" : "Aa");
+      transcribeBtn.title = voice.transcript
+        ? "Re-transcribe voice note with Whisper AI"
+        : "Transcribe voice note to text with offline Whisper AI";
+      transcribeBtn.setAttribute("aria-label", transcribeBtn.title);
+      transcribeBtn.addEventListener("click", () => {
+        void transcribeVoiceNote(voice, task);
       });
 
       const delBtn = document.createElement("button");
@@ -830,12 +971,35 @@ export function initWork({
         if (fresh) renderVoiceNotes(fresh.voice_notes, fresh);
       });
 
-      row.append(playBtn, body, delBtn);
-      area.append(row);
+      row.append(playBtn, body, transcribeBtn, delBtn);
+      item.append(row);
+
+      if (voice.transcript) {
+        const card = document.createElement("div");
+        card.className = "work-voice-transcript";
+        const p = document.createElement("p");
+        p.className = "work-voice-transcript-text";
+        p.textContent = voice.transcript;
+        const actions = document.createElement("div");
+        actions.className = "work-voice-transcript-actions";
+        const addNotesBtn = document.createElement("button");
+        addNotesBtn.type = "button";
+        addNotesBtn.className = "secondary";
+        addNotesBtn.textContent = "+ Add to Notes";
+        addNotesBtn.addEventListener("click", () => {
+          appendTextToNotes(voice.transcript);
+          toast?.("Transcript added to Notes.");
+        });
+        actions.append(addNotesBtn);
+        card.append(p, actions);
+        item.append(card);
+      }
+
+      area.append(item);
     }
   }
 
-  async function startVoiceRecording() {
+  async function startVoiceRecording(mode = "voice") {
     if (activeRecorder) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       toast?.("Voice recording is not supported in this browser.", "error");
@@ -848,15 +1012,20 @@ export function initWork({
       const mimeType = pickVoiceMime();
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
       activeRecorder = recorder;
+      recMode = mode === "dictate" ? "dictate" : "voice";
       recChunks = [];
       recDiscarded = false;
       recStartedAt = Date.now();
 
       const recBar = $("#workVoiceRecBar");
       const recBtn = $("#workVoiceRecordBtn");
+      const dictateBtn = $("#workDictateBtn");
       const timerEl = $("#workVoiceRecTimer");
+      const stopLabel = $("#workVoiceStopBtn span");
       if (timerEl) timerEl.textContent = "0:00";
+      if (stopLabel) stopLabel.textContent = recMode === "dictate" ? "Transcribe" : "Save";
       recBtn?.classList.add("hidden");
+      if (dictateBtn) dictateBtn.disabled = true;
       recBar?.classList.remove("hidden");
 
       recTimer = setInterval(() => {
@@ -868,6 +1037,7 @@ export function initWork({
       });
 
       recorder.addEventListener("stop", async () => {
+        const modeAtStop = recMode;
         const duration = Math.max(1, Math.round((Date.now() - recStartedAt) / 1000));
         const finalMime = recorder.mimeType || mimeType || "audio/webm";
         const chunks = recChunks.slice();
@@ -877,6 +1047,31 @@ export function initWork({
 
         const blob = new Blob(chunks, { type: finalMime });
         if (!blob.size) return;
+
+        if (modeAtStop === "dictate") {
+          const dictBtn = $("#workDictateBtn");
+          if (dictBtn) dictBtn.disabled = true;
+          try {
+            const result = await transcribeAudioBlob(blob, {
+              onProgress: showWhisperProgress,
+            });
+            const text = String(result?.text || "").trim();
+            if (!text) {
+              toast?.("No clear speech detected — try speaking closer to the mic.", "error");
+              return;
+            }
+            appendTextToNotes(text);
+            const backend = result.device === "webgpu" ? "WebGPU" : "WASM";
+            toast?.(`Added to Notes (${result.modelLabel} · ${backend}).`);
+          } catch (error) {
+            toast?.(error.message || "Voice dictation failed.", "error");
+          } finally {
+            hideWhisperProgress();
+            if (dictBtn) dictBtn.disabled = false;
+          }
+          return;
+        }
+
         const voiceId = crypto.randomUUID();
         const ext = extForAudioMime(finalMime);
         const now = Date.now();
@@ -924,6 +1119,7 @@ export function initWork({
   function closeDetailModalClean() {
     cancelVoiceRecording();
     stopVoicePlayback();
+    hideWhisperProgress();
     closeAllCustomSelects(null);
     closeModal($("#workDetailModal"));
   }
@@ -1090,9 +1286,18 @@ export function initWork({
   }
 
   $("#workFab")?.addEventListener("click", openCreate);
-  $("#workVoiceRecordBtn")?.addEventListener("click", () => { void startVoiceRecording(); });
+  $("#workVoiceRecordBtn")?.addEventListener("click", () => { void startVoiceRecording("voice"); });
+  $("#workDictateBtn")?.addEventListener("click", () => { void startVoiceRecording("dictate"); });
   $("#workVoiceStopBtn")?.addEventListener("click", stopVoiceRecording);
   $("#workVoiceCancelBtn")?.addEventListener("click", cancelVoiceRecording);
+  document.querySelectorAll(".work-lang-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setWhisperLanguage(btn.dataset.whisperLang);
+      syncWhisperUi();
+    });
+  });
+  window.addEventListener("bean-whisper-settings-changed", syncWhisperUi);
+  syncWhisperUi();
   $("#workDetailDateBtn")?.addEventListener("click", () => {
     datePicker?.open({
       value: $("#workDetailDate").value || selectedDate(),

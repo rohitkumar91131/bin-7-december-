@@ -57,6 +57,7 @@ export function normalizeTask(raw, fallbackDate = todayKey()) {
       size: Math.max(0, Number(item.size || 0)),
       message_id: Number(item.message_id || 0),
       created_at: toEpochMs(item.created_at) || updatedAt,
+      ...(item.transcript ? { transcript: String(item.transcript).trim() } : {}),
     }))
     : [];
   return {

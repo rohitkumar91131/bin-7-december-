@@ -27,6 +27,8 @@ import { initWork } from "./work.js";
 import { getBeanDatePicker } from "./custom-pickers.js";
 import { classifyTelegramConnectError } from "./telegram-boot-error.js";
 import { askDeleteConfirm } from "./delete-confirm.js";
+import { getHighAccuracyMode, setHighAccuracyMode } from "./whisper-config.js";
+import { getActiveWhisperSummary } from "./whisper-client.js";
 import "./style.css";
 import "./overrides.css";
 
@@ -1289,6 +1291,31 @@ resumeGallery.addEventListener("click", () => {
     if (!enabled) localStorage.removeItem(LAST_VIEW_KEY);
   } catch { showActionToast("Could not save the resume setting.", "error"); }
   renderResumePreference();
+});
+const whisperHighAccuracyBtn = $("#whisperHighAccuracy");
+async function renderWhisperPreference() {
+  if (!whisperHighAccuracyBtn) return;
+  const enabled = getHighAccuracyMode();
+  whisperHighAccuracyBtn.setAttribute("aria-checked", String(enabled));
+  const statusEl = $("#whisperHighAccuracyStatus");
+  if (statusEl) statusEl.textContent = enabled ? "On" : "Off";
+  const detailEl = $("#whisperModeDetail");
+  if (detailEl) {
+    detailEl.textContent = enabled ? "Whisper Base · High Accuracy" : "Whisper Tiny · Fast";
+    const summary = await getActiveWhisperSummary().catch(() => null);
+    if (summary && detailEl) {
+      const backend = summary.device === "webgpu" ? "WebGPU" : "WASM";
+      detailEl.textContent = `${summary.modelLabel} · ${enabled ? "Accurate" : "Fast"} · ${backend}`;
+    }
+  }
+}
+void renderWhisperPreference();
+whisperHighAccuracyBtn?.addEventListener("click", () => {
+  const next = setHighAccuracyMode(!getHighAccuracyMode());
+  void renderWhisperPreference();
+  showActionToast(next
+    ? "High Accuracy Mode ON · Using Whisper Base (downloads once, cached locally)."
+    : "High Accuracy Mode OFF · Using Whisper Tiny (fastest for mobile).");
 });
 window.addEventListener("storage", event => {
   if (event.key === RESUME_KEY || event.key === null) renderResumePreference();
