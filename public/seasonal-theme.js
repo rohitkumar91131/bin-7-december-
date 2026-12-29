@@ -6,12 +6,22 @@
   const MANUAL_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
   const CUSTOM_THEME_VARS = [
     "--bg", "--panel", "--panel-raised", "--inset", "--input-bg", "--text", "--muted",
-    "--line", "--accent", "--accent-hover", "--on-accent", "--secondary", "--page-gradient",
+    "--line", "--control-line", "--accent", "--accent-hover", "--on-accent", "--secondary",
+    "--secondary-hover", "--selected-bg", "--link", "--page-gradient",
     "--brand-mark", "--sticky-bg", "--hover-line", "--brand-ring", "--brand-glow",
     "--accent-shadow", "--accent-shadow-strong", "--accent-line", "--folder-gradient",
-    "--primary-gradient", "--occasion-bg-image", "--occasion-bg-opacity",
+    "--primary-gradient", "--badge-bg", "--initial-bg", "--loading-bg", "--viewer-bg",
+    "--table-head", "--marquee-fill", "--disabled-fg", "--disabled-bg",
+    "--radius-control", "--radius-card", "--radius-dialog",
+    "--occasion-bg-image", "--occasion-bg-opacity",
   ];
   let timer, lastPastDate, lastSignature;
+
+  function withHexAlpha(hex, alphaHex) {
+    if (typeof hex !== "string") return "";
+    const trimmed = hex.trim();
+    return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? `${trimmed}${alphaHex}` : "";
+  }
 
   function loadRemoteOccasions() {
     try {
@@ -111,6 +121,7 @@
     for (const prop of CUSTOM_THEME_VARS) style.removeProperty(prop);
     const t = pack?.theme;
     if (!t || typeof t !== "object") return;
+    const badgeBase = t.inputBg || t.bg;
     const map = {
       "--bg": t.bg,
       "--panel": t.panel,
@@ -120,20 +131,35 @@
       "--text": t.text,
       "--muted": t.muted,
       "--line": t.line,
+      "--control-line": t.controlLine || t.muted || t.line,
       "--accent": t.accent,
       "--accent-hover": t.accentHover,
       "--on-accent": t.onAccent,
       "--secondary": t.secondary,
+      "--secondary-hover": t.secondaryHover || t.panelRaised || t.secondary,
+      "--selected-bg": t.selectedBg || t.secondary || t.panelRaised,
+      "--link": t.link || t.accentHover || t.accent,
       "--page-gradient": t.pageGradient,
       "--sticky-bg": t.bg,
       "--hover-line": t.accent,
-      "--brand-ring": t.accent ? `${t.accent}88` : "",
-      "--brand-glow": t.accent ? `${t.accent}30` : "",
-      "--accent-shadow": t.accent ? `${t.accent}30` : "",
-      "--accent-shadow-strong": t.accent ? `${t.accent}30` : "",
+      "--brand-ring": withHexAlpha(t.accent, "88"),
+      "--brand-glow": withHexAlpha(t.accent, "30"),
+      "--accent-shadow": withHexAlpha(t.accent, "30"),
+      "--accent-shadow-strong": withHexAlpha(t.accent, "30"),
       "--accent-line": t.accent,
       "--folder-gradient": t.panelRaised && t.panel ? `linear-gradient(145deg, ${t.panelRaised}, ${t.panel})` : "",
       "--primary-gradient": t.accentHover && t.accent ? `linear-gradient(180deg, ${t.accentHover}, ${t.accent})` : "",
+      "--badge-bg": t.badgeBg || withHexAlpha(badgeBase, "F0"),
+      "--initial-bg": t.initialBg || withHexAlpha(t.bg, "DD"),
+      "--loading-bg": t.loadingBg || withHexAlpha(t.bg, "EF"),
+      "--viewer-bg": t.viewerBg || t.bg,
+      "--table-head": t.tableHead || t.panelRaised || t.secondary,
+      "--marquee-fill": t.marqueeFill || withHexAlpha(t.accent, "22"),
+      "--disabled-fg": t.disabledFg || withHexAlpha(t.muted, "99"),
+      "--disabled-bg": t.disabledBg || withHexAlpha(t.panelRaised || t.panel, "99"),
+      "--radius-control": t.radiusControl || "10px",
+      "--radius-card": t.radiusCard || "14px",
+      "--radius-dialog": t.radiusDialog || "16px",
       "--brand-mark": t.brandMark ? JSON.stringify(String(t.brandMark)) : "",
       "--occasion-bg-opacity": t.backgroundOpacity != null ? String(t.backgroundOpacity) : "",
     };

@@ -124,6 +124,10 @@ test("remote occasions support one-time multi-day events, yearly repeats, priori
   assert.equal(day1.pack.occasion, "fauji");
   assert.equal(day1.props.get("--bg"), "#1c140e");
   assert.equal(day1.props.get("--accent"), "#f59e0b");
+  assert.equal(day1.props.get("--radius-control"), "10px");
+  assert.equal(day1.props.get("--radius-card"), "14px");
+  assert.equal(day1.props.get("--radius-dialog"), "16px");
+  assert.equal(day1.props.get("--badge-bg"), "#1c140eF0");
   assert.equal(runAt("2026-04-05T18:29:59Z").pack.occasion, "fauji");
   assert.equal(runAt("2026-04-05T18:30:00Z").pack, null);
   assert.equal(runAt("2027-04-04T12:00:00Z").pack, null); // one-time does not repeat in 2027
@@ -132,3 +136,14 @@ test("remote occasions support one-time multi-day events, yearly repeats, priori
   assert.equal(runAt("2029-01-02T12:00:00Z").pack.occasion, "winter-fest");
   assert.equal(runAt("2029-01-03T12:00:00Z").pack, null);
 });
+
+test("seasonal.css defines default border-radius and badge tokens on generic html[data-occasion]", () => {
+  const css = readFileSync(new URL("../public/seasonal.css", import.meta.url), "utf8");
+  const genericBlock = css.match(/html\[data-occasion\]\s*\{[^}]+\}/);
+  assert.ok(genericBlock, "expected generic html[data-occasion] default token block");
+  assert.match(genericBlock[0], /--radius-control:\s*10px/);
+  assert.match(genericBlock[0], /--radius-card:\s*14px/);
+  assert.match(genericBlock[0], /--radius-dialog:\s*16px/);
+  assert.match(genericBlock[0], /--badge-bg:/);
+});
+
