@@ -147,3 +147,47 @@ test("seasonal.css defines default border-radius and badge tokens on generic htm
   assert.match(genericBlock[0], /--badge-bg:/);
 });
 
+test("Endless Waiting is a manual non-seasonal light theme with Cormorant Garamond, Inter and moving fog", () => {
+  // Never auto-activates on any date
+  for (const instant of ["2026-01-01T12:00:00Z", "2026-07-11T12:00:00Z", "2026-12-30T12:00:00Z"]) {
+    assert.notEqual(themeAt(instant)?.occasion, "endless-waiting");
+  }
+  // Activates cleanly when selected manually
+  const storage = new Map();
+  const window = {};
+  const document = {
+    readyState: "loading",
+    documentElement: { dataset: {} },
+    querySelector: () => null,
+    addEventListener() {},
+  };
+  class Clock extends Date {
+    constructor() { super("2026-12-30T12:00:00Z"); }
+    static now() { return Date.parse("2026-12-30T12:00:00Z"); }
+  }
+  runInNewContext(script, {
+    window, document, Date: Clock,
+    localStorage: {
+      getItem: (k) => storage.get(k) ?? null,
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k),
+    },
+  });
+  window.beanSelectOccasion("endless-waiting");
+  assert.equal(window.beanSeasonalPack?.occasion, "endless-waiting");
+  assert.equal(window.beanSeasonalPack?.folder, "endless-waiting");
+  assert.equal(window.beanSeasonalPack?.color, "#D8E5E6");
+  assert.equal(document.documentElement.dataset.occasion, "endless-waiting");
+  assert.equal(window.beanOccasionSelection.mode, "manual");
+
+  const css = readFileSync(new URL("../public/seasonal.css", import.meta.url), "utf8");
+  assert.match(css, /html\[data-occasion="endless-waiting"\]/);
+  assert.match(css, /--bg:\s*#D8E5E6/);
+  assert.match(css, /--inset:\s*#BFCED2/);
+  assert.match(css, /--accent:\s*#46566F/);
+  assert.match(css, /--control-line:\s*#8998A3/);
+  assert.match(css, /--text:\s*#303844/);
+  assert.match(css, /--emotional-accent:\s*#A79BA8/);
+  assert.match(css, /Cormorant Garamond/);
+  assert.match(css, /@keyframes endless-waiting-fog/);
+});

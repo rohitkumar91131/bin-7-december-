@@ -179,6 +179,7 @@
       { name: "Cheer Up the Lonely Day", date: `${year}-07-11`, startDate: `${year}-07-11`, endDate: `${year}-07-11`, repeatYearly: true, folder: "loneliness", occasion: "loneliness", color: "#263142" },
       { name: "Diwali", date: "2027-10-29", startDate: "2027-10-29", endDate: "2027-10-29", repeatYearly: false, folder: "diwali-2027-pack", occasion: "diwali", color: "#20111C" },
       { name: "Christmas", date: "2026-12-25", startDate: "2026-12-25", endDate: "2026-12-25", repeatYearly: false, folder: "christmas theme icons", occasion: "christmas", color: "#091B16" },
+      { name: "Endless Waiting", date: "", startDate: "", endDate: "", repeatYearly: false, folder: "endless-waiting", occasion: "endless-waiting", color: "#D8E5E6" },
     ];
     const mergedMap = new Map(builtin.map((item) => [item.occasion, item]));
     for (const remote of loadRemoteOccasions()) {

@@ -1,3 +1,5 @@
+@import url("https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@400;500;600;700&display=swap");
+
 /* Theme palettes share the same component system; each date supplies only the occasion tokens. */
 /* Default tokens for any occasion (including dynamic remote packs from occasions.json). */
 html[data-occasion] {
@@ -931,4 +933,146 @@ html[data-occasion] body::before {
   background-size: cover;
   background-position: center;
   opacity: var(--occasion-bg-opacity, 0.25);
+}
+
+/* Endless Waiting — Emotional manual light-mist cinematic theme */
+html[data-occasion="endless-waiting"] {
+  --bg: #D8E5E6;
+  --panel: #E7EFF0;
+  --panel-raised: #F0F5F6;
+  --inset: #BFCED2;
+  --input-bg: #EBF2F3;
+  --text: #303844;
+  --muted: #596678;
+  --line: #9EAFB8;
+  --control-line: #8998A3;
+  --accent: #46566F;
+  --accent-hover: #36445A;
+  --on-accent: #F2F6F7;
+  --secondary: #BFCED2;
+  --secondary-hover: #B1C3C8;
+  --selected-bg: #C9D5DC;
+  --link: #46566F;
+  --emotional-accent: #A79BA8;
+  --festive-detail: #A79BA8;
+  --danger: #9B4358;
+  --danger-hover: #833648;
+  --danger-line: #8A3A4E;
+  --error: #8C2D42;
+  --error-bg: #EBDDE1;
+  --success: #2D6A4F;
+  --warning: #7E5A1E;
+  --info: #365778;
+  --viewer-bg: #C9D6D9;
+  --overlay: rgba(48, 56, 68, .54);
+  --sticky-bg: #D8E5E6;
+  --primary-gradient: linear-gradient(180deg, #536582, #46566F);
+  --page-gradient:
+    radial-gradient(ellipse at 12% 8%, rgba(255, 255, 255, .55), transparent 48%),
+    radial-gradient(ellipse at 86% 18%, rgba(167, 155, 168, .26), transparent 46%),
+    radial-gradient(ellipse at 50% 100%, rgba(137, 152, 163, .34), transparent 54%),
+    linear-gradient(160deg, #E4EEEF 0%, #D8E5E6 48%, #BFCED2 100%);
+  --folder-gradient: linear-gradient(145deg, #EEF4F5, #DCE7E9);
+  --card-shadow: 0 8px 26px rgba(48, 56, 68, .10);
+  --floating-shadow: 0 18px 48px rgba(48, 56, 68, .18);
+  --radius-control: 12px;
+  --radius-card: 16px;
+  --radius-dialog: 18px;
+  --brand-mark: "◌";
+  --brand-ring: rgba(70, 86, 111, .45);
+  --brand-glow: rgba(167, 155, 168, .38);
+  --accent-shadow: rgba(70, 86, 111, .22);
+  --accent-shadow-strong: rgba(70, 86, 111, .30);
+  --hover-line: #46566F;
+  --badge-bg: rgba(240, 245, 246, .94);
+  --initial-bg: rgba(216, 229, 230, .90);
+  --loading-bg: rgba(216, 229, 230, .94);
+  --table-head: #CAD8DC;
+  --accent-line: #8998A3;
+  --marquee-fill: rgba(167, 155, 168, .20);
+  --disabled-fg: rgba(89, 102, 120, .58);
+  --disabled-bg: rgba(191, 206, 210, .62);
+}
+
+@keyframes endless-waiting-fog {
+  0%, 100% { transform: translate3d(-3%, 0, 0) scale(1.02); opacity: .48; }
+  50% { transform: translate3d(3%, -1.5%, 0) scale(1.06); opacity: .66; }
+}
+
+html[data-occasion="endless-waiting"] body {
+  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  transition: background-color .45s ease, color .45s ease;
+}
+
+html[data-occasion="endless-waiting"] body::after {
+  content: "";
+  position: fixed;
+  inset: -12% -10%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 46% 28% at 22% 28%, rgba(255, 255, 255, .58), transparent 70%),
+    radial-gradient(ellipse 52% 30% at 78% 66%, rgba(167, 155, 168, .24), transparent 72%),
+    radial-gradient(ellipse 60% 24% at 48% 88%, rgba(240, 246, 247, .52), transparent 74%);
+  animation: endless-waiting-fog 26s ease-in-out infinite;
+}
+
+html[data-occasion="endless-waiting"] :is(.brand, h1, h2, h3, #folderHeading) {
+  font-family: "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  letter-spacing: 0.015em;
+}
+html[data-occasion="endless-waiting"] .brand {
+  font-size: 26px;
+  font-weight: 600;
+}
+html[data-occasion="endless-waiting"] .brand::after {
+  color: var(--emotional-accent);
+  font-family: "Inter", system-ui, sans-serif;
+}
+
+html[data-occasion="endless-waiting"] :is(button, .view-tab, .card, .panel, .folder-panel, .settings-menu, .modalbox) {
+  transition: background-color .38s cubic-bezier(.22, 1, .36, 1),
+              border-color .38s cubic-bezier(.22, 1, .36, 1),
+              color .38s cubic-bezier(.22, 1, .36, 1),
+              box-shadow .38s cubic-bezier(.22, 1, .36, 1),
+              opacity .38s cubic-bezier(.22, 1, .36, 1);
+}
+
+html[data-occasion="endless-waiting"] button.danger {
+  color: #F7FAFB;
+}
+html[data-occasion="endless-waiting"] .activity.is-loading {
+  background: var(--loading-bg);
+}
+html[data-occasion="endless-waiting"] .music-player {
+  color: var(--text);
+  background: linear-gradient(100deg, #D8E5E6, #C9D8DC 54%, #D2CBD5);
+  border-bottom: 1px solid var(--control-line);
+  box-shadow: 0 3px 14px rgba(48, 56, 68, .10);
+}
+html[data-occasion="endless-waiting"] .music-player button {
+  color: var(--text);
+  background: rgba(70, 86, 111, .10);
+  border-color: rgba(70, 86, 111, .28);
+}
+html[data-occasion="endless-waiting"] .music-player button:hover {
+  background: rgba(70, 86, 111, .20);
+}
+html[data-occasion="endless-waiting"] .music-player button[aria-pressed="true"] {
+  outline: 2px solid var(--accent);
+}
+html[data-occasion="endless-waiting"] .music-player #musicVolume {
+  accent-color: var(--accent);
+}
+html[data-occasion="endless-waiting"] #downloadUploader svg rect {
+  stroke: var(--accent);
+  fill: var(--panel);
+}
+html[data-occasion="endless-waiting"] body.uploader-page code {
+  color: #364B63;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-occasion="endless-waiting"] body::after {
+    animation: none;
+  }
 }
