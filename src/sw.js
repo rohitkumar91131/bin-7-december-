@@ -1,4 +1,5 @@
 import { mergeUploadDate, resolveUploadDates, saveUploadDates } from "./upload-dates.js";
+import { catchUpJsonChannel } from "./json-sync.js";
 import { uploadTime, galleryHistory, mergeVisibility } from "./manifest-transfer.js";
 import { SHARE_TARGET_PATH, saveSharedPayload } from "./share-target.js";
 import { TelegramClient } from "teleproto";
@@ -14,10 +15,11 @@ const SYNC_TIME_BUDGET_MS = 22_000;
 const CONNECT_TIMEOUT_MS = 12_000;
 
 const dbReady = new Promise((resolve, reject) => {
-  const request = indexedDB.open(DB_NAME, 2);
+  const request = indexedDB.open(DB_NAME, 3);
   request.onupgradeneeded = () => {
     const db = request.result;
-    if (!db.objectStoreNames.contains("files")) db.createObjectStore("files", { keyPath: "file_id" });
+    const files = db.objectStoreNames.contains("files") ? request.transaction.objectStore("files") : db.createObjectStore("files", { keyPath: "file_id" });
+    if (!files.indexNames.contains("path")) files.createIndex("path", "path", { unique: false });
     if (!db.objectStoreNames.contains("thumbs")) db.createObjectStore("thumbs", { keyPath: "asset_id" });
     if (!db.objectStoreNames.contains("originals")) db.createObjectStore("originals", { keyPath: "file_id" });
     if (!db.objectStoreNames.contains("processed")) db.createObjectStore("processed", { keyPath: "message_id" });
@@ -29,11 +31,27 @@ const dbReady = new Promise((resolve, reject) => {
 
 function dbRequest(storeName, method, value) {
   return dbReady.then((db) => new Promise((resolve, reject) => {
-    const store = db.transaction(storeName, method === "get" ? "readonly" : "readwrite").objectStore(storeName);
+    const store = db.transaction(storeName, method === "get" || method === "getAll" ? "readonly" : "readwrite").objectStore(storeName);
     const request = method === "get" ? store.get(value) : method === "getAll" ? store.getAll() : store.put(value);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   }));
+}
+
+async function dbGetByIndexValues(storeName, indexName, values) {
+  if (!values.length) return [];
+  const db = await dbReady;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, "readonly");
+    const index = tx.objectStore(storeName).index(indexName);
+    const results = [];
+    for (const value of new Set(values)) {
+      const request = index.getAll(IDBKeyRange.only(value));
+      request.onsuccess = () => results.push(...request.result);
+    }
+    tx.oncomplete = () => resolve(results);
+    tx.onerror = () => reject(tx.error);
+  });
 }
 
 const getMeta = async (key) => (await dbRequest("meta", "get", key))?.value;
@@ -87,7 +105,7 @@ async function saveChange(change) {
   await setMeta("changeLog", [...changes.filter((item) => item.change_id !== change.change_id), change].slice(-500));
 }
 
-async function parseMessage(client, message, source = "json", sourcePeer = null, pathIndex = null) {
+async function parseMessage(client, message, source = "json", sourcePeer = null, importedFiles = null) {
   if (!message?.media || !messageName(message).toLowerCase().endsWith(".json")) return false;
   const messageId = Number(message.id);
   const sourcePeerId = String(sourcePeer?.id ?? sourcePeer?.channelId ?? "");
@@ -150,14 +168,13 @@ async function parseMessage(client, message, source = "json", sourcePeer = null,
     });
   }
 
-  let byPath = pathIndex;
-  if (!byPath) {
-    byPath = new Map();
-    for (const file of await dbRequest("files", "getAll")) {
-      const list = byPath.get(file.path) || [];
-      list.push(file);
-      byPath.set(file.path, list);
-    }
+  const paths = [...new Set([...records.values()].map((record) => record.path))];
+  const versionsAtPaths = await dbGetByIndexValues("files", "path", paths);
+  const byPath = new Map();
+  for (const file of versionsAtPaths) {
+    const list = byPath.get(file.path) || [];
+    list.push(file);
+    byPath.set(file.path, list);
   }
   for (const record of records.values()) {
     const previous = await dbRequest("files", "get", record.file_id);
@@ -185,6 +202,7 @@ async function parseMessage(client, message, source = "json", sourcePeer = null,
     record.assets = merge(previous?.assets, record.assets, "asset_id");
     mergeUploadDate(record, previous, uploadedAt);
     await dbRequest("files", "put", record);
+    importedFiles?.set(record.file_id, record);
     const nextList = samePath.filter((file) => file.file_id !== record.file_id);
     nextList.push(record);
     byPath.set(record.path, nextList);
@@ -235,16 +253,6 @@ async function updateStorageSummary() {
   return summary;
 }
 
-async function buildPathIndex() {
-  const index = new Map();
-  for (const file of await dbRequest("files", "getAll")) {
-    const list = index.get(file.path) || [];
-    list.push(file);
-    index.set(file.path, list);
-  }
-  return index;
-}
-
 function withTimeout(promise, ms, message) {
   let timer;
   return Promise.race([
@@ -267,11 +275,8 @@ async function syncTelegram() {
   const startedAt = Date.now();
   const withinBudget = () => Date.now() - startedAt < SYNC_TIME_BUDGET_MS;
   const client = new TelegramClient(new StringSession(session), Number(credentials.apiId), credentials.apiHash, { connectionRetries: 2 });
-  let pathIndex = null;
-  const parse = async (message, source, peer) => {
-    if (!pathIndex) pathIndex = await buildPathIndex();
-    return parseMessage(client, message, source, peer, pathIndex);
-  };
+  const importedFiles = new Map();
+  const parse = (message, source, peer) => parseMessage(client, message, source, peer, importedFiles);
 
   try {
     await withTimeout(client.connect(), CONNECT_TIMEOUT_MS, "Telegram connection timed out in background.");
@@ -284,25 +289,40 @@ async function syncTelegram() {
 
     let imported = false;
 
-    // 1. Prioritize newest JSON manifests first so quick wakeups always catch fresh backups.
-    let cursor = Number(await getMeta("liveCursor") || 0);
-    if (cursor) {
-      const messages = Array.from(await client.getMessages(json.entity, { minId: cursor, limit: 60, reverse: true }));
-      for (const message of messages) {
-        if (!withinBudget()) break;
-        if (await parse(message, "json", json.entity)) imported = true;
-        cursor = Math.max(cursor, Number(message.id));
-      }
-      if (messages.length) await setMeta("liveCursor", cursor);
-    } else {
-      const recent = Array.from(await client.getMessages(json.entity, { limit: 60 }));
-      for (const message of recent.reverse()) {
-        if (!withinBudget()) break;
-        if (await parse(message, "json", json.entity)) imported = true;
-      }
-      cursor = Math.max(0, ...recent.map((message) => Number(message.id)));
-      if (cursor) await setMeta("liveCursor", cursor);
-    }
+    // 1. Prioritize newest JSON manifests first so quick wakeups catch all fresh backups within budget.
+    const catchUp = await catchUpJsonChannel({
+      fetchPage: (options) => client.getMessages(json.entity, options),
+      processPage: async (messages) => {
+        let pageImported = 0;
+        let pagePending = 0;
+        let lastProcessedId = 0;
+        for (const message of messages) {
+          if (!withinBudget()) break;
+          const mid = Number(message?.id || 0);
+          if (message?.media && messageName(message).toLowerCase().endsWith(".json")) {
+            const existing = await dbRequest("processed", "get", mid);
+            if ((existing?.parser_version || 0) < PARSER_VERSION) {
+              pagePending++;
+              if (await parse(message, "json", json.entity)) pageImported++;
+            }
+          }
+          if (mid > lastProcessedId) lastProcessedId = mid;
+        }
+        if (pagePending > 0) {
+          const total = Number(await getMeta("jsonManifestsTotal") || 0) + pagePending;
+          const parsed = Number(await getMeta("jsonManifestsParsed") || 0) + pageImported;
+          await Promise.all([setMeta("jsonManifestsTotal", total), setMeta("jsonManifestsParsed", parsed)]);
+        }
+        return { imported: pageImported, pending: pagePending, lastProcessedId };
+      },
+      getCursor: () => getMeta("liveCursor"),
+      saveCursor: (next) => setMeta("liveCursor", next),
+      pageSize: 100,
+      recentWindow: 100,
+      maxBackfillPages: 1,
+      shouldContinue: withinBudget,
+    });
+    if (catchUp.imported > 0) imported = true;
 
     // 2. Sync Hidden / Unhidden incremental cursors while within budget.
     if (withinBudget()) {
@@ -429,17 +449,16 @@ async function syncTelegram() {
     }
 
     // 5. Resolve upload dates for newly imported items only if budget remains.
-    if (imported && withinBudget()) {
-      const files = await dbRequest("files", "getAll");
+    if (importedFiles.size && withinBudget()) {
       const db = await dbReady;
-      await resolveUploadDates(files, async (ids) => {
+      await resolveUploadDates([...importedFiles.values()], async (ids) => {
         if (!withinBudget()) return [];
         await new Promise((resolve) => setTimeout(resolve, 400));
         return withinBudget() ? client.getMessages(bin.entity, { ids }) : [];
       }, (updates) => saveUploadDates(db, updates));
     }
 
-    const storageSummary = historyComplete ? await updateStorageSummary() : null;
+    const storageSummary = imported && historyComplete ? await updateStorageSummary() : null;
     await setMeta("backgroundSyncAt", Date.now());
     await setMeta("backgroundSyncError", "");
     if (imported && self.registration.showNotification && self.Notification?.permission === "granted") {

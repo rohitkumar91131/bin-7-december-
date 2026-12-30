@@ -1,5 +1,6 @@
 import { editLikes, migrateLikes, syncChannel, manifestCaption } from "./likes-sync.js";
 import { mergeUploadDate, resolveUploadDates, saveUploadDates } from "./upload-dates.js";
+import { catchUpJsonChannel, runResumableHomeRepair } from "./json-sync.js";
 import { missingHomeManifest, transferManifests, visibilityChange, copyManifest, uploadTime, galleryHistory, mergeVisibility } from "./manifest-transfer.js";
 import "./occasion-icons.js";
 import { createPreviewSync } from "./card-preview-sync.js";
@@ -761,7 +762,7 @@ async function processJsonMessage(message, source = "json", sourcePeer = state.j
   return true;
 }
 
-async function processJsonMessages(messages, source = "json", sourcePeer = state.jsonPeer) {
+async function processJsonMessagesWithStats(messages, source = "json", sourcePeer = state.jsonPeer) {
   const candidates = messages.filter((message) => message?.media && messageName(message).toLowerCase().endsWith(".json"));
   const ids = candidates.map((message) => source === "json" ? Number(message.id) : `${source}:${peerId(sourcePeer)}:${Number(message.id)}`);
   const processedById = new Map((await dbGetMany("processed", ids)).map((record) => [String(record.message_id), record]));
@@ -781,7 +782,11 @@ async function processJsonMessages(messages, source = "json", sourcePeer = state
       renderJsonProgress(parsed, total);
     }
   }
-  return imported;
+  return { imported, pending: pending.length };
+}
+
+async function processJsonMessages(messages, source = "json", sourcePeer = state.jsonPeer) {
+  return (await processJsonMessagesWithStats(messages, source, sourcePeer)).imported;
 }
 
 async function persistFolderState(recycleChange = {}) {
@@ -1403,9 +1408,11 @@ async function activateTelegram(user, { fromBackground = false } = {}) {
   await loadLocalFiles();
   syncCardPreviews();
   if (view) restoreGalleryView(view).catch(error => console.warn("Could not restore gallery view", error));
-  try { await syncFoldersChannel(); }
+  try {
+    const foldersChanged = await syncFoldersChannel();
+    if (foldersChanged) await loadLocalFiles();
+  }
   catch (error) { console.warn("Folder-channel sync failed; keeping the Telegram session active", error); }
-  await loadLocalFiles();
   if (!$("#shareTargetModal")?.classList.contains("hidden") && activeShareState?.classified?.kind === "files") {
     const chosen = $("#shareTargetFolderSelect")?.value || "";
     populateShareFolderSelect();
@@ -1413,9 +1420,7 @@ async function activateTelegram(user, { fromBackground = false } = {}) {
       $("#shareTargetFolderSelect").value = chosen;
     }
   }
-  if (historyComplete) {
-    refreshUploadDates().then(repairHomeIndex).catch(error => console.warn("Home index check deferred", error));
-  }
+  if (historyComplete) scheduleIndexMaintenance();
   uploads.resume();
   void processPendingShareRequest();
   if (state.activeTab !== "work") {
@@ -1431,52 +1436,64 @@ async function activateTelegram(user, { fromBackground = false } = {}) {
   if (!historyComplete) setTimeout(syncHistory, 1000);
 }
 
+let indexMaintenancePromise = null;
+function scheduleIndexMaintenance() {
+  if (indexMaintenancePromise || !state.client) return;
+  indexMaintenancePromise = (async () => {
+    try {
+      await refreshUploadDates();
+      await repairHomeIndex();
+    } catch (error) {
+      console.warn("Home index check deferred", error);
+    } finally {
+      indexMaintenancePromise = null;
+    }
+  })();
+}
+
 // Older clients indexed Delete as a folder and dated rewritten batches as new uploads.
 // Check only cached Home references, without downloading media or deleting local data.
+let repairingHomeIndex = false;
 async function repairHomeIndex() {
-  if (!state.client || !state.jsonPeer) return;
+  if (repairingHomeIndex || !state.client || !state.jsonPeer) return;
   const { client, jsonPeer } = state;
   const homeId = peerId(jsonPeer);
   const key = "homeTransferRepair:" + homeId;
+  const cursorKey = "homeTransferRepairCursor:" + homeId;
   if (await getMeta(key)) return;
-  const files = state.files.filter(file => !state.folderAssignments[file.file_id]);
-  const ids = new Set();
-  for (const file of files) {
-    for (const part of file.parts) {
-      if (!part.manifest_chat_id || part.manifest_chat_id === homeId) ids.add(part.manifest_message_id);
-    }
-  }
-  const messages = new Map();
-  const all = [...ids];
-  for (let i = 0; i < all.length; i += 100) {
-    const batch = all.slice(i, i + 100);
-    const result = Array.from(await lookupBackupMessages(client, jsonPeer, batch));
-    if (result.length !== batch.length) throw new Error("Incomplete Telegram lookup");
-    for (const id of batch) messages.set(id, null);
-    for (const message of result) {
-      if (!message) continue;
-      // An edited shared batch retains its Telegram ID even after rows move out.
-      if (message.editDate && message.message === "Mr. bean remaining file records") {
-        const bytes = await state.client.downloadMedia(message);
+  repairingHomeIndex = true;
+  try {
+    const files = state.files.filter(file => !state.folderAssignments[file.file_id]);
+    const result = await runResumableHomeRepair({
+      files,
+      homeId,
+      getCursor: () => getMeta(cursorKey),
+      saveCursor: (next) => setMeta(cursorKey, next),
+      markDone: async () => {
+        await setMeta(key, true);
+        await dbRequest("meta", "readwrite", "delete", cursorKey);
+      },
+      lookupBatch: (ids) => lookupBackupMessages(client, jsonPeer, ids),
+      inspectEditedMessage: async (message) => {
+        const bytes = await client.downloadMedia(message);
         const batch = JSON.parse(await bytesToBlob(bytes, "application/json").text());
         if (batch.schema === "ubuntu-linked-backup-v1" && Array.isArray(batch.parts)) {
-          messages.set(Number(message.id), new Set(batch.parts.map(part => String(part.part_id))));
-          continue;
+          return new Set(batch.parts.map(part => String(part.part_id)));
         }
-      }
-      messages.set(Number(message.id), true);
-    }
+        return null;
+      },
+      isMissingHomeManifest: missingHomeManifest,
+      markStaleFiles: async (staleFiles) => {
+        const currentRows = await dbGetMany("files", staleFiles.map((file) => file.file_id));
+        const updates = currentRows.map((current) => ({ ...current, stale_manifest: true }));
+        if (updates.length) await dbPutMany("files", updates);
+      },
+      shouldContinue: () => state.client === client,
+    });
+    if (result.staleCount && state.client === client) await loadLocalFiles();
+  } finally {
+    repairingHomeIndex = false;
   }
-  if (state.client !== client) return;
-  const changes = files.filter(file => missingHomeManifest(file, homeId, messages));
-  for (const file of changes) {
-    const current = await dbRequest("files", "readonly", "get", file.file_id);
-    if (current && missingHomeManifest(current, homeId, messages)) {
-      await dbRequest("files", "readwrite", "put", { ...current, stale_manifest: true });
-    }
-  }
-  await setMeta(key, true);
-  if (changes.length) await loadLocalFiles();
 }
 
 // Share the existing rate limit and FLOOD_WAIT handling with uploads.
@@ -1498,7 +1515,7 @@ async function refreshUploadDates() {
     const count = await resolveUploadDates(state.files, ids => lookupBackupMessages(client, binPeer, ids), async updates => {
       if (client !== state.client) throw new Error("Account changed");
       await saveUploadDates(db, updates);
-      if (Date.now() - lastRender > 5000 && !state.backupActionInProgress) {
+      if (Date.now() - lastRender > 30000 && !state.backupActionInProgress && !state.working) {
         await loadLocalFiles();
         lastRender = Date.now();
       }
@@ -1547,14 +1564,19 @@ async function loadLocalFiles() {
   rebuildPreviewFileIndex();
   if (state.historyComplete) updateStorageSummary();
   for (const file of state.files) {
-    file._latestManifestId = Math.max(0, ...(file.parts || []).map((part) => Number(part.manifest_message_id || 0)));
+    let latestManifestId = 0;
+    for (const part of file.parts || []) {
+      const mid = Number(part.manifest_message_id || 0);
+      if (mid > latestManifestId) latestManifestId = mid;
+    }
+    file._latestManifestId = latestManifestId;
+    file._uploadedAt = Number(file.uploaded_at || 0);
+    file._mtimeBigInt = BigInt(file.mtime_ns || "0");
   }
   state.files.sort((a, b) => {
-    const aUploaded = Number(a.uploaded_at || 0), bUploaded = Number(b.uploaded_at || 0);
-    if (aUploaded !== bUploaded) return bUploaded - aUploaded;
+    if (a._uploadedAt !== b._uploadedAt) return b._uploadedAt - a._uploadedAt;
     if (a._latestManifestId !== b._latestManifestId) return b._latestManifestId - a._latestManifestId;
-    const aTime = BigInt(a.mtime_ns || "0"), bTime = BigInt(b.mtime_ns || "0");
-    if (aTime !== bTime) return aTime > bTime ? -1 : 1;
+    if (a._mtimeBigInt !== b._mtimeBigInt) return a._mtimeBigInt > b._mtimeBigInt ? -1 : 1;
     return 0;
   });
   renderFolders();
@@ -2887,6 +2909,7 @@ function render(reset = false, preserveCount = false, quiet = false) {
 
 async function syncHistory() {
   if (!state.client || state.working) return;
+  const client = state.client;
   const previousFileIds = new Set(state.files.map((file) => file.file_id));
   const hadCompletedHistory = state.historyComplete;
   const sayGallery = (text) => { if (state.activeTab === "gallery") say(text); };
@@ -2894,22 +2917,34 @@ async function syncHistory() {
   setTabSyncing("gallery", true);
   try {
     let latestImported = 0;
+    let folderChanged = false;
     sayGallery("Syncing folder channels and Likes…");
-    try { await syncFoldersChannel(); }
+    try { folderChanged = await syncFoldersChannel(); }
     catch (error) { console.warn("Folder-channel manual sync failed", error); }
     const likesOk = await syncLikes();
     await syncCardPreviews(true);
     sayGallery("Checking recent JSON manifests…");
-    const recentMessages = Array.from(await state.client.getMessages(state.jsonPeer, { limit: 60 }));
-    latestImported = await processJsonMessages(recentMessages.slice().reverse());
-    await loadLocalFiles();
-    if (recentMessages.length) {
-      const newestId = Math.max(...recentMessages.map((message) => Number(message.id)));
-      await setMeta("liveCursor", Math.max(Number(await getMeta("liveCursor") || 0), newestId));
-    }
+    const historyAlreadyComplete = Boolean(await getMeta("historyComplete"));
+    const catchUp = await catchUpJsonChannel({
+      fetchPage: (options) => state.client.getMessages(state.jsonPeer, options),
+      processPage: (messages) => processJsonMessagesWithStats(messages),
+      getCursor: () => getMeta("liveCursor"),
+      saveCursor: (next) => setMeta("liveCursor", next),
+      pageSize: 100,
+      recentWindow: 100,
+      maxBackfillPages: historyAlreadyComplete ? 50 : 1,
+      shouldContinue: () => state.client === client,
+      onProgress: ({ scanned, imported }) => {
+        if (imported > 0) {
+          sayGallery(`Syncing new JSON manifests…\n${scanned.toLocaleString()} messages checked · ${imported.toLocaleString()} manifests parsed`);
+        }
+      },
+    });
+    latestImported = catchUp.imported;
+    if (latestImported > 0 || !state.files.length) await loadLocalFiles();
 
     let cursor = Number(await getMeta("historyCursor") || 0), scanned = Number(await getMeta("historyScanned") || 0), imported = Number(await getMeta("historyImported") || 0);
-    const historyComplete = await getMeta("historyComplete");
+    const historyComplete = historyAlreadyComplete;
     while (!historyComplete) {
       const messages = Array.from(await state.client.getMessages(state.jsonPeer, { limit: HISTORY_PAGE, offsetId: cursor }));
       if (!messages.length) { await setMeta("historyComplete", true); break; }
@@ -2924,11 +2959,13 @@ async function syncHistory() {
       await new Promise((resolve) => setTimeout(resolve, 180));
     }
     state.historyComplete = Boolean(await getMeta("historyComplete"));
-    await loadLocalFiles();
-    await refreshUploadDates();
-    await repairHomeIndex();
+    if (imported > 0 || (!hadCompletedHistory && state.historyComplete) || (folderChanged && !latestImported)) {
+      await loadLocalFiles();
+    }
     if (hadCompletedHistory) showNewItemsSuggestion(previousFileIds);
     sayGallery(`Sync complete · folder channels and JSON checked · ${likesOk ? "Likes synced" : "Likes sync pending"} · ${latestImported.toLocaleString()} recent manifests updated · ${scanned.toLocaleString()} history messages scanned · ${imported.toLocaleString()} older manifests parsed · saved in this browser.`);
+    // Run upload-date and home-index maintenance in the background so manual Sync finishes immediately.
+    if (state.historyComplete) scheduleIndexMaintenance();
   } catch (error) { await loadLocalFiles(); sayGallery(`Sync paused: ${error.message}\nTap Sync to resume.`); }
   finally {
     state.working = false;
@@ -2944,42 +2981,36 @@ function jsonStatusName(name) {
   return chars.length <= limit ? name : chars.slice(0, limit - 10).join("") + "…" + chars.slice(-9).join("");
 }
 
+let pollingNewJson = false;
 async function pollNewJson() {
-  if (!state.client || !state.jsonPeer || state.working) return;
+  if (!state.client || !state.jsonPeer || state.working || pollingNewJson) return;
+  pollingNewJson = true;
+  const client = state.client;
   const previousFileIds = new Set(state.files.map((file) => file.file_id));
   const canSuggest = state.historyComplete;
   try {
     let importedRecent = await syncFoldersChannel();
-    // Recheck recent messages so upgrades can backfill manifests already seen by an older app version.
-    const recentMessages = Array.from(await state.client.getMessages(state.jsonPeer, { limit: 60 }));
-    for (const message of recentMessages.reverse()) {
-      if (messageName(message).toLowerCase().endsWith(".json") && await processJsonMessage(message)) importedRecent = true;
-    }
-    if (importedRecent) await loadLocalFiles();
-    if (state.historyComplete) await refreshUploadDates();
-
-    let cursor = Number(await getMeta("liveCursor") || 0);
-    if (!cursor) {
-      const newest = Array.from(await state.client.getMessages(state.jsonPeer, { limit: 1 }))[0];
-      cursor = Number(newest?.id || 0); await setMeta("liveCursor", cursor);
-      if (importedRecent && canSuggest) showNewItemsSuggestion(previousFileIds);
-      return;
-    }
-    const messages = Array.from(await state.client.getMessages(state.jsonPeer, { minId: cursor, limit: 60, reverse: true }));
-    for (const message of messages) if (await processJsonMessage(message)) {
-        importedRecent = true;
-        cursor = Math.max(cursor, Number(message.id));
-        await setMeta("liveCursor", cursor);
-        await loadLocalFiles();
-        say(`New JSON manifest parsed · ${jsonStatusName(messageName(message))} · saved in this browser.`);
-      }
-    if (messages.length) await setMeta("liveCursor", Math.max(cursor, ...messages.map((message) => Number(message.id))));
+    const catchUp = await catchUpJsonChannel({
+      fetchPage: (options) => state.client.getMessages(state.jsonPeer, options),
+      processPage: (messages) => processJsonMessagesWithStats(messages),
+      getCursor: () => getMeta("liveCursor"),
+      saveCursor: (next) => setMeta("liveCursor", next),
+      pageSize: 100,
+      recentWindow: 100,
+      maxBackfillPages: state.historyComplete ? 10 : 1,
+      shouldContinue: () => state.client === client && !state.working,
+    });
+    if (catchUp.imported > 0) importedRecent = true;
     if (importedRecent) {
       await loadLocalFiles();
-      await refreshUploadDates();
+      if (catchUp.imported > 0) {
+        say(`New JSON synced · ${catchUp.imported.toLocaleString()} manifest(s) parsed · saved in this browser.`);
+      }
       if (canSuggest) showNewItemsSuggestion(previousFileIds);
     }
+    if (state.historyComplete) scheduleIndexMaintenance();
   } catch (error) { console.warn("Live JSON check failed", error); }
+  finally { pollingNewJson = false; }
 }
 
 async function syncHidden(full = false) {
@@ -3054,7 +3085,8 @@ async function syncFoldersChannel() {
       keepScanning = batch.length === HISTORY_PAGE;
     }
   }
-  await loadLocalFiles();
+  let migrated = false;
+  if (imported || !state.files.length) await loadLocalFiles();
   for (const file of state.files) {
     const destination = state.folderAssignments[file.file_id];
     if (!destination || !state.hiddenFromHome.has(file.file_id) || state.likedFileIds.has(file.file_id)) continue;
@@ -3067,12 +3099,13 @@ async function syncFoldersChannel() {
     if (hasJsonSource) {
       try {
         const moved = await relocateFileManifests(file, targetPeer);
-        if (!moved) console.warn("Skipped stale folder migration; no source manifest is available", file.path);
+        if (moved) migrated = true;
+        else console.warn("Skipped stale folder migration; no source manifest is available", file.path);
       } catch (error) { console.warn("Could not migrate this folder manifest yet", file.path, error); }
     }
   }
-  await loadLocalFiles();
-  return imported;
+  if (migrated) await loadLocalFiles();
+  return imported || migrated;
 }
 
 function fetchOriginal(file, report = say) {
@@ -4332,7 +4365,8 @@ $("#clear").addEventListener("click", async () => {
   if (pwaRegistration?.periodicSync) await pwaRegistration.periodicSync.unregister(BACKGROUND_SYNC_TAG).catch(() => {});
   releaseUrls(); state.cards.clear();
   await Promise.all(["files", "thumbs", "originals", "processed"].map((name) => dbRequest(name, "readwrite", "clear")));
-  await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "jsonManifestsParsed", "jsonManifestsTotal", "rootHistoryCursors", "rootLiveCursors", "hiddenCursors", "changeLog", "likedFileIds", "likeRecords", "pendingLikeEvents", "likesCursor", "galleryOperations"].map((key) => dbRequest("meta", "readwrite", "delete", key)));
+  const repairMetaKeys = state.jsonPeer ? ["homeTransferRepair:" + peerId(state.jsonPeer), "homeTransferRepairCursor:" + peerId(state.jsonPeer)] : [];
+  await Promise.all(["historyCursor", "historyScanned", "historyImported", "historyComplete", "liveCursor", "jsonManifestsParsed", "jsonManifestsTotal", "rootHistoryCursors", "rootLiveCursors", "hiddenCursors", "changeLog", "likedFileIds", "likeRecords", "pendingLikeEvents", "likesCursor", "galleryOperations", ...repairMetaKeys].map((key) => dbRequest("meta", "readwrite", "delete", key)));
   if (likesSession) await likesSession.update(data => { data.cursor = 0; data.returnedCursor = 0; });
   renderJsonProgress(0, 0);
   state.historyComplete = false;
