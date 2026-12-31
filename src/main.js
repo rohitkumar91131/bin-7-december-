@@ -3,6 +3,7 @@ import { mergeUploadDate, resolveUploadDates, saveUploadDates } from "./upload-d
 import { catchUpJsonChannel, runResumableHomeRepair } from "./json-sync.js";
 import { missingHomeManifest, transferManifests, visibilityChange, copyManifest, uploadTime, galleryHistory, mergeVisibility } from "./manifest-transfer.js";
 import "./occasion-icons.js";
+import "./occasion-atmosphere.js";
 import { createPreviewSync } from "./card-preview-sync.js";
 import { openMediaEditor } from "./media-editor.js";
 import { setupPhotoDetails } from "./photo-details.js";

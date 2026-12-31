@@ -1076,3 +1076,261 @@ html[data-occasion="endless-waiting"] body.uploader-page code {
     animation: none;
   }
 }
+
+/* New Year's Eve — "The Last Night of the Year" (31 December, 00:00–23:59 IST) */
+.occasion-atmosphere-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}
+
+html[data-occasion="new-years-eve"] {
+  --bg: #0B1020;
+  --panel: rgba(15, 22, 43, .74);
+  --panel-solid: #111932;
+  --panel-raised: rgba(22, 32, 61, .86);
+  --inset: #0E1529;
+  --input-bg: #0D1326;
+  --text: #F8E6C4;
+  --muted: #CBB99B;
+  --line: rgba(255, 198, 92, .26);
+  --control-line: rgba(255, 198, 92, .42);
+  --accent: #FFC65C;
+  --accent-hover: #FF943D;
+  --firework-amber: #FF943D;
+  --classic-brown: #654733;
+  --on-accent: #0B1020;
+  --secondary: rgba(24, 34, 64, .78);
+  --secondary-hover: rgba(38, 52, 92, .88);
+  --selected-bg: rgba(101, 71, 51, .44);
+  --link: #FFC65C;
+  --festive-detail: #FF943D;
+  --danger: #9B3244;
+  --danger-hover: #B43D52;
+  --danger-line: #D45C6E;
+  --error: #FFB4BF;
+  --success: #8CE8B8;
+  --warning: #FFC65C;
+  --info: #F8E6C4;
+  --viewer-bg: #070B16;
+  --overlay: rgba(6, 9, 19, .78);
+  --sticky-bg: #0B1020;
+  --primary-gradient: linear-gradient(180deg, #FFC65C 0%, #FF943D 100%);
+  --page-gradient:
+    radial-gradient(ellipse at 14% 4%, rgba(255, 198, 92, .22), transparent 44%),
+    radial-gradient(ellipse at 86% 8%, rgba(255, 148, 61, .20), transparent 42%),
+    radial-gradient(ellipse at 52% 100%, rgba(101, 71, 51, .22), transparent 52%),
+    linear-gradient(150deg, #131C38 0%, #0B1020 54%, #181320 100%);
+  --folder-gradient: linear-gradient(145deg, rgba(26, 36, 68, .82), rgba(15, 22, 43, .76));
+  --card-shadow: 0 10px 30px rgba(3, 6, 16, .48), 0 0 0 1px rgba(255, 198, 92, .10);
+  --floating-shadow: 0 20px 58px rgba(3, 6, 16, .64), 0 0 24px rgba(255, 198, 92, .12);
+  --radius-control: 11px;
+  --radius-card: 15px;
+  --radius-dialog: 17px;
+  --brand-mark: "✦";
+  --brand-ring: rgba(255, 198, 92, .72);
+  --brand-glow: rgba(255, 198, 92, .34);
+  --accent-shadow: rgba(255, 198, 92, .32);
+  --accent-shadow-strong: rgba(255, 148, 61, .42);
+  --hover-line: #FFC65C;
+  --badge-bg: rgba(11, 16, 32, .92);
+  --initial-bg: rgba(11, 16, 32, .88);
+  --loading-bg: rgba(11, 16, 32, .94);
+  --error-bg: #2E1822;
+  --table-head: #1C2645;
+  --accent-line: #FFC65C;
+  --marquee-fill: rgba(255, 198, 92, .15);
+  --disabled-fg: rgba(203, 185, 155, .52);
+  --disabled-bg: rgba(24, 34, 64, .52);
+}
+
+@keyframes nye-golden-particles {
+  0%, 100% { opacity: .44; transform: translate3d(0, 0, 0); }
+  50% { opacity: .78; transform: translate3d(0, -10px, 0); }
+}
+
+html[data-occasion="new-years-eve"] body > header,
+html[data-occasion="new-years-eve"] body > main {
+  position: relative;
+  z-index: 1;
+}
+
+/* Softly glowing golden particles over deep midnight navy (works on both gallery & uploader pages) */
+html[data-occasion="new-years-eve"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(2px 2px at 12% 18%, rgba(255, 198, 92, .85), transparent),
+    radial-gradient(2.5px 2.5px at 26% 62%, rgba(248, 230, 196, .70), transparent),
+    radial-gradient(2px 2px at 41% 24%, rgba(255, 148, 61, .75), transparent),
+    radial-gradient(3px 3px at 58% 14%, rgba(255, 198, 92, .82), transparent),
+    radial-gradient(2px 2px at 72% 46%, rgba(248, 230, 196, .68), transparent),
+    radial-gradient(2.5px 2.5px at 84% 22%, rgba(255, 198, 92, .85), transparent),
+    radial-gradient(2px 2px at 91% 68%, rgba(255, 148, 61, .72), transparent),
+    radial-gradient(2px 2px at 18% 82%, rgba(255, 198, 92, .70), transparent),
+    radial-gradient(2.5px 2.5px at 64% 86%, rgba(248, 230, 196, .64), transparent);
+  animation: nye-golden-particles 9s ease-in-out infinite;
+}
+
+/* Dark navy glassmorphism cards & panels with thin golden borders */
+html[data-occasion="new-years-eve"] :is(.card, .folder-panel, .modalbox, .login, .share-dialog, .media-editor, .settings-menu, .selection-context-menu, .media-menu) {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+html[data-occasion="new-years-eve"] .card .info {
+  background: rgba(11, 16, 32, .56);
+  border-top: 1px solid rgba(255, 198, 92, .14);
+}
+html[data-occasion="new-years-eve"] .card:hover {
+  border-color: var(--accent);
+  box-shadow: 0 12px 34px rgba(3, 6, 16, .56), 0 0 18px rgba(255, 198, 92, .22);
+}
+
+/* Keep sticky search toolbar strictly opaque without backdrop blur */
+html[data-occasion="new-years-eve"] #toolbar {
+  background: var(--sticky-bg);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-color: rgba(255, 198, 92, .28);
+}
+
+/* Primary buttons: golden gradient with subtle warm glow */
+html[data-occasion="new-years-eve"] button:not(.secondary):not(.danger):not(.settings-toggle):not(.share-file):not(.view-tab):not(.folder-item):not(.folder-crumb):not(.like-toggle):not(.card-select-handle):not(.media-menu-toggle):not(.card-hide):not(.selection-context-menu button):not(.media-menu button):not(.music-player button):not(body.uploader-page button) {
+  color: var(--on-accent);
+  border-color: var(--accent);
+  background: var(--primary-gradient);
+  box-shadow: 0 4px 18px rgba(255, 198, 92, .28);
+}
+html[data-occasion="new-years-eve"] button:not(.secondary):not(.danger):not(.settings-toggle):not(.share-file):not(.view-tab):not(.folder-item):not(.folder-crumb):not(.like-toggle):not(.card-select-handle):not(.media-menu-toggle):not(.card-hide):not(.selection-context-menu button):not(.media-menu button):not(.music-player button):not(body.uploader-page button):hover {
+  color: var(--on-accent);
+  border-color: #FFE099;
+  background: linear-gradient(180deg, #FFD67A 0%, #FF9F4D 100%);
+  box-shadow: 0 6px 24px rgba(255, 198, 92, .42), 0 0 12px rgba(255, 148, 61, .30);
+}
+
+/* Navigation: warm ivory resting state with golden active glow */
+html[data-occasion="new-years-eve"] .view-tabs {
+  background: rgba(11, 16, 32, .86);
+  border-color: rgba(255, 198, 92, .30);
+}
+html[data-occasion="new-years-eve"] .view-tab {
+  color: #F8E6C4;
+  background: transparent;
+}
+html[data-occasion="new-years-eve"] .view-tab:hover {
+  color: #FFC65C;
+  background: rgba(255, 198, 92, .12);
+}
+html[data-occasion="new-years-eve"] :is(#galleryTab[aria-selected="true"], #likesTab[aria-selected="true"], #openWork[aria-selected="true"], .view-tab.active, .work-view-pills button.active) {
+  color: #0B1020;
+  border-color: #FFC65C;
+  background: linear-gradient(180deg, #FFC65C 0%, #FF943D 100%);
+  box-shadow: 0 0 18px rgba(255, 198, 92, .38);
+}
+
+/* Brand & festive warm gold halo */
+html[data-occasion="new-years-eve"] .brand {
+  color: #F8E6C4;
+  text-shadow: 0 0 18px rgba(255, 198, 92, .22);
+}
+html[data-occasion="new-years-eve"] .brand::after {
+  color: #FFC65C;
+  text-shadow: 0 0 12px rgba(255, 148, 61, .75);
+}
+html[data-occasion="new-years-eve"] .brand-icon {
+  border-color: rgba(255, 198, 92, .75);
+  box-shadow: 0 0 18px rgba(255, 198, 92, .38);
+}
+
+/* Nostalgic midnight & amber-gold music bar */
+html[data-occasion="new-years-eve"] #musicPlayer {
+  color: #F8E6C4;
+  background: linear-gradient(100deg, #0B1020 0%, #17213E 52%, #3D2B22 100%);
+  border-bottom: 1px solid rgba(255, 198, 92, .45);
+  box-shadow: 0 4px 18px rgba(3, 6, 16, .55);
+}
+html[data-occasion="new-years-eve"] #musicPlayer .music-player-mark {
+  color: #FFC65C;
+  text-shadow: 0 0 12px rgba(255, 198, 92, .5);
+}
+html[data-occasion="new-years-eve"] #musicPlayer button {
+  color: #F8E6C4;
+  background: rgba(255, 198, 92, .12);
+  border-color: rgba(255, 198, 92, .36);
+  border-radius: 50%;
+  box-shadow: none;
+}
+html[data-occasion="new-years-eve"] #musicPlayer #musicLoop {
+  border-radius: 18px;
+}
+html[data-occasion="new-years-eve"] #musicPlayer button:hover {
+  color: #FFF5E2;
+  background: rgba(255, 198, 92, .26);
+  border-color: #FFC65C;
+}
+html[data-occasion="new-years-eve"] #musicPlayer button[aria-pressed="true"] {
+  outline: 2px solid #FFC65C;
+}
+html[data-occasion="new-years-eve"] #musicPlayer #musicVolume {
+  accent-color: #FFC65C;
+}
+
+/* Download Uploader live SVG badge & page harmonization */
+html[data-occasion="new-years-eve"] #downloadUploader svg rect {
+  stroke: #FFC65C;
+  fill: #0B1020;
+}
+html[data-occasion="new-years-eve"] body.uploader-page #release {
+  color: #FFC65C;
+}
+html[data-occasion="new-years-eve"] body.uploader-page main > .panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+html[data-occasion="new-years-eve"] body.uploader-page a.primary[href]:not(#viewTelegram) {
+  color: #0B1020;
+  background: var(--primary-gradient);
+  border: 1px solid #FFC65C;
+  box-shadow: 0 4px 18px rgba(255, 198, 92, .34);
+}
+html[data-occasion="new-years-eve"] body.uploader-page a.primary[href]:not(#viewTelegram):hover {
+  color: #0B1020;
+  background: linear-gradient(180deg, #FFD67A 0%, #FF9F4D 100%);
+  box-shadow: 0 6px 24px rgba(255, 198, 92, .45);
+}
+html[data-occasion="new-years-eve"] body.uploader-page #platforms button {
+  color: #F8E6C4;
+  background: var(--secondary);
+  border-color: rgba(255, 198, 92, .34);
+  box-shadow: none;
+}
+html[data-occasion="new-years-eve"] body.uploader-page #platforms button:hover {
+  color: #FFC65C;
+  background: var(--secondary-hover);
+  border-color: #FFC65C;
+}
+html[data-occasion="new-years-eve"] body.uploader-page #platforms button[aria-pressed="true"] {
+  color: #0B1020;
+  background: var(--primary-gradient);
+  border-color: #FFC65C;
+  box-shadow: 0 4px 16px rgba(255, 198, 92, .32);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-occasion="new-years-eve"] body::after {
+    animation: none;
+  }
+  .occasion-atmosphere-canvas {
+    display: none;
+  }
+}

@@ -16,6 +16,7 @@ Keep the everyday app icons in this `general` folder. The app uses these files b
 | Date | Folder |
 | --- | --- |
 | 2026-12-25 | `christmas theme icons` |
+| December 31 every year (IST) · New Year's Eve | `new-years-eve` |
 | 2027-01-01 | `happy new year icons` |
 | 2027-01-26 | `republic-day-2027-pack` |
 | 2027-03-23 | `holi-2027-pack` |

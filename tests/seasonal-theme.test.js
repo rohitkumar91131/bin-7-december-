@@ -131,8 +131,9 @@ test("remote occasions support one-time multi-day events, yearly repeats, priori
   assert.equal(runAt("2026-04-05T18:29:59Z").pack.occasion, "fauji");
   assert.equal(runAt("2026-04-05T18:30:00Z").pack, null);
   assert.equal(runAt("2027-04-04T12:00:00Z").pack, null); // one-time does not repeat in 2027
-  // Year-wrapping yearly occasion works in future years too
-  assert.equal(runAt("2028-12-31T12:00:00Z").pack.occasion, "winter-fest");
+  // Year-wrapping yearly occasion works in future years too (1-day New Year's Eve wins on Dec 31)
+  assert.equal(runAt("2028-12-30T12:00:00Z").pack.occasion, "winter-fest");
+  assert.equal(runAt("2028-12-31T12:00:00Z").pack.occasion, "new-years-eve");
   assert.equal(runAt("2029-01-02T12:00:00Z").pack.occasion, "winter-fest");
   assert.equal(runAt("2029-01-03T12:00:00Z").pack, null);
 });
@@ -190,4 +191,38 @@ test("Endless Waiting is a manual non-seasonal light theme with Cormorant Garamo
   assert.match(css, /--emotional-accent:\s*#A79BA8/);
   assert.match(css, /Cormorant Garamond/);
   assert.match(css, /@keyframes endless-waiting-fog/);
+});
+
+test("New Year's Eve runs on December 31 (00:00–23:59 IST) every year with palette, glassmorphism, and atmosphere", async () => {
+  for (const year of [2026, 2027, 2028, 2035]) {
+    assert.equal(themeAt(`${year}-12-30T18:29:59Z`), null);
+    const startPack = themeAt(`${year}-12-30T18:30:00Z`);
+    assert.equal(startPack?.occasion, "new-years-eve");
+    assert.equal(startPack?.name, "New Year's Eve");
+    assert.equal(startPack?.folder, "new-years-eve");
+    assert.equal(startPack?.color, "#0B1020");
+    assert.equal(startPack?.date, `${year}-12-31`);
+    assert.equal(startPack?.repeatYearly, true);
+    assert.equal(themeAt(`${year}-12-31T18:29:59Z`)?.occasion, "new-years-eve");
+  }
+  // Transitions cleanly at Jan 1 00:00 IST (into New Year on 2027-01-01, normal theme when no Jan 1 builtin)
+  assert.equal(themeAt("2026-12-31T18:30:00Z")?.occasion, "new-year");
+  assert.equal(themeAt("2028-12-31T18:30:00Z"), null);
+
+  const css = readFileSync(new URL("../public/seasonal.css", import.meta.url), "utf8");
+  assert.match(css, /html\[data-occasion="new-years-eve"\]/);
+  assert.match(css, /--bg:\s*#0B1020/);
+  assert.match(css, /--sticky-bg:\s*#0B1020/);
+  assert.match(css, /--accent:\s*#FFC65C/);
+  assert.match(css, /--firework-amber:\s*#FF943D/);
+  assert.match(css, /--classic-brown:\s*#654733/);
+  assert.match(css, /--text:\s*#F8E6C4/);
+  assert.match(css, /backdrop-filter:\s*blur\(12px\)/);
+  assert.match(css, /@keyframes nye-golden-particles/);
+
+  const { shouldRunAtmosphere } = await import("../src/occasion-atmosphere.js");
+  assert.equal(shouldRunAtmosphere("new-years-eve", false), true);
+  assert.equal(shouldRunAtmosphere("new-years-eve", true), false);
+  assert.equal(shouldRunAtmosphere("new-year", false), false);
+  assert.equal(shouldRunAtmosphere("", false), false);
 });
