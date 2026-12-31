@@ -1226,6 +1226,23 @@ html[data-occasion="new-years-eve"] #toolbar {
   border-color: rgba(255, 198, 92, .28);
 }
 
+/* Primary buttons: golden gradient with subtle warm glow.
+ * CRITICAL: Never put an #id inside :not(...) here — an ID inside :not() inflates specificity to (1, x, y)
+ * and overrides component buttons like #workPanel .work-row-body, #occasionSelectorModal .occasion-option,
+ * and #beanDateModal .bean-cal-day! Keep selector specificity strictly (0, x, y). */
+html[data-occasion="new-years-eve"] button:not(.secondary):not(.danger):not(.settings-toggle):not(.share-file):not(.view-tab):not(.folder-item):not(.folder-crumb):not(.like-toggle):not(.card-select-handle):not(.media-menu-toggle):not(.card-hide):not(.selection-context-menu button):not(.media-menu button):not(.music-player button):not(body.uploader-page button) {
+  color: var(--on-accent);
+  border-color: var(--accent);
+  background: var(--primary-gradient);
+  box-shadow: 0 4px 18px rgba(255, 198, 92, .28);
+}
+html[data-occasion="new-years-eve"] button:not(.secondary):not(.danger):not(.settings-toggle):not(.share-file):not(.view-tab):not(.folder-item):not(.folder-crumb):not(.like-toggle):not(.card-select-handle):not(.media-menu-toggle):not(.card-hide):not(.selection-context-menu button):not(.media-menu button):not(.music-player button):not(body.uploader-page button):hover {
+  color: var(--on-accent);
+  border-color: #FFE099;
+  background: linear-gradient(180deg, #FFD67A 0%, #FF9F4D 100%);
+  box-shadow: 0 6px 24px rgba(255, 198, 92, .42), 0 0 12px rgba(255, 148, 61, .30);
+}
+
 /* Sync icon button stays dark navy glass so the golden cloud icon stands out clearly */
 html[data-occasion="new-years-eve"] #sync {
   background: rgba(22, 32, 61, .86);
@@ -1238,18 +1255,33 @@ html[data-occasion="new-years-eve"] #sync:hover {
   box-shadow: 0 0 18px rgba(255, 198, 92, .34);
 }
 
-/* Primary buttons: golden gradient with subtle warm glow */
-html[data-occasion="new-years-eve"] button:not(.secondary):not(.danger):not(.settings-toggle):not(.share-file):not(.view-tab):not(.folder-item):not(.folder-crumb):not(.like-toggle):not(.card-select-handle):not(.media-menu-toggle):not(.card-hide):not(.selection-context-menu button):not(.media-menu button):not(.music-player button):not(body.uploader-page button):not(#sync) {
-  color: var(--on-accent);
-  border-color: var(--accent);
-  background: var(--primary-gradient);
-  box-shadow: 0 4px 18px rgba(255, 198, 92, .28);
+/* Work tab & dropdown glassmorphism + crisp Warm Ivory readability */
+html[data-occasion="new-years-eve"] .work-row {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 20px rgba(3, 6, 16, .36);
 }
-html[data-occasion="new-years-eve"] button:not(.secondary):not(.danger):not(.settings-toggle):not(.share-file):not(.view-tab):not(.folder-item):not(.folder-crumb):not(.like-toggle):not(.card-select-handle):not(.media-menu-toggle):not(.card-hide):not(.selection-context-menu button):not(.media-menu button):not(.music-player button):not(body.uploader-page button):not(#sync):hover {
-  color: var(--on-accent);
-  border-color: #FFE099;
-  background: linear-gradient(180deg, #FFD67A 0%, #FF9F4D 100%);
-  box-shadow: 0 6px 24px rgba(255, 198, 92, .42), 0 0 12px rgba(255, 148, 61, .30);
+html[data-occasion="new-years-eve"] .work-row:hover {
+  border-color: var(--accent);
+  box-shadow: 0 8px 24px rgba(3, 6, 16, .48), 0 0 14px rgba(255, 198, 92, .18);
+}
+html[data-occasion="new-years-eve"] .work-row.is-done {
+  opacity: .84;
+}
+html[data-occasion="new-years-eve"] .work-row-title {
+  color: #F8E6C4;
+}
+html[data-occasion="new-years-eve"] .work-row.is-done .work-row-title {
+  color: #D7C4A4;
+}
+html[data-occasion="new-years-eve"] .work-row-meta {
+  color: #CBB99B;
+}
+html[data-occasion="new-years-eve"] .work-select-menu {
+  background: var(--panel-raised);
+  border-color: var(--control-line);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
 
 /* Navigation: warm ivory resting state with golden active glow */

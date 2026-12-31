@@ -223,6 +223,7 @@ test("New Year's Eve runs on December 31 (00:00–23:59 IST) every year with pal
   assert.doesNotMatch(css, /html\[data-occasion="new-years-eve"\]\s*body\s*>\s*header/);
   assert.doesNotMatch(css, /html\[data-occasion="new-years-eve"\]\s*:is\([^)]*\.card\b[^)]*\)\s*\{[^}]*backdrop-filter/);
   assert.match(css, /html\[data-occasion="new-years-eve"\]\s*\.modalbar[\s\S]*?background:\s*var\(--panel-solid\)/);
+  assert.doesNotMatch(css, /button:not\([^)]*#[a-zA-Z0-9_-]+/);
 
   const { shouldRunAtmosphere } = await import("../src/occasion-atmosphere.js");
   assert.equal(shouldRunAtmosphere("new-years-eve", false), true);

@@ -114,10 +114,11 @@ Every theme scoped under `html[data-occasion="<theme-id>"]` MUST obey these arch
 - Standard scrollable `.modalbox` containers (`:not(.work-detail-modal):not(.occasion-selector-box):not(.share-target-box)`) MUST set `padding-top: 0` with flush sticky `.modalbar` (`margin-left: -24px; margin-right: -24px; padding: 20px 24px 12px;`) so scrolled `Photo Details` and action buttons never bleed through or peek above the sticky modal header.
 
 ### 3.5 Button Specificity & Contrast Safety
-- Primary button overrides (`html[data-occasion="<id>"] button:not(...)`) MUST exclude:
+- **NEVER put an `#id` inside `:not(#id)` on a global `button:not(...)` rule!** An ID inside `:not(...)` inflates the entire selector to ID specificity `(1, x, y)`, which overrides component buttons (`#workPanel .work-row-body`, `#workPanel .work-check`, `#workPanel .work-row-delete`, `#occasionSelectorModal .occasion-option`, `#beanDateModal .bean-cal-day`) and breaks Work task readability!
+- Primary button overrides (`html[data-occasion="<id>"] button:not(...)`) MUST stay strictly class-only `(0, x, y)` and exclude:
   - `:not(.music-player button)` — music player controls stay circular/pill-shaped and styled via `#musicPlayer button` (ID selector specificity cleanly beats shared seasonal rules).
   - `:not(body.uploader-page button)` — uploader OS tabs stay styled via `body.uploader-page #platforms button` with distinct resting vs `[aria-pressed="true"]` states.
-  - `:not(#sync)` — sync toolbar button keeps a contrasting backdrop so the themed `sync-icon.webp` stands out clearly instead of blending into a bright fill.
+- `#sync` — style via `html[data-occasion="<id>"] #sync` placed **after** the primary button rule (never via `:not(#sync)`) so it keeps a contrasting backdrop and its icon stands out clearly.
 - Active navigation counts (`#likesTab[aria-selected="true"] #likesCount`, `#openWork[aria-selected="true"] #workCount`) MUST explicitly match `--on-accent` contrast against the active tab fill.
 - Download Uploader primary CTA MUST use `html[data-occasion="<id>"] body.uploader-page a.primary[href]:not(#viewTelegram)` so its text color cleanly beats the shared `a[href]:not(#viewTelegram)` link color rule.
 - `#downloadUploader svg rect` stroke/fill must harmonize with the theme without hardcoding any version number (per `AGENTS.md`).
@@ -145,6 +146,7 @@ For **every** newly generated theme `<theme-id>`, add a dedicated `test(...)` bl
    - Assert every required hex token from the theme brief (`--bg`, `--sticky-bg`, `--accent`, `--text`, etc.) is present and exact.
    - Assert background/particle layers use `z-index: -1` and that no rule overrides `body > header` stacking context.
    - Assert `.card` does **not** have `backdrop-filter` directly applied (protecting the three-dot `.media-menu`).
+   - Assert no global `button:not(...)` rule contains an `#id` inside `:not(...)` (protecting Work rows, Occasion Selector, and Bean Calendar).
    - If the theme uses glassmorphism/translucent `--panel`, assert `.modalbar` uses opaque `var(--panel-solid)`.
    - Assert reduced-motion rules exist for any custom `@keyframes`.
 3. **Atmosphere / JS Animation Unit Tests (if applicable):**
@@ -173,7 +175,7 @@ git diff --check
 
 ## 5. Mandatory Live Browser Visual Verification Gate
 
-Before committing or pushing, serve the freshly built `dist/` on `127.0.0.1` and capture headless Chrome screenshots (using **async** `execFile`, never `execFileSync` on the same event loop as the HTTP server!) to visually inspect **all 5 UI states**:
+Before committing or pushing, serve the freshly built `dist/` on `127.0.0.1` and capture headless Chrome screenshots (using **async** `execFile`, never `execFileSync` on the same event loop as the HTTP server!) to visually inspect **all 6 UI states**:
 
 | # | State to Capture | Viewport | Pass Criteria |
 | --- | --- | --- | --- |
@@ -182,6 +184,7 @@ Before committing or pushing, serve the freshly built `dist/` on `127.0.0.1` and
 | 3 | **Settings Menu Open over `#toolbar`** | `1280×820` | `#settingsMenu` floats **completely above** `#toolbar` (zero clipping behind search bar); `#toolbar` opaque; `#sync` button contrasts with its icon; active `Likes` / `Work` count sharp and readable. |
 | 4 | **Three-Dot `.media-menu` Open on a `.card`** | `900×640` | Tapping `⋮` displays `.media-menu` (`Rename`, `Replace`, `Download JSON`, `Delete`) floating **freely outside** `.card`'s boundary (zero `overflow: hidden` clipping). |
 | 5 | **Scrolled Preview `#modal` + Uploader Guide** (`/download-uploader.html`) | `1100×760` & `1280×820` | Scrolled `#modal` hides `Photo Details` & buttons cleanly behind opaque flush `.modalbar` (zero bleed-through); uploader `Download ZIP` button has high-contrast text; inactive vs active OS tabs clearly distinct. |
+| 6 | **Work Tab (`#workPanel`) & Occasion Selector** | `1280×820` | `.work-row` cards stay dark/themed surface with razor-sharp `.work-row-title` & `.work-row-meta` text (NEVER solid primary-button fill!); `.work-check` & `.work-row-delete` stay transparent; `.occasion-option` rows legible. |
 
 > Save all temporary screenshots and generator scripts in the conversation scratch directory — **never commit temporary scripts, PNG previews, or ZIPs** into either repository.
 
