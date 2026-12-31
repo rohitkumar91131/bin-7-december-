@@ -587,7 +587,7 @@ html[data-occasion] #toolbar,
 html[data-occasion] .panel,
 html[data-occasion] .folder-panel { border-color: var(--line); }
 
-html[data-occasion] button,
+html[data-occasion] button:not(.music-player button),
 html[data-occasion] .view-tab {
   min-height: 40px;
   border: 1px solid var(--control-line);
@@ -597,14 +597,14 @@ html[data-occasion] .view-tab {
   font-weight: 650;
   transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease;
 }
-html[data-occasion] button:hover { border-color: var(--accent); background: var(--secondary-hover); }
+html[data-occasion] button:not(.music-player button):hover { border-color: var(--accent); background: var(--secondary-hover); }
 html[data-occasion] button:disabled { border-color: var(--line); color: var(--disabled-fg); background: var(--disabled-bg); }
-html[data-occasion] button:not(.secondary):not(.danger):not(.settings-toggle):not(.share-file):not(.view-tab):not(.folder-item):not(.folder-crumb):not(.like-toggle):not(.card-select-handle):not(.media-menu-toggle):not(.card-hide):not(.selection-context-menu button):not(.media-menu button) {
+html[data-occasion] button:not(.secondary):not(.danger):not(.settings-toggle):not(.share-file):not(.view-tab):not(.folder-item):not(.folder-crumb):not(.like-toggle):not(.card-select-handle):not(.media-menu-toggle):not(.card-hide):not(.selection-context-menu button):not(.media-menu button):not(.music-player button):not(body.uploader-page button) {
   color: var(--on-accent);
   border-color: var(--accent);
   background: var(--primary-gradient);
 }
-html[data-occasion] button:not(.secondary):not(.danger):not(.settings-toggle):not(.share-file):not(.view-tab):not(.folder-item):not(.folder-crumb):not(.like-toggle):not(.card-select-handle):not(.media-menu-toggle):not(.card-hide):not(.selection-context-menu button):not(.media-menu button):hover {
+html[data-occasion] button:not(.secondary):not(.danger):not(.settings-toggle):not(.share-file):not(.view-tab):not(.folder-item):not(.folder-crumb):not(.like-toggle):not(.card-select-handle):not(.media-menu-toggle):not(.card-hide):not(.selection-context-menu button):not(.media-menu button):not(.music-player button):not(body.uploader-page button):hover {
   color: var(--on-accent);
   border-color: var(--accent-hover);
   background: var(--accent-hover);
@@ -617,6 +617,7 @@ html[data-occasion] button.danger { color: var(--text); border-color: var(--dang
 html[data-occasion] button.danger:hover { background: var(--danger-hover); }
 html[data-occasion] #galleryTab[aria-selected="true"],
 html[data-occasion] #likesTab[aria-selected="true"],
+html[data-occasion] #openWork[aria-selected="true"],
 html[data-occasion] .view-tab.active {
   color: var(--on-accent);
   border-color: var(--accent);
@@ -625,6 +626,8 @@ html[data-occasion] .view-tab.active {
 }
 html[data-occasion] #likesCount,
 html[data-occasion] .like-toggle[aria-pressed="true"] { color: var(--error); }
+html[data-occasion] #likesTab[aria-selected="true"] #likesCount,
+html[data-occasion] #openWork[aria-selected="true"] #workCount { color: var(--on-accent); }
 html[data-occasion] .settings-toggle { background: transparent; border-color: transparent; }
 html[data-occasion] .settings-toggle:hover,
 html[data-occasion] .settings-toggle[aria-expanded="true"] { background: var(--secondary); border-color: var(--accent); }
@@ -801,7 +804,7 @@ html[data-occasion] body.uploader-page main > .panel {
   background: var(--panel);
   box-shadow: var(--floating-shadow);
 }
-html[data-occasion] body.uploader-page .primary { color: var(--on-accent); background: var(--primary-gradient); }
+html[data-occasion] body.uploader-page a.primary[href]:not(#viewTelegram) { color: var(--on-accent); background: var(--primary-gradient); }
 html[data-occasion] body.uploader-page button { color: var(--text); background: var(--secondary); border-color: var(--control-line); }
 html[data-occasion] body.uploader-page button[aria-pressed="true"] { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
 html[data-occasion] body.uploader-page .command { color: var(--text); background: var(--inset); border-color: var(--line); }

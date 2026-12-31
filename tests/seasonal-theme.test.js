@@ -138,7 +138,7 @@ test("remote occasions support one-time multi-day events, yearly repeats, priori
   assert.equal(runAt("2029-01-03T12:00:00Z").pack, null);
 });
 
-test("seasonal.css defines default border-radius and badge tokens on generic html[data-occasion]", () => {
+test("seasonal.css defines default border-radius, badge tokens, and safe shared button/count/uploader rules on generic html[data-occasion]", () => {
   const css = readFileSync(new URL("../public/seasonal.css", import.meta.url), "utf8");
   const genericBlock = css.match(/html\[data-occasion\]\s*\{[^}]+\}/);
   assert.ok(genericBlock, "expected generic html[data-occasion] default token block");
@@ -146,6 +146,9 @@ test("seasonal.css defines default border-radius and badge tokens on generic htm
   assert.match(genericBlock[0], /--radius-card:\s*14px/);
   assert.match(genericBlock[0], /--radius-dialog:\s*16px/);
   assert.match(genericBlock[0], /--badge-bg:/);
+  assert.match(css, /html\[data-occasion\]\s*button:not\(\.music-player button\)/);
+  assert.match(css, /html\[data-occasion\]\s*#likesTab\[aria-selected="true"\]\s*#likesCount[\s\S]*?color:\s*var\(--on-accent\)/);
+  assert.match(css, /html\[data-occasion\]\s*body\.uploader-page\s*a\.primary\[href\]:not\(#viewTelegram\)/);
 });
 
 test("Endless Waiting is a manual non-seasonal light theme with Cormorant Garamond, Inter and moving fog", () => {
