@@ -219,6 +219,8 @@ test("New Year's Eve runs on December 31 (00:00–23:59 IST) every year with pal
   assert.match(css, /--text:\s*#F8E6C4/);
   assert.match(css, /backdrop-filter:\s*blur\(12px\)/);
   assert.match(css, /@keyframes nye-golden-particles/);
+  assert.match(css, /\.occasion-atmosphere-canvas\s*\{[^}]*z-index:\s*-1/);
+  assert.doesNotMatch(css, /html\[data-occasion="new-years-eve"\]\s*body\s*>\s*header/);
 
   const { shouldRunAtmosphere } = await import("../src/occasion-atmosphere.js");
   assert.equal(shouldRunAtmosphere("new-years-eve", false), true);

@@ -1083,15 +1083,15 @@ html[data-occasion="endless-waiting"] body.uploader-page code {
   inset: 0;
   width: 100%;
   height: 100%;
-  z-index: 0;
+  z-index: -1;
   pointer-events: none;
 }
 
 html[data-occasion="new-years-eve"] {
   --bg: #0B1020;
-  --panel: rgba(15, 22, 43, .74);
+  --panel: rgba(15, 22, 43, .78);
   --panel-solid: #111932;
-  --panel-raised: rgba(22, 32, 61, .86);
+  --panel-raised: rgba(16, 24, 48, .92);
   --inset: #0E1529;
   --input-bg: #0D1326;
   --text: #F8E6C4;
@@ -1152,18 +1152,12 @@ html[data-occasion="new-years-eve"] {
   50% { opacity: .78; transform: translate3d(0, -10px, 0); }
 }
 
-html[data-occasion="new-years-eve"] body > header,
-html[data-occasion="new-years-eve"] body > main {
-  position: relative;
-  z-index: 1;
-}
-
-/* Softly glowing golden particles over deep midnight navy (works on both gallery & uploader pages) */
+/* Softly glowing golden particles over deep midnight navy (z-index: -1 preserves header/menu/modal stacking) */
 html[data-occasion="new-years-eve"] body::after {
   content: "";
   position: fixed;
   inset: 0;
-  z-index: 0;
+  z-index: -1;
   pointer-events: none;
   background-image:
     radial-gradient(2px 2px at 12% 18%, rgba(255, 198, 92, .85), transparent),
@@ -1179,11 +1173,17 @@ html[data-occasion="new-years-eve"] body::after {
 }
 
 /* Dark navy glassmorphism cards & panels with thin golden borders */
-html[data-occasion="new-years-eve"] :is(.card, .folder-panel, .modalbox, .login, .share-dialog, .media-editor, .settings-menu, .selection-context-menu, .media-menu) {
+html[data-occasion="new-years-eve"] :is(.card, .folder-panel, .modalbox, .login, .share-dialog, .media-editor) {
   background: var(--panel);
   border: 1px solid var(--line);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
+}
+html[data-occasion="new-years-eve"] :is(.settings-menu, .selection-context-menu, .media-menu) {
+  background: var(--panel-raised);
+  border: 1px solid var(--control-line);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
 }
 html[data-occasion="new-years-eve"] .card .info {
   background: rgba(11, 16, 32, .56);
@@ -1202,14 +1202,26 @@ html[data-occasion="new-years-eve"] #toolbar {
   border-color: rgba(255, 198, 92, .28);
 }
 
+/* Sync icon button stays dark navy glass so the golden cloud icon stands out clearly */
+html[data-occasion="new-years-eve"] #sync {
+  background: rgba(22, 32, 61, .86);
+  border-color: rgba(255, 198, 92, .45);
+  box-shadow: 0 0 12px rgba(255, 198, 92, .18);
+}
+html[data-occasion="new-years-eve"] #sync:hover {
+  background: rgba(34, 48, 88, .94);
+  border-color: #FFC65C;
+  box-shadow: 0 0 18px rgba(255, 198, 92, .34);
+}
+
 /* Primary buttons: golden gradient with subtle warm glow */
-html[data-occasion="new-years-eve"] button:not(.secondary):not(.danger):not(.settings-toggle):not(.share-file):not(.view-tab):not(.folder-item):not(.folder-crumb):not(.like-toggle):not(.card-select-handle):not(.media-menu-toggle):not(.card-hide):not(.selection-context-menu button):not(.media-menu button):not(.music-player button):not(body.uploader-page button) {
+html[data-occasion="new-years-eve"] button:not(.secondary):not(.danger):not(.settings-toggle):not(.share-file):not(.view-tab):not(.folder-item):not(.folder-crumb):not(.like-toggle):not(.card-select-handle):not(.media-menu-toggle):not(.card-hide):not(.selection-context-menu button):not(.media-menu button):not(.music-player button):not(body.uploader-page button):not(#sync) {
   color: var(--on-accent);
   border-color: var(--accent);
   background: var(--primary-gradient);
   box-shadow: 0 4px 18px rgba(255, 198, 92, .28);
 }
-html[data-occasion="new-years-eve"] button:not(.secondary):not(.danger):not(.settings-toggle):not(.share-file):not(.view-tab):not(.folder-item):not(.folder-crumb):not(.like-toggle):not(.card-select-handle):not(.media-menu-toggle):not(.card-hide):not(.selection-context-menu button):not(.media-menu button):not(.music-player button):not(body.uploader-page button):hover {
+html[data-occasion="new-years-eve"] button:not(.secondary):not(.danger):not(.settings-toggle):not(.share-file):not(.view-tab):not(.folder-item):not(.folder-crumb):not(.like-toggle):not(.card-select-handle):not(.media-menu-toggle):not(.card-hide):not(.selection-context-menu button):not(.media-menu button):not(.music-player button):not(body.uploader-page button):not(#sync):hover {
   color: var(--on-accent);
   border-color: #FFE099;
   background: linear-gradient(180deg, #FFD67A 0%, #FF9F4D 100%);
@@ -1234,6 +1246,11 @@ html[data-occasion="new-years-eve"] :is(#galleryTab[aria-selected="true"], #like
   border-color: #FFC65C;
   background: linear-gradient(180deg, #FFC65C 0%, #FF943D 100%);
   box-shadow: 0 0 18px rgba(255, 198, 92, .38);
+  font-weight: 700;
+}
+html[data-occasion="new-years-eve"] #likesTab[aria-selected="true"] #likesCount,
+html[data-occasion="new-years-eve"] #openWork[aria-selected="true"] #workCount {
+  color: #0B1020;
 }
 
 /* Brand & festive warm gold halo */
