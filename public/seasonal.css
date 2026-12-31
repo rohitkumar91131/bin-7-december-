@@ -1184,6 +1184,23 @@ html[data-occasion="new-years-eve"] :is(.folder-panel, .modalbox, .login, .share
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
+/* Keep sticky modal headers 100% opaque and flush with the top edge so scrolled Photo Details/buttons never bleed through */
+html[data-occasion="new-years-eve"] .modalbar,
+html[data-occasion="new-years-eve"] .media-editor header {
+  background: var(--panel-solid);
+  border-bottom-color: rgba(255, 198, 92, .28);
+}
+html[data-occasion="new-years-eve"] .modalbox:not(.work-detail-modal):not(.occasion-selector-box):not(.share-target-box) {
+  padding-top: 0;
+}
+html[data-occasion="new-years-eve"] .modalbox:not(.work-detail-modal):not(.occasion-selector-box):not(.share-target-box) > .modalbar {
+  margin-left: -24px;
+  margin-right: -24px;
+  padding: 20px 24px 12px;
+}
+html[data-occasion="new-years-eve"] .csv-scroll td {
+  background: var(--panel-solid);
+}
 html[data-occasion="new-years-eve"] :is(.settings-menu, .selection-context-menu, .media-menu) {
   background: var(--panel-raised);
   border: 1px solid var(--control-line);
